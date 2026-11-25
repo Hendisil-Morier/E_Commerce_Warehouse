@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/constants/routes";
 import { useAuthStore } from "@/stores/authStore";
+import { authService } from "@/services/authService";
 import {
   ROLES,
   getDefaultRouteForUser,
@@ -54,6 +55,8 @@ export const Header: React.FC = () => {
   const categories = categoriesQuery.data ?? [];
 
   const handleLogout = () => {
+    const refreshToken = useAuthStore.getState().refreshToken;
+    void authService.logout(refreshToken);
     logout();
     navigate(ROUTES.LOGIN);
   };
@@ -198,9 +201,24 @@ export const Header: React.FC = () => {
           <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
             {isAuthenticated && user ? (
               <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                <span style={{ color: "#a7f3d0", fontSize: "0.8rem" }}>
-                  Xin chào, <strong>{user.fullName}</strong> ({user.role || "Customer"})
-                </span>
+                <Link
+                  to={ROUTES.PROFILE}
+                  style={{
+                    color: "#a7f3d0",
+                    fontSize: "0.8rem",
+                    textDecoration: "none",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    transition: "color 0.2s",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = "#34d399")}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = "#a7f3d0")}
+                  title="Xem và quản lý hồ sơ tài khoản"
+                >
+                  <User size={13} />
+                  <span>Xin chào, <strong>{user.fullName}</strong></span>
+                </Link>
                 <span style={{ color: "#334155" }}>|</span>
                 <button
                   onClick={handleLogout}
@@ -348,6 +366,7 @@ export const Header: React.FC = () => {
             onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#047857")}
             onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#064e3b")}
             aria-label="Tìm kiếm"
+            title="Tìm kiếm"
           >
             <Search size={19} />
           </button>
@@ -480,6 +499,7 @@ export const Header: React.FC = () => {
           </button>
 
           {/* Center Category Links */}
+          {/* Center Category Links */}
           <nav
             className="no-scrollbar"
             style={{
@@ -495,7 +515,20 @@ export const Header: React.FC = () => {
               height: "100%",
             }}
           >
-            {categories.slice(0, 8).map((cat) => {
+            <Link
+              to={ROUTES.PRODUCTS}
+              style={{
+                color: "#334155",
+                textDecoration: "none",
+                whiteSpace: "nowrap",
+                fontWeight: 600,
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = "#059669")}
+              onMouseLeave={(e) => (e.currentTarget.style.color = "#334155")}
+            >
+              Tất cả sản phẩm
+            </Link>
+            {categories.slice(0, 7).map((cat) => {
               const displayName = normalizeCategoryName(cat.categoryName);
               return (
                 <Link

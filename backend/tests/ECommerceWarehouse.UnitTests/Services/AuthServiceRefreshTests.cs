@@ -306,6 +306,49 @@ public class AuthServiceRefreshTests
             service.RefreshTokenAsync(new RefreshTokenRequestDto { RefreshToken = "   " }, "127.0.0.1"));
     }
 
+    [Fact]
+    public async Task LogoutAsync_ValidToken_SetsRevokedAt()
+    {
+        var (service, _, _, refreshTokens) = CreateSut();
+        Assert.Null(refreshTokens.Items[0].RevokedAt);
+
+        await service.LogoutAsync(new LogoutRequestDto { RefreshToken = "valid-refresh-token-value" });
+
+        var token = refreshTokens.Items.Single(rt => rt.RefreshTokenId == 1);
+        Assert.NotNull(token.RevokedAt);
+    }
+
+    [Fact]
+    public async Task LogoutAsync_NonExistentOrEmptyToken_DoesNotThrow()
+    {
+        var (service, _, _, _) = CreateSut();
+
+        await service.LogoutAsync(new LogoutRequestDto { RefreshToken = "non-existent-token" });
+        await service.LogoutAsync(new LogoutRequestDto { RefreshToken = "" });
+    }
+
+    [Fact]
+    public async Task RegisterAsync_ValidNonGmailDomain_Succeeds()
+    {
+        var (service, users, _, _) = CreateSut();
+
+        var registerDto = new RegisterRequestDto
+        {
+            FullName = "Trần Doanh Nghiệp",
+            Email = "seller@emarket.vn",
+            PhoneNumber = "0912345678",
+            Password = "Password@123",
+            Username = "doanhnghiep01"
+        };
+
+        var response = await service.RegisterAsync(registerDto, "127.0.0.1");
+
+        Assert.NotNull(response);
+        Assert.Equal("seller@emarket.vn", response.Email);
+        Assert.False(string.IsNullOrWhiteSpace(response.RefreshToken));
+        Assert.Contains(users.Items, u => u.Email == "seller@emarket.vn");
+    }
+
     /// <summary>
     /// Xác nhận LoginAsync lưu refresh token dưới dạng chuỗi băm SHA-256 vào DB và trả token thô cho client.
     /// </summary>
@@ -432,32 +475,35 @@ public class AuthServiceRefreshTests
     }
 
     /// <summary>
-    /// Xác nhận đăng ký với email không đúng định dạng Gmail quăng ValidationException (HTTP 400).
+    /// Xác nhận đăng ký với email không đúng định dạng quăng BusinessException (HTTP 400).
     /// </summary>
     [Fact]
-    public async Task RegisterAsync_InvalidEmailFormat_ThrowsValidationException()
+    public async Task RegisterAsync_InvalidEmailFormat_ThrowsBusinessException()
     {
         var (service, _, _, _) = CreateSut();
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
+        var ex = await Assert.ThrowsAsync<BusinessException>(() =>
             service.RegisterAsync(new RegisterRequestDto
             {
-                Email = "invalid-email@yahoo.com",
+                Email = "invalid-email-format",
                 PhoneNumber = "0901234567",
                 FullName = "Nguyễn Văn D",
                 Password = "Password123!"
             }, "127.0.0.1"));
+
+        Assert.Equal(400, ex.HttpStatus);
+        Assert.Equal(ErrorCodes.ValidationError, ex.Code);
     }
 
     /// <summary>
-    /// Xác nhận đăng ký với số điện thoại sai quy cách nhà mạng VN quăng ValidationException (HTTP 400).
+    /// Xác nhận đăng ký với số điện thoại sai quy cách nhà mạng VN quăng BusinessException (HTTP 400).
     /// </summary>
     [Fact]
-    public async Task RegisterAsync_InvalidPhoneFormat_ThrowsValidationException()
+    public async Task RegisterAsync_InvalidPhoneFormat_ThrowsBusinessException()
     {
         var (service, _, _, _) = CreateSut();
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
+        var ex = await Assert.ThrowsAsync<BusinessException>(() =>
             service.RegisterAsync(new RegisterRequestDto
             {
                 Email = "validuser@gmail.com",
@@ -465,5 +511,8 @@ public class AuthServiceRefreshTests
                 FullName = "Nguyễn Văn E",
                 Password = "Password123!"
             }, "127.0.0.1"));
+
+        Assert.Equal(400, ex.HttpStatus);
+        Assert.Equal(ErrorCodes.ValidationError, ex.Code);
     }
 }

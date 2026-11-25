@@ -97,32 +97,23 @@ public class AuthService : IAuthService
     /// <exception cref="BusinessException">Quăng ra khi email hoặc username đã tồn tại trong hệ thống (HTTP 409 Conflict).</exception>
     public async Task<AuthResponseDto> RegisterAsync(RegisterRequestDto model, string ipAddress)
     {
-        // 1. Kiểm tra định dạng Gmail (@gmail.com)
+        // 1. Kiểm tra định dạng Email hợp lệ (không ép cứng @gmail.com)
         if (string.IsNullOrWhiteSpace(model.Email) ||
-            !Regex.IsMatch(model.Email.Trim(), @"^[a-zA-Z0-9._%+-]+@gmail\.com$", RegexOptions.IgnoreCase))
+            !Regex.IsMatch(model.Email.Trim(), @"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"))
         {
-            throw new ValidationException(new[]
-            {
-                new ValidationFailure(nameof(model.Email), "Vui lòng nhập địa chỉ Gmail hợp lệ (@gmail.com, ví dụ: yourname@gmail.com).")
-            });
+            throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập địa chỉ email hợp lệ.", 400);
         }
 
         // 2. Kiểm tra số điện thoại (bắt buộc đúng 10 chữ số và các đầu số nhà mạng VN quy định)
         if (string.IsNullOrWhiteSpace(model.PhoneNumber))
         {
-            throw new ValidationException(new[]
-            {
-                new ValidationFailure(nameof(model.PhoneNumber), "Vui lòng nhập số điện thoại liên hệ.")
-            });
+            throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập số điện thoại liên hệ.", 400);
         }
 
         var cleanPhone = model.PhoneNumber.Trim().Replace(" ", "").Replace("-", "").Replace(".", "");
         if (!Regex.IsMatch(cleanPhone, @"^(03[2-9]|05[2689]|07[06-9]|08[1-689]|09[0-46-9])\d{7}$"))
         {
-            throw new ValidationException(new[]
-            {
-                new ValidationFailure(nameof(model.PhoneNumber), "Số điện thoại không hợp lệ. Số điện thoại phải gồm đúng 10 chữ số và thuộc các đầu số nhà mạng hợp lệ (070, 076-079, 089, 090, 093, 032-039, 086, 096-098, 081-085, 088, 091, 094, 092, 052, 056, 058, 059, 099).")
-            });
+            throw new BusinessException(ErrorCodes.ValidationError, "Số điện thoại không hợp lệ. Số điện thoại phải gồm đúng 10 chữ số và thuộc các đầu số nhà mạng VN.", 400);
         }
 
         // 3. Kiểm tra email đã tồn tại chưa
@@ -227,7 +218,7 @@ public class AuthService : IAuthService
 
         if (!user.IsActive)
         {
-            throw new BusinessException(ErrorCodes.AccountLocked, "Tài khoản của bạn đang bị khóa.", 403);
+            throw new BusinessException(ErrorCodes.AccountLocked, "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.", 403);
         }
 
         var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, model.Password);
@@ -317,6 +308,32 @@ public class AuthService : IAuthService
         }, cancellationToken);
 
         return BuildAuthResponse(user, primaryRole, roleNames, accessToken, newRawRefreshToken);
+    }
+
+    /// <summary>
+    /// Đăng xuất tài khoản người dùng bằng cách thu hồi Refresh Token hiện tại.
+    /// </summary>
+    /// <param name="model">Dữ liệu yêu cầu đăng xuất chứa Refresh Token.</param>
+    /// <param name="cancellationToken">Token hủy bất đồng bộ.</param>
+    public async Task LogoutAsync(LogoutRequestDto model, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(model?.RefreshToken))
+        {
+            return;
+        }
+
+        var incomingToken = model.RefreshToken.Trim();
+        var hashedToken = HashToken(incomingToken);
+        var matchingTokens = await _unitOfWork.Repository<RefreshToken>()
+            .FindAsync(rt => rt.TokenHash == hashedToken || rt.TokenHash == incomingToken);
+        var existingToken = matchingTokens.FirstOrDefault();
+
+        if (existingToken != null && existingToken.RevokedAt == null)
+        {
+            existingToken.RevokedAt = DateTime.UtcNow;
+            _unitOfWork.Repository<RefreshToken>().Update(existingToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
     }
 
     /// <summary>

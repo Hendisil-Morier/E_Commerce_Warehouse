@@ -105,4 +105,20 @@ public class AuthController : ControllerBase
         var result = await _authService.RefreshTokenAsync(model, ipAddress, cancellationToken);
         return Ok(new { success = true, data = result, message = "Làm mới phiên đăng nhập thành công!" });
     }
+
+    /// <summary>
+    /// Đăng xuất tài khoản và thu hồi Refresh Token
+    /// </summary>
+    /// <param name="model">Token cần thu hồi</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    [HttpPost("logout")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Logout(
+        [FromBody] LogoutRequestDto model,
+        CancellationToken cancellationToken)
+    {
+        await _authService.LogoutAsync(model, cancellationToken);
+        return Ok(new { success = true, message = "Đăng xuất thành công!" });
+    }
 }
