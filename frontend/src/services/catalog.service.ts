@@ -195,6 +195,12 @@ export const catalogService = {
     return extractData(response.data);
   },
 
+  /**
+   * Retrieves a paginated list of published products for the public catalog storefront.
+   *
+   * @param query - Optional filtering, search, sorting, and pagination parameters.
+   * @returns Paginated result containing public product summary items.
+   */
   async getPublicProducts(
     query?: PublicProductQuery
   ): Promise<PagedResult<PublicProductListItemDto>> {
@@ -206,6 +212,12 @@ export const catalogService = {
     return extractData(response.data);
   },
 
+  /**
+   * Retrieves detailed information of a published product including its active variants.
+   *
+   * @param productId - Unique identifier of the product.
+   * @returns Detailed public product view model.
+   */
   async getPublicProductDetail(productId: number): Promise<PublicProductDetailDto> {
     const response = await axiosClient.get<PublicProductDetailDto | ApiResponse<PublicProductDetailDto>>(
       API_ENDPOINTS.PRODUCTS.BY_ID(productId)
@@ -213,6 +225,12 @@ export const catalogService = {
     return extractData(response.data);
   },
 
+  /**
+   * Retrieves public storefront details for a specific shop.
+   *
+   * @param shopId - Unique identifier of the shop.
+   * @returns Public shop profile information.
+   */
   async getPublicShopById(shopId: number): Promise<PublicShopDto> {
     const response = await axiosClient.get<PublicShopDto | ApiResponse<PublicShopDto>>(
       API_ENDPOINTS.SHOPS.BY_ID(shopId)
@@ -220,29 +238,14 @@ export const catalogService = {
     return extractData(response.data);
   },
 
-  async getPublicProducts(
-    query: PublicProductQuery
-  ): Promise<PagedResult<PublicProductListItemDto>> {
-    const response = await axiosClient.get<
-      ApiResponse<PagedResult<PublicProductListItemDto>>
-    >(API_ENDPOINTS.PUBLIC_PRODUCTS.BASE, {
-      params: cleanParams(query),
-    });
-    return response.data.data;
-  },
-
-  async getPublicProductDetail(productId: number): Promise<PublicProductDetailDto> {
-    const response = await axiosClient.get<ApiResponse<PublicProductDetailDto>>(
-      API_ENDPOINTS.PUBLIC_PRODUCTS.BY_ID(productId)
-    );
-    return response.data.data;
-  },
-
+  /**
+   * Backward-compatibility alias for retrieving public shop details by ID.
+   *
+   * @param shopId - Unique identifier of the shop.
+   * @returns Public shop profile information.
+   */
   async getPublicShop(shopId: number): Promise<PublicShopDto> {
-    const response = await axiosClient.get<ApiResponse<PublicShopDto>>(
-      API_ENDPOINTS.PUBLIC_SHOPS.BY_ID(shopId)
-    );
-    return response.data.data;
+    return this.getPublicShopById(shopId);
   },
 };
 

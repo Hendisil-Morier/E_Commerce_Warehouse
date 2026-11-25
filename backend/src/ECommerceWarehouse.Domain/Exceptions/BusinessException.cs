@@ -55,6 +55,22 @@ public class BusinessException : Exception
     public static BusinessException ReturnNotEligible(string? message = null)
         => new(ErrorCodes.ReturnNotEligible, message ?? "Đơn hàng không đủ điều kiện yêu cầu trả hàng.");
 
+    /// <summary>
+    /// Tạo ngoại lệ báo lỗi email đã tồn tại trong cơ sở dữ liệu.
+    /// </summary>
+    /// <param name="message">Thông điệp chi tiết tùy chọn.</param>
+    /// <returns>Đối tượng BusinessException với HTTP 409 Conflict.</returns>
+    public static BusinessException DuplicateEmail(string? message = null)
+        => new(ErrorCodes.DuplicateEmail, message ?? "Email này đã được sử dụng.", httpStatus: 409);
+
+    /// <summary>
+    /// Tạo ngoại lệ báo lỗi tên đăng nhập đã tồn tại trong cơ sở dữ liệu.
+    /// </summary>
+    /// <param name="message">Thông điệp chi tiết tùy chọn.</param>
+    /// <returns>Đối tượng BusinessException với HTTP 409 Conflict.</returns>
+    public static BusinessException DuplicateUsername(string? message = null)
+        => new(ErrorCodes.DuplicateUsername, message ?? "Tên đăng nhập này đã có người sử dụng. Vui lòng chọn tên khác!", httpStatus: 409);
+
     public static BusinessException Forbidden(string? message = null)
         => new(ErrorCodes.Forbidden, message ?? "Bạn không có quyền thực hiện thao tác này.", httpStatus: 403);
 

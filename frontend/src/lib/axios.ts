@@ -1,24 +1,54 @@
+/**
+ * Axios HTTP client library and error typing.
+ */
 import axios, { AxiosError } from "axios";
+/**
+ * Internal Axios configuration type for attaching retry flags.
+ */
 import type { InternalAxiosRequestConfig } from "axios";
+/**
+ * Application route constants used for navigation checks and redirects.
+ */
 import { ROUTES } from "@/constants/routes";
+/**
+ * Global authentication state store managing tokens and user credentials.
+ */
 import { useAuthStore } from "@/stores/authStore";
+/**
+ * Generic API response envelope type returned by backend endpoints.
+ */
 import type { ApiResponse } from "@/types/api";
+/**
+ * Authentication payload type returned during login and refresh operations.
+ */
 import type { AuthResponse } from "@/types/auth";
 
+/**
+ * Configuration interface extending Axios request config with a retry marker.
+ */
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
 }
 
+/**
+ * Queue item holding promise callbacks for requests waiting on token refresh completion.
+ */
 interface FailedQueueItem {
   resolve: (token: string) => void;
   reject: (error: unknown) => void;
 }
 
+/**
+ * Base URL for API requests resolved from environment or defaulting to localhost.
+ */
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:5126";
 
 const BASE_URL = API_BASE_URL;
 
+/**
+ * Pre-configured Axios instance with default headers and request timeout.
+ */
 const axiosClient = axios.create({
   baseURL: BASE_URL,
   headers: {
@@ -30,6 +60,12 @@ const axiosClient = axios.create({
 let isRefreshing = false;
 let failedQueue: FailedQueueItem[] = [];
 
+/**
+ * Resolves or rejects all pending queued requests once token refresh completes or fails.
+ *
+ * @param error - The refresh failure error, or null if refresh succeeded.
+ * @param token - The newly issued access token, or null on failure.
+ */
 function processQueue(error: unknown, token: string | null): void {
   for (const item of failedQueue) {
     if (error || !token) {
@@ -41,6 +77,9 @@ function processQueue(error: unknown, token: string | null): void {
   failedQueue = [];
 }
 
+/**
+ * Redirects the user to the login page if not already on an authentication route.
+ */
 function redirectToLogin(): void {
   if (
     typeof window !== "undefined" &&
@@ -73,14 +112,9 @@ axiosClient.interceptors.response.use(
       requestUrl.includes("/api/v1/Auth/register") ||
       requestUrl.includes("/api/v1/Auth/refresh");
 
-    // Xử lý 403 Forbidden cho các request nghiệp vụ
+    // Xử lý 403 Forbidden cho các request nghiệp vụ:
+    // Từ chối promise trực tiếp để component UI hoặc route handler tự xử lý thông báo lỗi thay vì chuyển hướng cưỡng bức
     if (status === 403 && !isAuthEndpoint) {
-      if (
-        typeof window !== "undefined" &&
-        window.location.pathname !== ROUTES.FORBIDDEN
-      ) {
-        window.location.assign(ROUTES.FORBIDDEN);
-      }
       return Promise.reject(error);
     }
 

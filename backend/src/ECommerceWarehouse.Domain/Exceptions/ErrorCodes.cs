@@ -16,6 +16,8 @@ public static class ErrorCodes
     public const string InvalidCredentials = "INVALID_CREDENTIALS";
     public const string EmailAlreadyExists = "EMAIL_ALREADY_EXISTS";
     public const string UsernameAlreadyExists = "USERNAME_ALREADY_EXISTS";
+    public const string DuplicateEmail = "DUPLICATE_EMAIL";
+    public const string DuplicateUsername = "DUPLICATE_USERNAME";
     public const string AccountLocked = "ACCOUNT_LOCKED";
     public const string InvalidRefreshToken = "INVALID_REFRESH_TOKEN";
 

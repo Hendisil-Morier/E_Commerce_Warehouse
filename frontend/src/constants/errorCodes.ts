@@ -9,7 +9,9 @@ export const ERROR_CODES: Record<string, string> = {
   // 2. Xác thực và tài khoản (Identity)
   INVALID_CREDENTIALS: "Thông tin đăng nhập không đúng.",
   EMAIL_ALREADY_EXISTS: "Email này đã được sử dụng.",
+  DUPLICATE_EMAIL: "Email này đã được sử dụng.",
   USERNAME_ALREADY_EXISTS: "Tên đăng nhập này đã được sử dụng.",
+  DUPLICATE_USERNAME: "Tên đăng nhập này đã được sử dụng.",
   ACCOUNT_LOCKED: "Tài khoản của bạn đang bị khóa.",
   INVALID_REFRESH_TOKEN: "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
 
