@@ -111,8 +111,16 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// Tự động seed dữ liệu mẫu nếu chưa có
-await DataSeeder.SeedAsync(app.Services);
+// Tự động seed dữ liệu mẫu nếu CSDL sẵn sàng
+try
+{
+    await DataSeeder.SeedAsync(app.Services);
+}
+catch (Exception ex)
+{
+    var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+    startupLogger.LogWarning("[Startup] Chưa thể kết nối tới MySQL khi khởi động ({Message}). Ứng dụng vẫn tiếp tục chạy; vui lòng kiểm tra container/dịch vụ MySQL.", ex.Message);
+}
 
 // Chỉ bật Swagger/SwaggerUI ở môi trường Development, đặt trước UseAuthentication
 if (app.Environment.IsDevelopment())

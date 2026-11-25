@@ -20,10 +20,13 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
+        // Chỉ định tường minh phiên bản MySQL 8.0 để tránh tạo kết nối mạng đồng bộ khi khởi động container/DI
+        var serverVersion = new MySqlServerVersion(new Version(8, 0, 36));
+
         services.AddDbContext<ApplicationDbContext>(options =>
             options.UseMySql(
                 connectionString,
-                ServerVersion.AutoDetect(connectionString),
+                serverVersion,
                 mySqlOptions => mySqlOptions.EnableRetryOnFailure(3)
             ));
 
