@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ProductCard } from "@/features/catalog/components/ProductCard";
 import { usePublicProductsQuery } from "@/features/catalog/hooks/usePublicCatalog";
 import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
+import { normalizeCategoryName } from "@/utils/catalogHelpers";
 
 const CATEGORY_ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> = {
   "điện thoại": Smartphone,
@@ -33,7 +34,7 @@ const CATEGORY_ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> 
 };
 
 function getCategoryIcon(name: string) {
-  const lower = name.toLowerCase();
+  const lower = normalizeCategoryName(name).toLowerCase();
   for (const [key, IconComp] of Object.entries(CATEGORY_ICON_MAP)) {
     if (lower.includes(key)) return IconComp;
   }
@@ -634,7 +635,8 @@ export const HomePage: React.FC = () => {
             gap: "14px",
           }}>
             {featuredCategories.map((cat) => {
-              const IconComp = getCategoryIcon(cat.categoryName);
+              const displayName = normalizeCategoryName(cat.categoryName);
+              const IconComp = getCategoryIcon(displayName);
               return (
                 <Link
                   key={cat.categoryId}
@@ -682,7 +684,7 @@ export const HomePage: React.FC = () => {
                     color: "#1e293b",
                     lineHeight: 1.3,
                   }}>
-                    {cat.categoryName}
+                    {displayName}
                   </span>
                 </Link>
               );

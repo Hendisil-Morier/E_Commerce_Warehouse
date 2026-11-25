@@ -22,6 +22,7 @@ import {
   getDefaultRouteForUser,
   hasRole,
 } from "@/utils/roleUtils";
+import { normalizeCategoryName } from "@/utils/catalogHelpers";
 import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
 
 const CATEGORY_ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> = {
@@ -36,9 +37,9 @@ const CATEGORY_ICON_MAP: Record<string, React.ComponentType<{ size?: number }>> 
 };
 
 function getCategoryIcon(name: string) {
-  const lower = name.toLowerCase();
+  const normalized = normalizeCategoryName(name).toLowerCase();
   for (const [key, IconComp] of Object.entries(CATEGORY_ICON_MAP)) {
-    if (lower.includes(key)) return IconComp;
+    if (normalized.includes(key)) return IconComp;
   }
   return Package;
 }
@@ -479,31 +480,40 @@ export const Header: React.FC = () => {
           </button>
 
           {/* Center Category Links */}
-          <nav style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "24px",
-            fontSize: "0.86rem",
-            fontWeight: 500,
-            overflowX: "auto",
-            flex: 1,
-          }}>
-            {categories.slice(0, 8).map((cat) => (
-              <Link
-                key={cat.categoryId}
-                to={`${ROUTES.PRODUCTS}?categoryId=${cat.categoryId}`}
-                style={{
-                  color: "#334155",
-                  textDecoration: "none",
-                  whiteSpace: "nowrap",
-                  transition: "color 0.2s",
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.color = "#059669")}
-                onMouseLeave={(e) => (e.currentTarget.style.color = "#334155")}
-              >
-                {cat.categoryName}
-              </Link>
-            ))}
+          <nav
+            className="no-scrollbar"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "24px",
+              fontSize: "0.86rem",
+              fontWeight: 500,
+              overflowX: "auto",
+              scrollbarWidth: "none",
+              msOverflowStyle: "none",
+              flex: 1,
+              height: "100%",
+            }}
+          >
+            {categories.slice(0, 8).map((cat) => {
+              const displayName = normalizeCategoryName(cat.categoryName);
+              return (
+                <Link
+                  key={cat.categoryId}
+                  to={`${ROUTES.PRODUCTS}?categoryId=${cat.categoryId}`}
+                  style={{
+                    color: "#334155",
+                    textDecoration: "none",
+                    whiteSpace: "nowrap",
+                    transition: "color 0.2s",
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = "#059669")}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = "#334155")}
+                >
+                  {displayName}
+                </Link>
+              );
+            })}
           </nav>
 
           {/* Right link: Warehouse portal */}
@@ -542,7 +552,8 @@ export const Header: React.FC = () => {
               gap: "16px",
             }}>
               {categories.map((cat) => {
-                const IconComp = getCategoryIcon(cat.categoryName);
+                const displayName = normalizeCategoryName(cat.categoryName);
+                const IconComp = getCategoryIcon(displayName);
                 return (
                   <Link
                     key={cat.categoryId}
@@ -583,7 +594,7 @@ export const Header: React.FC = () => {
                     }}>
                       <IconComp size={22} />
                     </div>
-                    <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{cat.categoryName}</span>
+                    <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{displayName}</span>
                   </Link>
                 );
               })}

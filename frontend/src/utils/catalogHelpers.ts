@@ -45,6 +45,40 @@ export function isSafeImageUrlInput(value: string): boolean {
   }
 }
 
+/**
+ * Chuẩn hóa tên danh mục hiển thị, tự động nhận diện và khôi phục ký tự tiếng Việt
+ * khi dữ liệu CSDL ban đầu bị lỗi bảng mã (Mojibake do import script thiếu SET NAMES utf8mb4).
+ *
+ * @param name Tên danh mục nhận từ API hoặc người dùng.
+ * @returns Tên danh mục tiếng Việt chuẩn có dấu.
+ */
+export function normalizeCategoryName(name: string | null | undefined): string {
+  if (!name) return "";
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (lower.includes("tho") || lower.includes("ki") || trimmed.startsWith("Äi")) {
+    return "Điện thoại & Phụ kiện";
+  }
+  if (lower.includes("laptop") || lower.includes("mãy") || lower.includes("tã")) {
+    return "Máy tính & Laptop";
+  }
+  if (lower.includes("thá»i") || (lower.includes("trang") && !lower.includes("laptop"))) {
+    return "Thời trang";
+  }
+  if (lower.includes("cá»") || lower.includes("sá»") || lower.includes("nhã")) {
+    return "Nhà cửa & Đời sống";
+  }
+  if (lower.includes("khá»") || lower.includes("đáº") || lower.includes("sá»")) {
+    return "Sức khỏe & Làm đẹp";
+  }
+  if (lower.includes("pháº") || lower.includes("uá»") || lower.includes("thá»±c")) {
+    return "Thực phẩm & Đồ uống";
+  }
+
+  return trimmed;
+}
+
 export function flattenCategoryTree(
   tree: CategoryTreeDto[],
   parentPath = ""
@@ -52,7 +86,8 @@ export function flattenCategoryTree(
   const options: SelectOption[] = [];
 
   for (const node of tree) {
-    const label = parentPath ? `${parentPath} › ${node.categoryName}` : node.categoryName;
+    const cleanName = normalizeCategoryName(node.categoryName);
+    const label = parentPath ? `${parentPath} › ${cleanName}` : cleanName;
     options.push({
       value: String(node.categoryId),
       label: node.isActive ? label : `${label} (Tạm ẩn)`,

@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ProductCard } from "@/features/catalog/components/ProductCard";
 import { usePublicProductsQuery } from "@/features/catalog/hooks/usePublicCatalog";
 import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
+import { normalizeCategoryName } from "@/utils/catalogHelpers";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 
 const SORT_OPTIONS = [
@@ -82,7 +83,7 @@ export const ProductsPage: React.FC = () => {
     if (!selectedCatId) return null;
     const findCat = (items: typeof categories): string | null => {
       for (const item of items) {
-        if (String(item.categoryId) === selectedCatId) return item.categoryName;
+        if (String(item.categoryId) === selectedCatId) return normalizeCategoryName(item.categoryName);
         if (item.children.length > 0) {
           const sub = findCat(item.children);
           if (sub) return sub;
@@ -152,7 +153,7 @@ export const ProductsPage: React.FC = () => {
                     className={`ew-filter-cat-btn ${selectedCatId === String(cat.categoryId) ? "ew-filter-cat-btn--active" : ""}`}
                     onClick={() => setFilter("categoryId", String(cat.categoryId))}
                   >
-                    {cat.categoryName}
+                    {normalizeCategoryName(cat.categoryName)}
                   </button>
                   {cat.children && cat.children.length > 0 && selectedCatId === String(cat.categoryId) && (
                     <ul style={{ listStyle: "none", paddingLeft: "14px", marginTop: "4px", display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -164,7 +165,7 @@ export const ProductsPage: React.FC = () => {
                             onClick={() => setFilter("categoryId", String(sub.categoryId))}
                             style={{ fontSize: "0.8rem" }}
                           >
-                            ↳ {sub.categoryName}
+                            ↳ {normalizeCategoryName(sub.categoryName)}
                           </button>
                         </li>
                       ))}

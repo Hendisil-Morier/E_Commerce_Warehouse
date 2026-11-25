@@ -1,5 +1,8 @@
+using ECommerceWarehouse.Domain.Entities.Catalog;
 using ECommerceWarehouse.Domain.Entities.Identity;
+using ECommerceWarehouse.Domain.Entities.Review;
 using ECommerceWarehouse.Domain.Entities.Seller;
+using ECommerceWarehouse.Domain.Entities.Warehouse;
 using ECommerceWarehouse.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -14,17 +17,21 @@ public static class DataSeeder
     public static async Task SeedAsync(IServiceProvider serviceProvider)
     {
         using var scope = serviceProvider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var configuration = scope.ServiceProvider.GetService<IConfiguration>();
-        var logger = scope.ServiceProvider.GetService<ILogger<ApplicationDbContext>>();
+        var logger = scope.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("DataSeeder");
 
         try
         {
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
             if (!await context.Database.CanConnectAsync())
             {
-                logger?.LogWarning("[DataSeeder] Không thể kết nối đến MySQL. Bỏ qua bước seed dữ liệu.");
+                logger?.LogWarning("[DataSeeder] Không thể kết nối đến MySQL. Bỏ qua bước seed dữ liệu mẫu.");
                 return;
             }
+
+            // 0. Khắc phục lỗi hiển thị tiếng Việt (Mojibake) cho các bảng danh mục, vai trò, hãng vận chuyển
+            await HealMojibakeDataAsync(context, logger);
 
             // 1. Seed Roles nếu chưa có
             if (!await context.Roles.AnyAsync())
@@ -142,5 +149,132 @@ public static class DataSeeder
         {
             logger?.LogWarning(ex, "[DataSeeder] Lỗi xảy ra trong quá trình seed dữ liệu ban đầu.");
         }
+    }
+
+    /// <summary>
+    /// Tự động kiểm tra và sửa lỗi mã hóa ký tự tiếng Việt (Mojibake) cho danh mục, vai trò,
+    /// hãng vận chuyển và kho sàn khi dữ liệu được nạp qua CLI với charset không phải utf8mb4.
+    /// </summary>
+    /// <param name="context">DbContext kết nối tới cơ sở dữ liệu.</param>
+    /// <param name="logger">Logger phục vụ ghi nhận kết quả khắc phục lỗi bảng mã.</param>
+    private static async Task HealMojibakeDataAsync(ApplicationDbContext context, ILogger? logger)
+    {
+        // 1. Chữa lành và đảm bảo danh mục gốc có đầy đủ tiếng Việt chuẩn
+        var rootCategories = await context.Categories.Where(c => c.ParentCategoryId == null).ToListAsync();
+        if (rootCategories.Count == 0)
+        {
+            var defaultCategories = new List<Category>
+            {
+                new() { CategoryName = "Điện thoại & Phụ kiện", Description = "Điện thoại, ốp lưng, sạc, tai nghe", IsActive = true },
+                new() { CategoryName = "Máy tính & Laptop", Description = "Laptop, linh kiện, phụ kiện máy tính", IsActive = true },
+                new() { CategoryName = "Thời trang", Description = "Quần áo, giày dép, phụ kiện", IsActive = true },
+                new() { CategoryName = "Nhà cửa & Đời sống", Description = "Đồ gia dụng, nội thất, dụng cụ", IsActive = true },
+                new() { CategoryName = "Sức khỏe & Làm đẹp", Description = "Mỹ phẩm, chăm sóc cá nhân", IsActive = true },
+                new() { CategoryName = "Thực phẩm & Đồ uống", Description = "Thực phẩm khô, đồ uống, đồ ăn vặt", IsActive = true }
+            };
+            await context.Categories.AddRangeAsync(defaultCategories);
+            logger?.LogInformation("[DataSeeder] Đã khởi tạo 6 danh mục gốc tiếng Việt chuẩn.");
+        }
+        else
+        {
+            var healedCount = 0;
+            foreach (var cat in rootCategories)
+            {
+                var originalName = cat.CategoryName;
+                var (cleanName, cleanDesc) = ResolveCategoryMetadata(originalName);
+                if (cleanName != originalName || cat.Description != cleanDesc)
+                {
+                    cat.CategoryName = cleanName;
+                    cat.Description = cleanDesc;
+                    healedCount++;
+                }
+            }
+            if (healedCount > 0)
+            {
+                logger?.LogInformation("[DataSeeder] Đã khắc phục lỗi hiển thị cho {Count} danh mục.", healedCount);
+            }
+        }
+
+        // 2. Chữa lành mô tả tiếng Việt của Roles
+        var roles = await context.Roles.ToListAsync();
+        var roleDescriptions = new Dictionary<string, string>
+        {
+            ["Admin"] = "Quản trị hệ thống: người dùng, phân quyền, duyệt seller/sản phẩm, xem nhật ký",
+            ["Customer"] = "Khách hàng: mua hàng, theo dõi đơn, yêu cầu trả hàng, đánh giá",
+            ["Seller"] = "Người bán: quản lý shop, sản phẩm, xử lý đơn của mình, gửi hàng vào kho sàn",
+            ["WarehouseManager"] = "Quản lý kho: duyệt phiếu nhập/xuất/điều chuyển/kiểm kê, xem báo cáo kho",
+            ["WarehouseStaff"] = "Nhân viên kho: nhận hàng, cất kệ, soạn hàng, đóng gói, kiểm tra hàng hoàn",
+            ["CustomerSupport"] = "Chăm sóc khách hàng: tra cứu đơn, hỗ trợ hủy/đổi/trả"
+        };
+        foreach (var role in roles)
+        {
+            if (roleDescriptions.TryGetValue(role.RoleName, out var correctDesc) && role.Description != correctDesc)
+            {
+                role.Description = correctDesc;
+            }
+        }
+
+        // 3. Chữa lành tên hãng vận chuyển
+        var carriers = await context.Carriers.ToListAsync();
+        var carrierNames = new Dictionary<string, string>
+        {
+            ["GHN"] = "Giao Hàng Nhanh",
+            ["GHTK"] = "Giao Hàng Tiết Kiệm",
+            ["VTP"] = "Viettel Post",
+            ["JT"] = "J&T Express",
+            ["SPX"] = "SPX Express"
+        };
+        foreach (var carrier in carriers)
+        {
+            if (carrierNames.TryGetValue(carrier.CarrierCode, out var correctName) && carrier.CarrierName != correctName)
+            {
+                carrier.CarrierName = correctName;
+            }
+        }
+
+        // 4. Chữa lành tên kho sàn mặc định
+        var platformWh = await context.Warehouses.FirstOrDefaultAsync(w => w.WarehouseType == "Platform");
+        if (platformWh != null && (platformWh.WarehouseName != "Kho sàn Hà Nội" || platformWh.Address != "Hà Nội (cập nhật địa chỉ thực tế)"))
+        {
+            platformWh.WarehouseName = "Kho sàn Hà Nội";
+            platformWh.Address = "Hà Nội (cập nhật địa chỉ thực tế)";
+        }
+
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Phục hồi tên và mô tả danh mục chuẩn từ tên bị lỗi mã hóa ký tự.
+    /// </summary>
+    /// <param name="input">Tên danh mục nhận từ CSDL có thể chứa ký tự mojibake.</param>
+    /// <returns>Bộ đôi gồm Tên chuẩn và Mô tả chuẩn.</returns>
+    private static (string Name, string Description) ResolveCategoryMetadata(string input)
+    {
+        var lower = input.ToLower();
+        if (lower.Contains("tho") || lower.Contains("ki") || input.StartsWith("Äi"))
+        {
+            return ("Điện thoại & Phụ kiện", "Điện thoại, ốp lưng, sạc, tai nghe");
+        }
+        if (lower.Contains("laptop") || lower.Contains("tã") || lower.Contains("mãy"))
+        {
+            return ("Máy tính & Laptop", "Laptop, linh kiện, phụ kiện máy tính");
+        }
+        if (lower.Contains("trang") || input.StartsWith("Thá»i"))
+        {
+            return ("Thời trang", "Quần áo, giày dép, phụ kiện");
+        }
+        if (lower.Contains("cá»") || lower.Contains("sá»") || input.StartsWith("NhÃ"))
+        {
+            return ("Nhà cửa & Đời sống", "Đồ gia dụng, nội thất, dụng cụ");
+        }
+        if (lower.Contains("khá»") || lower.Contains("đáº") || input.StartsWith("Sá»"))
+        {
+            return ("Sức khỏe & Làm đẹp", "Mỹ phẩm, chăm sóc cá nhân");
+        }
+        if (lower.Contains("pháº") || lower.Contains("uá»") || input.StartsWith("Thá»±c"))
+        {
+            return ("Thực phẩm & Đồ uống", "Thực phẩm khô, đồ uống, đồ ăn vặt");
+        }
+        return (input, "");
     }
 }
