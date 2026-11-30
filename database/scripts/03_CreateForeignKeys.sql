@@ -310,7 +310,7 @@ ALTER TABLE Shipments
 ALTER TABLE ShipmentTrackingEvents
     ADD CONSTRAINT FK_TrackingEvents_Shipments FOREIGN KEY (ShipmentId) REFERENCES Shipments (ShipmentId);
 ALTER TABLE ShipmentTrackingEvents
-    ADD CONSTRAINT FK_TrackingEvents_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users (UserId);
+    ADD CONSTRAINT FK_TrackingEvents_CreatedBy FOREIGN KEY (CreatedByUserId) REFERENCES Users (UserId);
 
 -- Yêu cầu trả hàng: đơn seller, khách yêu cầu, người duyệt.
 ALTER TABLE ReturnRequests
@@ -351,3 +351,10 @@ ALTER TABLE SellerSettlementItems
     ADD CONSTRAINT FK_SellerSettlementItems_Settlements FOREIGN KEY (SettlementId) REFERENCES SellerSettlements (SettlementId);
 ALTER TABLE SellerSettlementItems
     ADD CONSTRAINT FK_SellerSettlementItems_SellerOrders FOREIGN KEY (SellerOrderId) REFERENCES SellerOrders (SellerOrderId);
+
+-- ============================================================================
+-- 12. THÔNG BÁO (NOTIFICATIONS)
+-- ============================================================================
+
+ALTER TABLE Notifications
+    ADD CONSTRAINT FK_Notifications_Users FOREIGN KEY (UserId) REFERENCES Users (UserId) ON DELETE CASCADE;

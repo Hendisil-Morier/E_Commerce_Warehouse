@@ -82,9 +82,31 @@ export const API_ENDPOINTS = {
   },
   ORDERS: {
     BASE: "/api/v1/orders",
+    STATUS_COUNTS: "/api/v1/orders/status-counts",
     BY_ID: (orderId: number) => `/api/v1/orders/${orderId}`,
+    TRACKING: (orderId: number) => `/api/v1/orders/${orderId}/tracking`,
     CANCEL: (orderId: number) => `/api/v1/orders/${orderId}/cancel`,
+    CANCEL_SELLER_ORDER: (orderId: number, sellerOrderId: number) =>
+      `/api/v1/orders/${orderId}/seller-orders/${sellerOrderId}/cancel`,
+    CONFIRM_RECEIVED: (orderId: number, sellerOrderId: number) =>
+      `/api/v1/orders/${orderId}/seller-orders/${sellerOrderId}/confirm-received`,
     PAYMENTS: (orderId: number) => `/api/v1/orders/${orderId}/payments`,
+  },
+  SELLER_ORDERS: {
+    BASE: "/api/v1/seller/orders",
+    STATUS_COUNTS: "/api/v1/seller/orders/status-counts",
+  },
+  NOTIFICATIONS: {
+    BASE: "/api/v1/notifications",
+    UNREAD_COUNT: "/api/v1/notifications/unread-count",
+    READ: (notificationId: number) => `/api/v1/notifications/${notificationId}/read`,
+    READ_ALL: "/api/v1/notifications/read-all",
+  },
+  SHIPMENTS: {
+    BASE: "/api/v1/shipments",
+    FAIL: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/fail`,
+    REDELIVER: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/redeliver`,
+    RETURN: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/return`,
   },
 } as const;
 

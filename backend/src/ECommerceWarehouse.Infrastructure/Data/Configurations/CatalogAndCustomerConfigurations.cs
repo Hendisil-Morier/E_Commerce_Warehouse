@@ -107,6 +107,8 @@ public class UserAddressConfiguration : IEntityTypeConfiguration<UserAddress>
         builder.Property(x => x.District).HasMaxLength(100).IsRequired();
         builder.Property(x => x.Ward).HasMaxLength(100).IsRequired();
         builder.Property(x => x.StreetAddress).HasMaxLength(300).IsRequired();
+        builder.Property(x => x.Latitude).HasPrecision(9, 6);
+        builder.Property(x => x.Longitude).HasPrecision(9, 6);
         builder.Property(x => x.DefaultFlag)
                .HasComputedColumnSql("IF(`IsDefault`, 1, NULL)", stored: true);
         builder.HasIndex(x => new { x.UserId, x.DefaultFlag }).IsUnique();

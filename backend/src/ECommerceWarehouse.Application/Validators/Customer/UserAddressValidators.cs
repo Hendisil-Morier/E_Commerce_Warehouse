@@ -34,6 +34,16 @@ public class CreateAddressRequestValidator : AbstractValidator<CreateAddressRequ
         RuleFor(x => x.StreetAddress)
             .NotEmpty().WithMessage("Địa chỉ chi tiết (số nhà, tên đường) không được để trống.")
             .MaximumLength(300).WithMessage("Địa chỉ chi tiết tối đa 300 ký tự.");
+
+        RuleFor(x => x.Latitude)
+            .InclusiveBetween(-90m, 90m)
+            .When(x => x.Latitude.HasValue)
+            .WithMessage("Vĩ độ (Latitude) phải nằm trong khoảng từ -90 đến 90.");
+
+        RuleFor(x => x.Longitude)
+            .InclusiveBetween(-180m, 180m)
+            .When(x => x.Longitude.HasValue)
+            .WithMessage("Kinh độ (Longitude) phải nằm trong khoảng từ -180 đến 180.");
     }
 }
 
@@ -67,5 +77,15 @@ public class UpdateAddressRequestValidator : AbstractValidator<UpdateAddressRequ
         RuleFor(x => x.StreetAddress)
             .NotEmpty().WithMessage("Địa chỉ chi tiết không được để trống.")
             .MaximumLength(300).WithMessage("Địa chỉ chi tiết tối đa 300 ký tự.");
+
+        RuleFor(x => x.Latitude)
+            .InclusiveBetween(-90m, 90m)
+            .When(x => x.Latitude.HasValue)
+            .WithMessage("Vĩ độ (Latitude) phải nằm trong khoảng từ -90 đến 90.");
+
+        RuleFor(x => x.Longitude)
+            .InclusiveBetween(-180m, 180m)
+            .When(x => x.Longitude.HasValue)
+            .WithMessage("Kinh độ (Longitude) phải nằm trong khoảng từ -180 đến 180.");
     }
 }

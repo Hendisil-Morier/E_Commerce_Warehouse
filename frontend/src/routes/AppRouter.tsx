@@ -59,6 +59,11 @@ const CustomerAccountPage = lazy(() =>
     default: m.CustomerAccountPage,
   }))
 );
+const NotificationsPage = lazy(() =>
+  import("@/features/notifications/pages/NotificationsPage").then((m) => ({
+    default: m.NotificationsPage,
+  }))
+);
 
 // Auth
 const LoginPage = lazy(() =>
@@ -302,6 +307,10 @@ const router = createBrowserRouter([
                 path: ROUTES.CHANGE_PASSWORD,
                 element: withSuspense(<ChangePasswordPage />),
               },
+              {
+                path: ROUTES.NOTIFICATIONS,
+                element: withSuspense(<NotificationsPage />),
+              },
             ],
           },
         ],
@@ -331,6 +340,7 @@ const router = createBrowserRouter([
           { path: "inventory", element: withSuspense(<SellerInventoryPage />) },
           { path: "returns", element: withSuspense(<SellerReturnsPage />) },
           { path: "profile", element: withSuspense(<SellerProfilePage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -358,6 +368,7 @@ const router = createBrowserRouter([
           { path: "issues/:id/pack", element: withSuspense(<WarehouseIssuePackPage />) },
           { path: "shipments", element: withSuspense(<WarehouseShipmentsPage />) },
           { path: "returns", element: withSuspense(<WarehouseReturnsPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -379,6 +390,7 @@ const router = createBrowserRouter([
           { path: "refunds", element: withSuspense(<AdminRefundsPage />) },
           { path: "users", element: withSuspense(<AdminUsersPage />) },
           { path: "categories", element: withSuspense(<AdminCategoriesPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],

@@ -21,6 +21,7 @@ public class SellerService : ISellerService
     private readonly IValidator<RejectSellerRequestDto> _rejectValidator;
     private readonly IValidator<SuspendSellerRequestDto> _suspendValidator;
     private readonly IValidator<SellerListQueryDto> _listQueryValidator;
+    private readonly INotificationService? _notificationService;
 
     public SellerService(
         ISellerRepository sellerRepository,
@@ -29,7 +30,8 @@ public class SellerService : ISellerService
         IValidator<RegisterSellerRequestDto> registerValidator,
         IValidator<RejectSellerRequestDto> rejectValidator,
         IValidator<SuspendSellerRequestDto> suspendValidator,
-        IValidator<SellerListQueryDto> listQueryValidator)
+        IValidator<SellerListQueryDto> listQueryValidator,
+        INotificationService? notificationService = null)
     {
         _sellerRepository = sellerRepository;
         _unitOfWork = unitOfWork;
@@ -38,6 +40,7 @@ public class SellerService : ISellerService
         _rejectValidator = rejectValidator;
         _suspendValidator = suspendValidator;
         _listQueryValidator = listQueryValidator;
+        _notificationService = notificationService;
     }
 
     public async Task<SellerSubmissionResult> RegisterOrResubmitAsync(
@@ -65,6 +68,16 @@ public class SellerService : ISellerService
             existingSeller.UpdatedAt = DateTime.UtcNow;
 
             _sellerRepository.Update(existingSeller);
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForRolesAsync(
+                    [RoleNames.Admin],
+                    NotificationTypes.AdminSellerPending,
+                    $"Hồ sơ Seller gửi duyệt lại: {existingSeller.BusinessName}",
+                    "Có hồ sơ người bán mới cập nhật và đang chờ quản trị viên phê duyệt.",
+                    "/admin/sellers",
+                    cancellationToken);
+            }
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             return new SellerSubmissionResult(existingSeller.ToDto(), IsCreated: false);
@@ -85,6 +98,16 @@ public class SellerService : ISellerService
         };
 
         await _sellerRepository.AddAsync(seller, cancellationToken);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.Admin],
+                NotificationTypes.AdminSellerPending,
+                $"Hồ sơ Seller mới chờ duyệt: {seller.BusinessName}",
+                "Có người bán mới đăng ký hồ sơ và đang chờ phê duyệt.",
+                "/admin/sellers",
+                cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return new SellerSubmissionResult(seller.ToDto(user), IsCreated: true);

@@ -1,15 +1,12 @@
 import React, { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import type { OrderShipmentDto } from "@/types/order";
-import { interpolateGeoPoint, resolveVietnamCoords, type GeoPoint } from "../utils/geoLookup";
+import type { OrderSellerOrderDto } from "@/types/order";
+import { formatDate } from "@/utils/formatters";
 
 interface OrderTrackingMapProps {
-  warehouseName?: string | null;
-  warehouseAddress?: string | null;
+  sellerOrder?: OrderSellerOrderDto;
   destinationAddress: string;
-  orderStatus: string;
-  shipment?: OrderShipmentDto | null;
 }
 
 function createPinIcon(color: string, emoji: string): L.DivIcon {
@@ -33,84 +30,38 @@ function createPinIcon(color: string, emoji: string): L.DivIcon {
   });
 }
 
-function getProgressRatio(orderStatus: string, shippingStatus?: string): number {
-  if (shippingStatus === "Delivered" || orderStatus === "Delivered" || orderStatus === "Completed") {
-    return 1;
-  }
-  if (shippingStatus === "InTransit") return 0.68;
-  if (shippingStatus === "PickedUp" || orderStatus === "Shipped") return 0.35;
-  if (orderStatus === "Processing" || shippingStatus === "Preparing") return 0.08;
-  return 0;
-}
-
 export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
-  warehouseName,
-  warehouseAddress,
+  sellerOrder,
   destinationAddress,
-  orderStatus,
-  shipment,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const truckMarkerRef = useRef<L.Marker | null>(null);
+  const prevTruckPosRef = useRef<{ lat: number; lng: number } | null>(null);
+  const traveledLineRef = useRef<L.Polyline | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+
+  const whLat = sellerOrder?.warehouse?.lat != null ? Number(sellerOrder.warehouse.lat) : null;
+  const whLng = sellerOrder?.warehouse?.lng != null ? Number(sellerOrder.warehouse.lng) : null;
+  const destLat = sellerOrder?.destination?.lat != null ? Number(sellerOrder.destination.lat) : null;
+  const destLng = sellerOrder?.destination?.lng != null ? Number(sellerOrder.destination.lng) : null;
+  const estLat = sellerOrder?.estimatedPosition?.lat != null ? Number(sellerOrder.estimatedPosition.lat) : null;
+  const estLng = sellerOrder?.estimatedPosition?.lng != null ? Number(sellerOrder.estimatedPosition.lng) : null;
+  const progress = sellerOrder?.estimatedPosition?.progress ?? 0;
+
+  const hasWarehouseCoords = whLat !== null && whLng !== null;
+  const hasDestinationCoords = destLat !== null && destLng !== null;
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    if (!el || !hasWarehouseCoords) return;
 
     if (mapRef.current) {
       mapRef.current.remove();
       mapRef.current = null;
+      truckMarkerRef.current = null;
+      traveledLineRef.current = null;
     }
-
-    const origin = resolveVietnamCoords(warehouseAddress || warehouseName, {
-      lat: 21.0285,
-      lng: 105.8542,
-      label: warehouseName || "Kho xuất hàng",
-    });
-
-    const destination = resolveVietnamCoords(destinationAddress, {
-      lat: 10.7769,
-      lng: 106.7009,
-      label: destinationAddress,
-    });
-
-    const eventPoints: GeoPoint[] = (shipment?.trackingEvents ?? [])
-      .slice()
-      .reverse()
-      .map((ev) => {
-        if (ev.latitude != null && ev.longitude != null) {
-          return {
-            lat: Number(ev.latitude),
-            lng: Number(ev.longitude),
-            label: `${ev.title}${ev.locationName ? ` (${ev.locationName})` : ""}`,
-          };
-        }
-        return null;
-      })
-      .filter((p): p is GeoPoint => p !== null);
-
-    const isSameCity =
-      Math.abs(origin.lat - destination.lat) < 0.05 &&
-      Math.abs(origin.lng - destination.lng) < 0.05;
-
-    const effectiveOrigin: GeoPoint = isSameCity
-      ? { lat: origin.lat + 0.025, lng: origin.lng - 0.025, label: origin.label }
-      : origin;
-
-    const progress = getProgressRatio(orderStatus, shipment?.shippingStatus);
-    const currentPoint =
-      eventPoints.length > 0
-        ? eventPoints[eventPoints.length - 1]
-        : interpolateGeoPoint(
-            effectiveOrigin,
-            destination,
-            progress,
-            shipment?.shippingStatus === "Delivered"
-              ? "Đã giao tới người nhận"
-              : shipment?.shippingStatus === "InTransit"
-                ? "Đang trên đường giao tới bạn"
-                : "Đang xử lý tại kho"
-          );
 
     const map = L.map(el, {
       zoomControl: true,
@@ -122,39 +73,66 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       attribution: "&copy; OpenStreetMap",
     }).addTo(map);
 
-    const routeWaypoints: L.LatLngExpression[] = [
-      [effectiveOrigin.lat, effectiveOrigin.lng],
+    const whName = sellerOrder?.warehouse?.name || sellerOrder?.warehouseName || "Kho xuất hàng";
+    const whAddr = sellerOrder?.warehouse?.address || sellerOrder?.warehouseAddress || "";
+
+    const isSameCoords =
+      hasDestinationCoords &&
+      whLat === destLat &&
+      whLng === destLng;
+
+    if (isSameCoords) {
+      L.marker([whLat!, whLng!], {
+        icon: createPinIcon("#0f766e", "📍"),
+      })
+        .bindPopup(
+          `<strong>Kho xuất:</strong> ${whName}<br/>${whAddr}<hr style="margin:4px 0"/><strong>Điểm giao:</strong> ${destinationAddress}`
+        )
+        .addTo(map);
+
+      map.setView([whLat!, whLng!], 14);
+      return () => {
+        map.remove();
+        mapRef.current = null;
+      };
+    }
+
+    L.marker([whLat!, whLng!], {
+      icon: createPinIcon("#0f766e", "🏭"),
+    })
+      .bindPopup(`<strong>Kho xuất:</strong> ${whName}<br/>${whAddr}`)
+      .addTo(map);
+
+    if (!hasDestinationCoords) {
+      map.setView([whLat!, whLng!], 13);
+      return () => {
+        map.remove();
+        mapRef.current = null;
+      };
+    }
+
+    const eventPoints = (sellerOrder?.shipment?.trackingEvents ?? [])
+      .slice()
+      .reverse()
+      .filter((ev) => ev.latitude != null && ev.longitude != null)
+      .map((ev) => ({
+        lat: Number(ev.latitude),
+        lng: Number(ev.longitude),
+        label: `${ev.title}${ev.locationName ? ` (${ev.locationName})` : ""}`,
+      }));
+
+    const fullRoute: L.LatLngExpression[] = [
+      [whLat!, whLng!],
       ...eventPoints.map((p): L.LatLngExpression => [p.lat, p.lng]),
-      [destination.lat, destination.lng],
+      [destLat!, destLng!],
     ];
 
-    // Toàn tuyến nét đứt (dự kiến)
-    L.polyline(routeWaypoints, {
+    L.polyline(fullRoute, {
       color: "#94a3b8",
       weight: 3,
       dashArray: "6, 8",
       opacity: 0.85,
     }).addTo(map);
-
-    // Chặng đã đi nét liền xanh
-    if (progress > 0) {
-      const traveledPoints: L.LatLngExpression[] = [
-        [effectiveOrigin.lat, effectiveOrigin.lng],
-        ...eventPoints.map((p): L.LatLngExpression => [p.lat, p.lng]),
-        [currentPoint.lat, currentPoint.lng],
-      ];
-      L.polyline(traveledPoints, {
-        color: "#0f766e",
-        weight: 4,
-        opacity: 0.95,
-      }).addTo(map);
-    }
-
-    L.marker([effectiveOrigin.lat, effectiveOrigin.lng], {
-      icon: createPinIcon("#0f766e", "🏭"),
-    })
-      .bindPopup(`<strong>Kho xuất:</strong> ${warehouseName || "Kho sàn"}<br/>${warehouseAddress || ""}`)
-      .addTo(map);
 
     eventPoints.forEach((pt) => {
       L.marker([pt.lat, pt.lng], {
@@ -164,28 +142,122 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         .addTo(map);
     });
 
-    if (progress > 0 && progress < 1) {
-      L.marker([currentPoint.lat, currentPoint.lng], {
-        icon: createPinIcon("#f97316", "🚚"),
-      })
-        .bindPopup(`<strong>Vị trí hiện tại:</strong> ${currentPoint.label}`)
-        .addTo(map);
-    }
-
-    L.marker([destination.lat, destination.lng], {
+    L.marker([destLat!, destLng!], {
       icon: createPinIcon("#dc2626", "📍"),
     })
-      .bindPopup(`<strong>Địa chỉ nhận:</strong> ${destinationAddress}`)
+      .bindPopup(`<strong>Điểm giao hàng:</strong> ${destinationAddress}`)
       .addTo(map);
 
-    const bounds = L.latLngBounds(routeWaypoints);
-    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+    const initialLat = prevTruckPosRef.current?.lat ?? estLat ?? whLat!;
+    const initialLng = prevTruckPosRef.current?.lng ?? estLng ?? whLng!;
+
+    traveledLineRef.current = L.polyline(
+      [
+        [whLat!, whLng!],
+        [initialLat, initialLng],
+      ],
+      {
+        color: "#0f766e",
+        weight: 4,
+        opacity: 0.95,
+      }
+    ).addTo(map);
+
+    truckMarkerRef.current = L.marker([initialLat, initialLng], {
+      icon: createPinIcon("#f97316", "🚚"),
+    })
+      .bindPopup(`<strong>Vị trí ước tính</strong> (${Math.round(progress * 100)}% lộ trình)`)
+      .addTo(map);
+
+    map.fitBounds(L.latLngBounds(fullRoute), { padding: [36, 36], maxZoom: 13 });
 
     return () => {
+      if (animFrameRef.current != null) {
+        cancelAnimationFrame(animFrameRef.current);
+      }
       map.remove();
       mapRef.current = null;
+      truckMarkerRef.current = null;
+      traveledLineRef.current = null;
     };
-  }, [warehouseName, warehouseAddress, destinationAddress, orderStatus, shipment]);
+    // Khởi tạo lại map khi đổi kiện hàng hoặc đổi tọa độ gốc/đích
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sellerOrder?.sellerOrderId, whLat, whLng, destLat, destLng, destinationAddress]);
+
+  useEffect(() => {
+    if (!hasWarehouseCoords || !hasDestinationCoords || estLat === null || estLng === null) {
+      return;
+    }
+
+    const marker = truckMarkerRef.current;
+    const traveledLine = traveledLineRef.current;
+    if (!marker || !traveledLine) return;
+
+    const start = prevTruckPosRef.current ?? { lat: estLat, lng: estLng };
+    const end = { lat: estLat, lng: estLng };
+
+    marker.setPopupContent(
+      `<strong>Vị trí ước tính</strong> (${Math.round(progress * 100)}% lộ trình)`
+    );
+
+    if (start.lat === end.lat && start.lng === end.lng) {
+      marker.setLatLng([end.lat, end.lng]);
+      traveledLine.setLatLngs([
+        [whLat!, whLng!],
+        [end.lat, end.lng],
+      ]);
+      prevTruckPosRef.current = end;
+      return;
+    }
+
+    const durationMs = 900;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const curLat = start.lat + (end.lat - start.lat) * eased;
+      const curLng = start.lng + (end.lng - start.lng) * eased;
+
+      marker.setLatLng([curLat, curLng]);
+      traveledLine.setLatLngs([
+        [whLat!, whLng!],
+        [curLat, curLng],
+      ]);
+
+      if (t < 1) {
+        animFrameRef.current = requestAnimationFrame(step);
+      } else {
+        prevTruckPosRef.current = end;
+        animFrameRef.current = null;
+      }
+    };
+
+    animFrameRef.current = requestAnimationFrame(step);
+    return () => {
+      if (animFrameRef.current != null) {
+        cancelAnimationFrame(animFrameRef.current);
+      }
+    };
+  }, [estLat, estLng, progress, hasWarehouseCoords, hasDestinationCoords, whLat, whLng]);
+
+  if (!hasWarehouseCoords) {
+    return (
+      <div
+        style={{
+          padding: "24px",
+          borderRadius: "10px",
+          border: "1px dashed var(--color-border)",
+          background: "#f8fafc",
+          color: "var(--color-muted)",
+          fontSize: "13px",
+          textAlign: "center",
+        }}
+      >
+        Chưa có tọa độ kho xuất hàng để hiển thị bản đồ.
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -200,18 +272,44 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
           zIndex: 1,
         }}
       />
+
+      {!hasDestinationCoords && (
+        <div
+          role="status"
+          style={{
+            padding: "8px 12px",
+            borderRadius: "8px",
+            background: "#fffbeb",
+            border: "1px solid #fde68a",
+            color: "#92400e",
+            fontSize: "12px",
+          }}
+        >
+          Chưa có vị trí giao hàng (đơn hàng chưa gắn tọa độ điểm nhận).
+        </div>
+      )}
+
       <div
         style={{
           display: "flex",
           flexWrap: "wrap",
-          gap: "12px",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "8px",
           fontSize: "12px",
           color: "var(--color-muted)",
         }}
       >
-        <span>🏭 Kho xuất</span>
-        <span>🚚 Vị trí kiện hàng</span>
-        <span>📍 Điểm giao hàng</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+          <span>🏭 Kho xuất</span>
+          <span>🚚 Vị trí ước tính ({Math.round(progress * 100)}%)</span>
+          <span>📍 Điểm giao hàng</span>
+        </div>
+        {sellerOrder?.estimatedDeliveryAt && (
+          <span style={{ fontWeight: 600, color: "var(--color-primary)" }}>
+            Dự kiến giao: {formatDate(sellerOrder.estimatedDeliveryAt)}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -199,9 +199,14 @@ export const WarehouseShipmentsPage: React.FC = () => {
                       </td>
                       <td>
                         <StatusBadge status={sh.shippingStatus} domain="shipment" />
+                        {(sh.deliveryAttempts ?? 0) > 0 && (
+                          <div style={{ fontSize: "0.72rem", color: "#b91c1c", marginTop: "3px" }}>
+                            Thất bại: {sh.deliveryAttempts}/3 lần
+                          </div>
+                        )}
                       </td>
                       <td className="ew-table__cell--right">
-                        <div style={{ display: "inline-flex", gap: "6px" }}>
+                        <div style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" }}>
                           {nextAction && (
                             <Button
                               variant="primary"
@@ -213,6 +218,33 @@ export const WarehouseShipmentsPage: React.FC = () => {
                                 : nextAction.next === "InTransit"
                                   ? "Đang giao"
                                   : "Đã giao"}
+                            </Button>
+                          )}
+                          {(sh.shippingStatus === "PickedUp" || sh.shippingStatus === "InTransit") && (
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => setFailTarget(sh)}
+                            >
+                              Giao thất bại
+                            </Button>
+                          )}
+                          {sh.shippingStatus === "Failed" && (sh.deliveryAttempts ?? 0) < 3 && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => handleAdvanceStatus(sh, "InTransit")}
+                            >
+                              Giao lại
+                            </Button>
+                          )}
+                          {sh.shippingStatus === "Failed" && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleAdvanceStatus(sh, "Returned")}
+                            >
+                              Hoàn hàng
                             </Button>
                           )}
                           <Button
@@ -246,19 +278,21 @@ export const WarehouseShipmentsPage: React.FC = () => {
         }
         onClose={() => setSelectedId(null)}
         footer={
-          selected && NEXT_STATUS_ACTION[selected.shippingStatus] ? (
+          selected ? (
             <>
-              <Button
-                variant="primary"
-                fullWidth
-                leftIcon={<CheckCircle2 size={15} />}
-                onClick={() =>
-                  handleAdvanceStatus(selected, NEXT_STATUS_ACTION[selected.shippingStatus]!.next)
-                }
-              >
-                {NEXT_STATUS_ACTION[selected.shippingStatus]!.label}
-              </Button>
-              {selected.shippingStatus === "InTransit" && (
+              {NEXT_STATUS_ACTION[selected.shippingStatus] && (
+                <Button
+                  variant="primary"
+                  fullWidth
+                  leftIcon={<CheckCircle2 size={15} />}
+                  onClick={() =>
+                    handleAdvanceStatus(selected, NEXT_STATUS_ACTION[selected.shippingStatus]!.next)
+                  }
+                >
+                  {NEXT_STATUS_ACTION[selected.shippingStatus]!.label}
+                </Button>
+              )}
+              {(selected.shippingStatus === "PickedUp" || selected.shippingStatus === "InTransit") && (
                 <Button
                   variant="danger"
                   fullWidth
@@ -266,6 +300,25 @@ export const WarehouseShipmentsPage: React.FC = () => {
                   onClick={() => setFailTarget(selected)}
                 >
                   Báo giao thất bại (Failed)
+                </Button>
+              )}
+              {selected.shippingStatus === "Failed" && (selected.deliveryAttempts ?? 0) < 3 && (
+                <Button
+                  variant="primary"
+                  fullWidth
+                  leftIcon={<Truck size={15} />}
+                  onClick={() => handleAdvanceStatus(selected, "InTransit")}
+                >
+                  Giao lại (Lần {(selected.deliveryAttempts ?? 0) + 1}/3)
+                </Button>
+              )}
+              {selected.shippingStatus === "Failed" && (
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => handleAdvanceStatus(selected, "Returned")}
+                >
+                  Chuyển hoàn hàng về kho (Returned)
                 </Button>
               )}
             </>

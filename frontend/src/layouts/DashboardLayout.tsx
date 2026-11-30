@@ -5,6 +5,7 @@ import type { NavItem } from "@/constants/navigation";
 import { ROUTES } from "@/constants/routes";
 import { Sidebar } from "@/layouts/Sidebar";
 import { useAuthStore } from "@/stores/authStore";
+import { NotificationBell } from "@/features/notifications/components/NotificationBell";
 import { authService } from "@/services/authService";
 import {
   ROLE_LABELS,
@@ -135,6 +136,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                 ))}
               </div>
             )}
+
+            <NotificationBell allNotificationsRoute={`${basePath}/notifications`} />
 
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <div

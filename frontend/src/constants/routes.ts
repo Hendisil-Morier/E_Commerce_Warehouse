@@ -16,9 +16,11 @@ export const ROUTES = {
   ACCOUNT_ADDRESSES: "/account/addresses",
   CHANGE_PASSWORD: "/account/change-password",
   BECOME_SELLER: "/become-seller",
+  NOTIFICATIONS: "/notifications",
 
   // Seller Area (/seller)
   SELLER: "/seller",
+  SELLER_NOTIFICATIONS: "/seller/notifications",
   SELLER_SHOPS: "/seller/shops",
   SELLER_PRODUCTS: "/seller/products",
   SELLER_PRODUCT_NEW: "/seller/products/new",
@@ -31,6 +33,7 @@ export const ROUTES = {
 
   // Warehouse Area (/warehouse)
   WAREHOUSE: "/warehouse",
+  WAREHOUSE_NOTIFICATIONS: "/warehouse/notifications",
   WAREHOUSE_LIST: "/warehouse/warehouses",
   WAREHOUSE_LOCATIONS: "/warehouse/warehouses/:id/locations",
   WAREHOUSE_INVENTORY: "/warehouse/inventory",
@@ -47,6 +50,7 @@ export const ROUTES = {
 
   // Admin Area (/admin)
   ADMIN: "/admin",
+  ADMIN_NOTIFICATIONS: "/admin/notifications",
   ADMIN_SELLERS: "/admin/sellers",
   ADMIN_PRODUCTS: "/admin/products",
   ADMIN_ORDERS: "/admin/orders",

@@ -29,17 +29,17 @@ internal static class OrderStatusCalculator
             .Where(so => so.Status != SellerOrderStatuses.Cancelled)
             .ToList();
 
-        if (active.All(so => so.Status == SellerOrderStatuses.Delivered))
+        if (active.All(so => so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
         {
             return OrderStatuses.Completed;
         }
 
-        if (active.All(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered))
+        if (active.All(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
         {
             return OrderStatuses.Shipped;
         }
 
-        if (active.Any(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered))
+        if (active.Any(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
         {
             return OrderStatuses.PartiallyShipped;
         }
@@ -56,5 +56,76 @@ internal static class OrderStatusCalculator
             p.PaymentStatus == PaymentStatuses.Paid || p.PaymentMethod == PaymentMethods.COD);
 
         return isPaidOrCod ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment;
+    }
+}
+
+public static class OrderTabClassifier
+{
+    public const string TabPendingPayment = "PendingPayment";
+    public const string TabPending = "Pending";
+    public const string TabPreparing = "Preparing";
+    public const string TabShipping = "Shipping";
+    public const string TabDelivered = "Delivered";
+    public const string TabCancelled = "Cancelled";
+    public const string TabReturns = "Returns";
+
+    public static string ClassifyCustomerOrder(
+        string orderStatus,
+        IReadOnlyCollection<string> sellerOrderStatuses,
+        bool hasReturnRequest)
+    {
+        if (hasReturnRequest || sellerOrderStatuses.Any(s => s == SellerOrderStatuses.Returned))
+        {
+            return TabReturns;
+        }
+
+        if (orderStatus == OrderStatuses.Cancelled || orderStatus == OrderStatuses.Expired)
+        {
+            return TabCancelled;
+        }
+
+        if (orderStatus == OrderStatuses.PendingPayment)
+        {
+            return TabPendingPayment;
+        }
+
+        if (sellerOrderStatuses.Any(s => s == SellerOrderStatuses.Shipped || s == SellerOrderStatuses.DeliveryFailed))
+        {
+            return TabShipping;
+        }
+
+        var active = sellerOrderStatuses.Where(s => s != SellerOrderStatuses.Cancelled).ToList();
+        if (active.Count > 0 && active.All(s => s == SellerOrderStatuses.Delivered || s == SellerOrderStatuses.Completed))
+        {
+            return TabDelivered;
+        }
+
+        if (active.Any(s =>
+                s == SellerOrderStatuses.Confirmed ||
+                s == SellerOrderStatuses.Preparing ||
+                s == SellerOrderStatuses.ReadyToShip))
+        {
+            return TabPreparing;
+        }
+
+        return TabPending;
+    }
+
+    public static string ClassifySellerOrder(string sellerOrderStatus, bool hasReturnRequest)
+    {
+        if (hasReturnRequest || sellerOrderStatus == SellerOrderStatuses.Returned)
+        {
+            return TabReturns;
+        }
+
+        return sellerOrderStatus switch
+        {
+            SellerOrderStatuses.Pending => TabPending,
+            SellerOrderStatuses.Confirmed or SellerOrderStatuses.Preparing or SellerOrderStatuses.ReadyToShip => TabPreparing,
+            SellerOrderStatuses.Shipped or SellerOrderStatuses.DeliveryFailed => TabShipping,
+            SellerOrderStatuses.Delivered or SellerOrderStatuses.Completed => TabDelivered,
+            SellerOrderStatuses.Cancelled => TabCancelled,
+            _ => TabPending
+        };
     }
 }

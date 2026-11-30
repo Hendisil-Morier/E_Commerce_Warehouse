@@ -21,6 +21,7 @@ public class ReturnService : IReturnService
     private readonly IValidator<CreateReturnRequestDto> _createValidator;
     private readonly IValidator<RejectReturnRequestDto> _rejectValidator;
     private readonly IValidator<InspectReturnItemRequestDto> _inspectValidator;
+    private readonly INotificationService? _notificationService;
 
     public ReturnService(
         IReturnRepository returnRepository,
@@ -31,7 +32,8 @@ public class ReturnService : IReturnService
         IValidator<ReturnQueryDto> queryValidator,
         IValidator<CreateReturnRequestDto> createValidator,
         IValidator<RejectReturnRequestDto> rejectValidator,
-        IValidator<InspectReturnItemRequestDto> inspectValidator)
+        IValidator<InspectReturnItemRequestDto> inspectValidator,
+        INotificationService? notificationService = null)
     {
         _returnRepository = returnRepository;
         _refundRepository = refundRepository;
@@ -42,6 +44,7 @@ public class ReturnService : IReturnService
         _createValidator = createValidator;
         _rejectValidator = rejectValidator;
         _inspectValidator = inspectValidator;
+        _notificationService = notificationService;
     }
 
     public async Task<ReturnRequestDto> CreateReturnRequestAsync(
@@ -114,6 +117,16 @@ public class ReturnService : IReturnService
         };
 
         await _returnRepository.AddAsync(returnRequest, cancellationToken);
+        if (_notificationService != null && sellerOrder.Seller != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                sellerOrder.Seller.UserId,
+                NotificationTypes.SellerReturnRequested,
+                $"Yêu cầu trả hàng mới {returnRequest.RequestCode}",
+                $"Khách hàng đã gửi yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId}.",
+                "/seller/returns",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await _returnRepository.GetDtoByIdAsync(returnRequest.ReturnRequestId, cancellationToken)
@@ -203,6 +216,25 @@ public class ReturnService : IReturnService
         rr.ReviewedAt = now;
         rr.UpdatedAt = now;
 
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                rr.CustomerId,
+                NotificationTypes.ReturnUpdated,
+                $"Yêu cầu trả hàng {rr.RequestCode} đã được duyệt",
+                "Yêu cầu trả hàng của bạn đã được chấp nhận. Vui lòng gửi hàng hoàn về kho.",
+                $"/orders/{rr.SellerOrder?.OrderId}",
+                cancellationToken: cancellationToken);
+
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                NotificationTypes.WarehouseReturnToInspect,
+                $"Yêu cầu trả hàng {rr.RequestCode} chờ nhận tại kho",
+                "Yêu cầu trả hàng đã được duyệt, chuẩn bị tiếp nhận và kiểm tra hàng hoàn.",
+                "/warehouse/returns",
+                cancellationToken);
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await _returnRepository.GetDtoByIdAsync(rr.ReturnRequestId, cancellationToken)
@@ -236,6 +268,17 @@ public class ReturnService : IReturnService
         rr.ReviewedBy = userId;
         rr.ReviewedAt = now;
         rr.UpdatedAt = now;
+
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                rr.CustomerId,
+                NotificationTypes.ReturnUpdated,
+                $"Yêu cầu trả hàng {rr.RequestCode} bị từ chối",
+                $"Lý do: {rr.RejectReason}",
+                $"/orders/{rr.SellerOrder?.OrderId}",
+                cancellationToken: cancellationToken);
+        }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -291,6 +334,17 @@ public class ReturnService : IReturnService
 
             rr.Status = ReturnStatuses.ItemsReceived;
             rr.UpdatedAt = now;
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    rr.CustomerId,
+                    NotificationTypes.ReturnUpdated,
+                    $"Kho đã nhận hàng hoàn {rr.RequestCode}",
+                    "Kho đã tiếp nhận kiện hàng hoàn trả và đang tiến hành kiểm tra.",
+                    $"/orders/{rr.SellerOrder?.OrderId}",
+                    cancellationToken: ct);
+            }
 
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);

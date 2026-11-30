@@ -96,6 +96,7 @@ builder.Services.AddApplication();
 // Đăng ký Infrastructure (DbContext, UnitOfWork, Repositories, AuthService, Storage...)
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<ECommerceWarehouse.WebAPI.BackgroundServices.OrderExpirationBackgroundService>();
+builder.Services.AddHostedService<ECommerceWarehouse.WebAPI.BackgroundServices.OrderAutoCompleteBackgroundService>();
 
 builder.Services.AddRateLimiter(options =>
 {

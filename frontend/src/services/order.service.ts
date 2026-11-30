@@ -8,6 +8,8 @@ import type {
   OrderListItemDto,
   OrderPagedResult,
   OrderQuery,
+  OrderStatusCountsDto,
+  OrderTrackingDto,
   PaymentDto,
 } from "@/types/order";
 
@@ -39,9 +41,23 @@ export const orderService = {
     return response.data;
   },
 
+  async getMyOrderStatusCounts(): Promise<OrderStatusCountsDto> {
+    const response = await axiosClient.get<OrderStatusCountsDto>(
+      API_ENDPOINTS.ORDERS.STATUS_COUNTS
+    );
+    return response.data;
+  },
+
   async getMyOrderById(orderId: number): Promise<OrderDetailDto> {
     const response = await axiosClient.get<OrderDetailDto>(
       API_ENDPOINTS.ORDERS.BY_ID(orderId)
+    );
+    return response.data;
+  },
+
+  async getMyOrderTracking(orderId: number): Promise<OrderTrackingDto> {
+    const response = await axiosClient.get<OrderTrackingDto>(
+      API_ENDPOINTS.ORDERS.TRACKING(orderId)
     );
     return response.data;
   },
@@ -53,6 +69,28 @@ export const orderService = {
     const response = await axiosClient.post<OrderDetailDto>(
       API_ENDPOINTS.ORDERS.CANCEL(orderId),
       payload
+    );
+    return response.data;
+  },
+
+  async cancelMySellerOrder(
+    orderId: number,
+    sellerOrderId: number,
+    payload: CancelOrderRequest
+  ): Promise<OrderDetailDto> {
+    const response = await axiosClient.post<OrderDetailDto>(
+      API_ENDPOINTS.ORDERS.CANCEL_SELLER_ORDER(orderId, sellerOrderId),
+      payload
+    );
+    return response.data;
+  },
+
+  async confirmReceived(
+    orderId: number,
+    sellerOrderId: number
+  ): Promise<OrderDetailDto> {
+    const response = await axiosClient.post<OrderDetailDto>(
+      API_ENDPOINTS.ORDERS.CONFIRM_RECEIVED(orderId, sellerOrderId)
     );
     return response.data;
   },

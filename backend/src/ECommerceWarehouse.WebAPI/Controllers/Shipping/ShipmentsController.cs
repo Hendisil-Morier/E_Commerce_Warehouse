@@ -76,10 +76,67 @@ public class ShipmentsController : ControllerBase
     }
 
     /// <summary>
-    /// Thêm chặng hành trình trung chuyển cho vận đơn (Nhân viên kho, Quản lý kho, Admin)
+    /// Đánh dấu giao hàng thất bại (tăng DeliveryAttempts, chuyển SellerOrder -> DeliveryFailed)
+    /// </summary>
+    [HttpPost("shipments/{id:long}/fail")]
+    [Authorize(Roles = $"{RoleNames.WarehouseStaff},{RoleNames.WarehouseManager},{RoleNames.Admin}")]
+    [ProducesResponseType(typeof(ShipmentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ShipmentDto>> FailShipment(
+        long id,
+        [FromBody] FailShipmentRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _shipmentService.FailShipmentAsync(id, request, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Giao lại vận đơn đã thất bại (chỉ cho phép khi DeliveryAttempts &lt; MaxDeliveryAttempts)
+    /// </summary>
+    [HttpPost("shipments/{id:long}/redeliver")]
+    [Authorize(Roles = $"{RoleNames.WarehouseStaff},{RoleNames.WarehouseManager},{RoleNames.Admin}")]
+    [ProducesResponseType(typeof(ShipmentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ShipmentDto>> RedeliverShipment(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _shipmentService.RedeliverShipmentAsync(id, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Hoàn hàng về kho (tạo phiếu nhập hoàn nháp vào vùng Returns, không tự cộng tồn bán được)
+    /// </summary>
+    [HttpPost("shipments/{id:long}/return")]
+    [Authorize(Roles = $"{RoleNames.WarehouseStaff},{RoleNames.WarehouseManager},{RoleNames.Admin}")]
+    [ProducesResponseType(typeof(ShipmentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ShipmentDto>> ReturnShipment(
+        long id,
+        [FromBody] ReturnShipmentRequestDto? request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _shipmentService.ReturnShipmentAsync(id, request, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Thêm chặng hành trình trung chuyển cho vận đơn (Quản lý kho, Admin)
     /// </summary>
     [HttpPost("shipments/{id:long}/events")]
-    [Authorize(Roles = $"{RoleNames.WarehouseStaff},{RoleNames.WarehouseManager},{RoleNames.Admin}")]
+    [Authorize(Roles = $"{RoleNames.WarehouseManager},{RoleNames.Admin}")]
     [ProducesResponseType(typeof(ShipmentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

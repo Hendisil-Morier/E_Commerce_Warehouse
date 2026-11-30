@@ -10,8 +10,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useMyOrderTracking } from "@/features/customer/hooks/useOrders";
 import { useToast } from "@/hooks/useToast";
-import type { OrderDetailDto, OrderSellerOrderDto } from "@/types/order";
+import type { OrderDetailDto, OrderSellerOrderDto, OrderTrackingPackageDto } from "@/types/order";
 import { formatDate } from "@/utils/formatters";
 import { OrderTrackingMap } from "./OrderTrackingMap";
 
@@ -81,6 +82,7 @@ const STATUS_VI_MAP: Record<string, string> = {
 
 export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ order }) => {
   const toast = useToast();
+  const { data: trackingData } = useMyOrderTracking(order.orderId);
   const [selectedSellerOrderId, setSelectedSellerOrderId] = useState<number>(
     order.sellerOrders[0]?.sellerOrderId ?? 0
   );
@@ -93,16 +95,41 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
     [order.sellerOrders, selectedSellerOrderId]
   );
 
+  const activePackage = useMemo<OrderTrackingPackageDto | undefined>(
+    () =>
+      trackingData?.packages.find(
+        (pkg) => pkg.sellerOrderId === activeSellerOrder?.sellerOrderId
+      ) ?? trackingData?.packages[0],
+    [activeSellerOrder?.sellerOrderId, trackingData?.packages]
+  );
+
   const isTerminated =
     order.orderStatus === "Cancelled" ||
     order.orderStatus === "Expired" ||
     activeSellerOrder?.status === "Cancelled" ||
     activeSellerOrder?.status === "DeliveryFailed" ||
-    activeSellerOrder?.shipment?.shippingStatus === "Failed";
+    activeSellerOrder?.status === "Returned" ||
+    activeSellerOrder?.shipment?.shippingStatus === "Failed" ||
+    activeSellerOrder?.shipment?.shippingStatus === "Returned";
 
-  const currentStep = resolveStepIndex(order.orderStatus, activeSellerOrder);
+  const currentStep = activePackage
+    ? activePackage.currentStepIndex
+    : resolveStepIndex(order.orderStatus, activeSellerOrder);
+
+  const beTimeline = activePackage?.timeline;
 
   const timelineEntries = useMemo<TimelineEntry[]>(() => {
+    if (beTimeline?.length) {
+      return beTimeline.map((ev, idx) => ({
+        id: `${ev.source}-${idx}-${ev.eventTime}`,
+        title: ev.title,
+        description: ev.description,
+        location: ev.locationName,
+        time: ev.eventTime,
+        isLatest: idx === 0,
+      }));
+    }
+
     const entries: TimelineEntry[] = [];
     const shipment = activeSellerOrder?.shipment;
 
@@ -142,7 +169,7 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
     entries.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
     if (entries[0]) entries[0].isLatest = true;
     return entries;
-  }, [activeSellerOrder, order.createdAt, order.statusHistories]);
+  }, [beTimeline, activeSellerOrder, order.createdAt, order.statusHistories]);
 
   const visibleTimeline = showAllEvents ? timelineEntries : timelineEntries.slice(0, 5);
   const destinationAddress = `${order.shippingStreetAddress}, ${order.shippingWard}, ${order.shippingDistrict}, ${order.shippingProvince}`;
@@ -223,10 +250,12 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
           <XCircle size={18} />
           <span>
             {order.orderStatus === "Cancelled" || activeSellerOrder?.status === "Cancelled"
-              ? `Đơn hàng đã hủy${order.cancelReason ? `: ${order.cancelReason}` : ""}`
+              ? `Đơn hàng đã hủy${activeSellerOrder?.cancelReason ?? order.cancelReason ? `: ${activeSellerOrder?.cancelReason ?? order.cancelReason}` : ""}`
               : order.orderStatus === "Expired"
                 ? "Đơn hàng đã hết hạn thanh toán"
-                : `Giao hàng thất bại${activeSellerOrder?.shipment?.failedReason ? `: ${activeSellerOrder.shipment.failedReason}` : ""}`}
+                : activeSellerOrder?.status === "Returned" || activeSellerOrder?.shipment?.shippingStatus === "Returned"
+                  ? "Đơn hàng đang được hoàn về kho xử lý"
+                  : `Giao hàng thất bại${(activePackage?.deliveryAttempts ?? activeSellerOrder?.shipment?.deliveryAttempts) ? ` (Lần ${activePackage?.deliveryAttempts ?? activeSellerOrder?.shipment?.deliveryAttempts})` : ""}${activePackage?.failedReason ?? activeSellerOrder?.shipment?.failedReason ? `: ${activePackage?.failedReason ?? activeSellerOrder?.shipment?.failedReason}` : ""}`}
           </span>
         </div>
       ) : (
@@ -241,8 +270,11 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
         >
           {STEP_LABELS.map((step, index) => {
             const Icon = step.icon;
-            const isDone = index <= currentStep;
-            const isCurrent = index === currentStep;
+            const beStep = activePackage?.steps[index];
+            const isDone = beStep ? beStep.isCompleted || beStep.isCurrent : index <= currentStep;
+            const isCurrent = beStep ? beStep.isCurrent : index === currentStep;
+            const label = beStep?.label ?? step.label;
+            const completedAt = beStep?.completedAt;
             return (
               <div
                 key={step.key}
@@ -279,8 +311,13 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
                     lineHeight: 1.3,
                   }}
                 >
-                  {step.label}
+                  {label}
                 </div>
+                {completedAt && (
+                  <div style={{ fontSize: "10px", color: "var(--color-muted)" }}>
+                    {formatDate(completedAt)}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -333,6 +370,14 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
               </button>
             </>
           )}
+          {activeSellerOrder?.estimatedDeliveryAt && (
+            <>
+              <span>•</span>
+              <span style={{ color: "var(--color-primary)", fontWeight: 600 }}>
+                Dự kiến giao: {formatDate(activeSellerOrder.estimatedDeliveryAt)}
+              </span>
+            </>
+          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -357,15 +402,17 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({ orde
         }}
       >
         <div>
-          <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "8px", display: "flex", alignItems: "center", gap: "6px" }}>
-            <MapPin size={15} color="var(--color-primary)" /> Bản đồ hành trình giao hàng
+          <div style={{ fontSize: "13px", fontWeight: 600, marginBottom: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <MapPin size={15} color="var(--color-primary)" /> Bản đồ hành trình giao hàng
+            </span>
+            <span style={{ fontSize: "11px", color: "var(--color-muted)", fontWeight: 500 }}>
+              Vị trí ước tính
+            </span>
           </div>
           <OrderTrackingMap
-            warehouseName={activeSellerOrder?.warehouseName}
-            warehouseAddress={activeSellerOrder?.warehouseAddress}
+            sellerOrder={activeSellerOrder}
             destinationAddress={destinationAddress}
-            orderStatus={order.orderStatus}
-            shipment={activeSellerOrder?.shipment}
           />
         </div>
 

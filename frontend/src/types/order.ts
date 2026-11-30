@@ -26,8 +26,30 @@ export interface CreatePaymentRequest {
 export interface OrderQuery {
   status?: string;
   search?: string;
+  q?: string;
   page?: number;
   pageSize?: number;
+}
+
+export interface OrderStatusCountsDto {
+  total: number;
+  pendingPayment: number;
+  pending: number;
+  preparing: number;
+  shipping: number;
+  delivered: number;
+  cancelled: number;
+  returns: number;
+}
+
+export interface SellerOrderStatusCountsDto {
+  total: number;
+  pending: number;
+  preparing: number;
+  shipping: number;
+  delivered: number;
+  cancelled: number;
+  returns: number;
 }
 
 export interface OrderItemDto {
@@ -52,6 +74,24 @@ export interface ShipmentTrackingEventDto {
   eventTime: string;
 }
 
+export interface TrackingWarehouseDto {
+  name: string | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface TrackingPointDto {
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface TrackingEstimatedPositionDto {
+  lat: number | null;
+  lng: number | null;
+  progress: number;
+}
+
 export interface OrderShipmentDto {
   shipmentId: number;
   carrierCode: string | null;
@@ -59,8 +99,10 @@ export interface OrderShipmentDto {
   trackingNumber: string | null;
   shippingStatus: string;
   codAmount: number;
+  deliveryAttempts?: number;
   failedReason: string | null;
   shippedAt: string | null;
+  estimatedDeliveryAt: string | null;
   deliveredAt: string | null;
   createdAt: string;
   trackingEvents: ShipmentTrackingEventDto[];
@@ -73,6 +115,11 @@ export interface OrderSellerOrderDto {
   warehouseId: number | null;
   warehouseName: string | null;
   warehouseAddress: string | null;
+  warehouse: TrackingWarehouseDto | null;
+  destination: TrackingPointDto | null;
+  estimatedPosition: TrackingEstimatedPositionDto | null;
+  estimatedDeliveryAt: string | null;
+  isEstimated: boolean;
   subtotal: number;
   status: string;
   cancelReason: string | null;
@@ -128,6 +175,8 @@ export interface OrderDetailDto {
   shippingDistrict: string;
   shippingWard: string;
   shippingStreetAddress: string;
+  shippingLatitude?: number | null;
+  shippingLongitude?: number | null;
   subtotal: number;
   shippingFee: number;
   discountAmount: number;
@@ -142,4 +191,57 @@ export interface OrderDetailDto {
   sellerOrders: OrderSellerOrderDto[];
   payments: PaymentDto[];
   statusHistories: OrderStatusHistoryDto[];
+}
+
+export interface OrderTrackingStepDto {
+  key: string;
+  label: string;
+  isCompleted: boolean;
+  isCurrent: boolean;
+  completedAt: string | null;
+}
+
+export interface MergedTrackingEventDto {
+  source: string;
+  code: string | null;
+  title: string;
+  description: string | null;
+  locationName: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  eventTime: string;
+  actorUserId: number | null;
+}
+
+export interface OrderTrackingPackageDto {
+  sellerOrderId: number;
+  sellerId: number;
+  sellerBusinessName: string;
+  status: string;
+  carrierCode: string | null;
+  carrierName: string | null;
+  trackingNumber: string | null;
+  shippingStatus: string | null;
+  shippedAt: string | null;
+  estimatedDeliveryAt: string | null;
+  deliveredAt: string | null;
+  deliveryAttempts: number;
+  failedReason: string | null;
+  warehouse: TrackingWarehouseDto | null;
+  destination: TrackingPointDto | null;
+  estimatedPosition: TrackingEstimatedPositionDto | null;
+  isEstimated: boolean;
+  currentStepKey: string;
+  currentStepIndex: number;
+  steps: OrderTrackingStepDto[];
+  items: OrderItemDto[];
+  timeline: MergedTrackingEventDto[];
+}
+
+export interface OrderTrackingDto {
+  orderId: number;
+  orderCode: string;
+  orderStatus: string;
+  createdAt: string;
+  packages: OrderTrackingPackageDto[];
 }

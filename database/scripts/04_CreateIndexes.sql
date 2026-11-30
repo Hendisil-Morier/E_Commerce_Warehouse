@@ -190,3 +190,11 @@ CREATE INDEX IX_SellerSettlements_Seller_Status_Created
 
 CREATE INDEX IX_SellerSettlementItems_Settlement
     ON SellerSettlementItems (SettlementId);
+
+-- Thông báo người dùng: lọc chưa đọc và sắp xếp mới nhất trước.
+CREATE INDEX IX_Notifications_UserId_IsRead_CreatedAt
+    ON Notifications (UserId, IsRead, CreatedAt DESC);
+
+-- Tìm kiếm đơn hàng theo tên sản phẩm trong OrderItems.
+CREATE INDEX IX_OrderItems_ProductNameSnapshot
+    ON OrderItems (ProductNameSnapshot);

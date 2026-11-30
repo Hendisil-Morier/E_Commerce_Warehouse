@@ -20,6 +20,8 @@ public class SellerOrderService : ISellerOrderService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<SellerOrderQueryDto> _queryValidator;
     private readonly IValidator<CancelSellerOrderRequestDto> _cancelValidator;
+    private readonly ITrackingEventWriter _trackingEventWriter;
+    private readonly INotificationService? _notificationService;
 
     public SellerOrderService(
         IOrderRepository orderRepository,
@@ -29,7 +31,9 @@ public class SellerOrderService : ISellerOrderService
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<SellerOrderQueryDto> queryValidator,
-        IValidator<CancelSellerOrderRequestDto> cancelValidator)
+        IValidator<CancelSellerOrderRequestDto> cancelValidator,
+        ITrackingEventWriter? trackingEventWriter = null,
+        INotificationService? notificationService = null)
     {
         _orderRepository = orderRepository;
         _refundRepository = refundRepository;
@@ -39,6 +43,8 @@ public class SellerOrderService : ISellerOrderService
         _currentUser = currentUser;
         _queryValidator = queryValidator;
         _cancelValidator = cancelValidator;
+        _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository);
+        _notificationService = notificationService;
     }
 
     public async Task<PagedResult<SellerOrderListItemDto>> GetMySellerOrdersAsync(
@@ -48,6 +54,12 @@ public class SellerOrderService : ISellerOrderService
         await _queryValidator.ValidateAndThrowAsync(query, cancellationToken);
         var sellerId = await RequireSellerIdAsync(cancellationToken);
         return await _orderRepository.GetSellerOrdersPagedAsync(sellerId, query, cancellationToken);
+    }
+
+    public async Task<SellerOrderStatusCountsDto> GetMySellerOrderStatusCountsAsync(CancellationToken cancellationToken = default)
+    {
+        var sellerId = await RequireSellerIdAsync(cancellationToken);
+        return await _orderRepository.GetSellerOrderStatusCountsAsync(sellerId, cancellationToken);
     }
 
     public async Task<SellerOrderDetailDto> GetMySellerOrderByIdAsync(
@@ -95,16 +107,15 @@ public class SellerOrderService : ISellerOrderService
             sellerOrder.Status = SellerOrderStatuses.Confirmed;
             sellerOrder.UpdatedAt = now;
 
-            await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-            {
-                OrderId = sellerOrder.OrderId,
-                SellerOrderId = sellerOrder.SellerOrderId,
-                FromStatus = SellerOrderStatuses.Pending,
-                ToStatus = SellerOrderStatuses.Confirmed,
-                Reason = "Seller xác nhận đơn con",
-                ChangedBy = userId,
-                CreatedAt = now
-            }, ct);
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                sellerOrder.OrderId,
+                sellerOrder.SellerOrderId,
+                SellerOrderStatuses.Pending,
+                SellerOrderStatuses.Confirmed,
+                "Seller xác nhận đơn con",
+                userId,
+                now,
+                ct);
 
             var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(sellerOrder.Order);
             if (nextOrderStatus != sellerOrder.Order.OrderStatus)
@@ -113,15 +124,15 @@ public class SellerOrderService : ISellerOrderService
                 sellerOrder.Order.OrderStatus = nextOrderStatus;
                 sellerOrder.Order.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                {
-                    OrderId = sellerOrder.OrderId,
-                    FromStatus = prevOrderStatus,
-                    ToStatus = nextOrderStatus,
-                    Reason = "Đồng bộ trạng thái tổng hợp từ đơn con",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    sellerOrder.OrderId,
+                    null,
+                    prevOrderStatus,
+                    nextOrderStatus,
+                    "Đồng bộ trạng thái tổng hợp từ đơn con",
+                    userId,
+                    now,
+                    ct);
             }
 
             // Tự sinh Phiếu xuất kho (Draft) từ các dòng giữ chỗ Active của đơn con này
@@ -155,7 +166,30 @@ public class SellerOrderService : ISellerOrderService
                     };
 
                     await _issueRepository.AddAsync(issue, ct);
+
+                    if (_notificationService != null)
+                    {
+                        await _notificationService.CreateForRolesAsync(
+                            [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                            NotificationTypes.WarehouseIssueToPick,
+                            $"Phiếu xuất mới {issue.IssueCode} cần soạn",
+                            $"Đơn con #{sellerOrder.SellerOrderId} ({sellerOrder.Order.OrderCode}) đã được người bán xác nhận.",
+                            "/warehouse/issues",
+                            ct);
+                    }
                 }
+            }
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    sellerOrder.Order.CustomerId,
+                    NotificationTypes.OrderConfirmed,
+                    $"Người bán đã xác nhận đơn {sellerOrder.Order.OrderCode}",
+                    $"Kiện hàng #{sellerOrder.SellerOrderId} đã được xác nhận và chuyển sang kho chuẩn bị.",
+                    $"/orders/{sellerOrder.OrderId}",
+                    sendCustomerEmailIfImportant: true,
+                    ct);
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -214,19 +248,19 @@ public class SellerOrderService : ISellerOrderService
             var prevSoStatus = sellerOrder.Status;
             sellerOrder.Status = SellerOrderStatuses.Cancelled;
             sellerOrder.CancelReason = reason;
+            sellerOrder.CancelledBy = userId;
             sellerOrder.CancelledAt = now;
             sellerOrder.UpdatedAt = now;
 
-            await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-            {
-                OrderId = sellerOrder.OrderId,
-                SellerOrderId = sellerOrder.SellerOrderId,
-                FromStatus = prevSoStatus,
-                ToStatus = SellerOrderStatuses.Cancelled,
-                Reason = reason,
-                ChangedBy = userId,
-                CreatedAt = now
-            }, ct);
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                sellerOrder.OrderId,
+                sellerOrder.SellerOrderId,
+                prevSoStatus,
+                SellerOrderStatuses.Cancelled,
+                reason,
+                userId,
+                now,
+                ct);
 
             var paidPayment = sellerOrder.Order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
             if (paidPayment != null)
@@ -258,18 +292,31 @@ public class SellerOrderService : ISellerOrderService
                 if (nextOrderStatus == OrderStatuses.Cancelled)
                 {
                     sellerOrder.Order.CancelReason = reason;
+                    sellerOrder.Order.CancelledBy = userId;
                     sellerOrder.Order.CancelledAt = now;
                 }
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                {
-                    OrderId = sellerOrder.OrderId,
-                    FromStatus = prevOrderStatus,
-                    ToStatus = nextOrderStatus,
-                    Reason = $"Đồng bộ từ đơn con #{sellerOrder.SellerOrderId} bị hủy",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    sellerOrder.OrderId,
+                    null,
+                    prevOrderStatus,
+                    nextOrderStatus,
+                    $"Đồng bộ từ đơn con #{sellerOrder.SellerOrderId} bị hủy",
+                    userId,
+                    now,
+                    ct);
+            }
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    sellerOrder.Order.CustomerId,
+                    NotificationTypes.OrderCancelled,
+                    $"Đơn hàng {sellerOrder.Order.OrderCode} có kiện bị hủy",
+                    $"Người bán đã hủy kiện hàng #{sellerOrder.SellerOrderId}. Lý do: {reason}",
+                    $"/orders/{sellerOrder.OrderId}",
+                    sendCustomerEmailIfImportant: true,
+                    ct);
             }
 
             await _unitOfWork.SaveChangesAsync(ct);

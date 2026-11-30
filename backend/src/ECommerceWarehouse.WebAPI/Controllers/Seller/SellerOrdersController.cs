@@ -36,6 +36,20 @@ public class SellerOrdersController : ControllerBase
     }
 
     /// <summary>
+    /// Đếm số đơn con của Seller theo từng nhóm tab trạng thái
+    /// </summary>
+    [HttpGet("status-counts")]
+    [ProducesResponseType(typeof(SellerOrderStatusCountsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<SellerOrderStatusCountsDto>> GetMySellerOrderStatusCounts(
+        CancellationToken cancellationToken)
+    {
+        var result = await _sellerOrderService.GetMySellerOrderStatusCountsAsync(cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Xem chi tiết một đơn con thuộc shop của Seller hiện tại
     /// </summary>
     [HttpGet("{id:long}")]

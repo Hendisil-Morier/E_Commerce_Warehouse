@@ -6,6 +6,18 @@ public class SellerOrderQueryDto : PaginationQuery
 {
     public string? Status { get; set; }
     public string? Search { get; set; }
+    public string? Q { get; set; }
+}
+
+public class SellerOrderStatusCountsDto
+{
+    public int Total { get; set; }
+    public int Pending { get; set; }
+    public int Preparing { get; set; }
+    public int Shipping { get; set; }
+    public int Delivered { get; set; }
+    public int Cancelled { get; set; }
+    public int Returns { get; set; }
 }
 
 public class CancelSellerOrderRequestDto

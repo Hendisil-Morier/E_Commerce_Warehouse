@@ -25,13 +25,14 @@ public static class SellerOrderStatuses
     public const string ReadyToShip = "ReadyToShip";
     public const string Shipped = "Shipped";
     public const string Delivered = "Delivered";
+    public const string Completed = "Completed";
     public const string DeliveryFailed = "DeliveryFailed";
     public const string Cancelled = "Cancelled";
     public const string Returned = "Returned";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        Pending, Confirmed, Preparing, ReadyToShip, Shipped, Delivered, DeliveryFailed, Cancelled, Returned
+        Pending, Confirmed, Preparing, ReadyToShip, Shipped, Delivered, Completed, DeliveryFailed, Cancelled, Returned
     };
 
     /// <summary>
@@ -39,7 +40,7 @@ public static class SellerOrderStatuses
     /// </summary>
     public static readonly IReadOnlySet<string> NonCancellable = new HashSet<string>(StringComparer.Ordinal)
     {
-        Shipped, Delivered, DeliveryFailed, Cancelled, Returned
+        Shipped, Delivered, Completed, DeliveryFailed, Cancelled, Returned
     };
 }
 

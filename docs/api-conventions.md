@@ -115,8 +115,9 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 | GET | `/cart` | C | Giỏ của tôi (kèm cảnh báo hết hàng) |
 | POST / PUT / DELETE | `/cart/items[/{id}]` | C | Thêm / đổi số lượng / xóa |
 | POST | `/orders` | C | **Checkout**: tách đơn theo seller, phân bổ kho, giữ chỗ, tạo đơn |
-| GET | `/orders` · `/orders/{id}` | C | Lịch sử và chi tiết đơn |
-| POST | `/orders/{id}/cancel` | C | Hủy (chỉ khi chưa bàn giao vận chuyển) |
+| GET | `/orders` · `/orders/{id}` · `/orders/{id}/tracking` | C | Lịch sử, chi tiết đơn và tiến trình theo dõi gộp |
+| POST | `/orders/{id}/cancel` · `/orders/{orderId}/seller-orders/{id}/cancel` | C | Hủy toàn đơn hoặc từng đơn con (chỉ khi chưa bàn giao vận chuyển) |
+| POST | `/orders/{orderId}/seller-orders/{id}/confirm-received` | C | Xác nhận đã nhận hàng (`Delivered` → `Completed`) |
 | GET | `/seller/orders?status=` | S | Đơn con của shop mình |
 | POST | `/seller/orders/{id}/confirm` · `/cancel` | S | Xác nhận / hủy đơn con |
 | GET | `/admin/orders` | A | Toàn bộ đơn |
@@ -153,6 +154,8 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 | GET | `/carriers` | 🔐 | Danh sách hãng vận chuyển |
 | POST | `/seller-orders/{id}/shipments` | S, WS | Tạo kiện hàng, gắn mã vận đơn |
 | PATCH | `/shipments/{id}/status` | WS, A | Cập nhật Đã lấy / Đang giao / Đã giao / Thất bại |
+| POST | `/shipments/{id}/fail` · `/redeliver` · `/return` | WM, WS, A | Ghi nhận giao thất bại, giao lại (tối đa 3 lần), hoàn về kho |
+| POST | `/shipments/{id}/events` | WM, A | Bổ sung chặng hành trình trung chuyển |
 | GET | `/shipments/track/{trackingNumber}` | C | Tra cứu hành trình |
 | POST | `/seller-orders/{id}/returns` | C | Tạo yêu cầu trả hàng |
 | POST | `/returns/{id}/approve` · `/reject` · `/receive` | S, A | Xử lý yêu cầu |

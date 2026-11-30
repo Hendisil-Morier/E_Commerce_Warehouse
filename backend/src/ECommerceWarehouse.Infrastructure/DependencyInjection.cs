@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddScoped<IReviewRepository, ReviewRepository>();
         services.AddScoped<IWishlistRepository, WishlistRepository>();
         services.AddScoped<ISettlementRepository, SettlementRepository>();
+        services.AddScoped<INotificationRepository, ECommerceWarehouse.Infrastructure.Repositories.Customer.NotificationRepository>();
         services.AddScoped<IUnitOfWork, ECommerceWarehouse.Infrastructure.UnitOfWork.UnitOfWork>();
         services.AddScoped<IAuthService, AuthService>();
         return services;

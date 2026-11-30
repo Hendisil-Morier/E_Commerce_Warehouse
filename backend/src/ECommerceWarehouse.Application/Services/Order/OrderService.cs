@@ -8,6 +8,7 @@ using ECommerceWarehouse.Domain.Entities.Warehouse;
 using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
 using FluentValidation;
+using Microsoft.Extensions.Configuration;
 
 namespace ECommerceWarehouse.Application.Services;
 
@@ -22,6 +23,10 @@ public class OrderService : IOrderService
     private readonly IValidator<CancelOrderRequestDto> _cancelValidator;
     private readonly IValidator<OrderQueryDto> _queryValidator;
     private readonly IValidator<CreatePaymentRequestDto> _paymentValidator;
+    private readonly ITrackingPositionService _trackingPositionService;
+    private readonly ITrackingEventWriter _trackingEventWriter;
+    private readonly IConfiguration? _configuration;
+    private readonly INotificationService? _notificationService;
 
     public OrderService(
         IOrderRepository orderRepository,
@@ -32,7 +37,11 @@ public class OrderService : IOrderService
         IValidator<CheckoutRequestDto> checkoutValidator,
         IValidator<CancelOrderRequestDto> cancelValidator,
         IValidator<OrderQueryDto> queryValidator,
-        IValidator<CreatePaymentRequestDto> paymentValidator)
+        IValidator<CreatePaymentRequestDto> paymentValidator,
+        ITrackingPositionService? trackingPositionService = null,
+        ITrackingEventWriter? trackingEventWriter = null,
+        IConfiguration? configuration = null,
+        INotificationService? notificationService = null)
     {
         _orderRepository = orderRepository;
         _refundRepository = refundRepository;
@@ -43,6 +52,10 @@ public class OrderService : IOrderService
         _cancelValidator = cancelValidator;
         _queryValidator = queryValidator;
         _paymentValidator = paymentValidator;
+        _trackingPositionService = trackingPositionService ?? new TrackingPositionService(configuration);
+        _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository);
+        _configuration = configuration;
+        _notificationService = notificationService;
     }
 
     public async Task<OrderDetailDto> CheckoutAsync(
@@ -214,6 +227,8 @@ public class OrderService : IOrderService
             ShippingDistrict = address.District,
             ShippingWard = address.Ward,
             ShippingStreetAddress = address.StreetAddress,
+            ShippingLatitude = address.Latitude,
+            ShippingLongitude = address.Longitude,
             Subtotal = orderSubtotal,
             ShippingFee = shippingFee,
             DiscountAmount = discountAmount,
@@ -297,15 +312,43 @@ public class OrderService : IOrderService
                 CreatedAt = now
             }, ct);
 
-            await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                order.OrderId,
+                null,
+                null,
+                order.OrderStatus,
+                $"Khách hàng đặt đơn ({request.PaymentMethod})",
+                customerId,
+                now,
+                ct);
+
+            if (_notificationService != null && isCod)
             {
-                OrderId = order.OrderId,
-                FromStatus = null,
-                ToStatus = order.OrderStatus,
-                Reason = $"Khách hàng đặt đơn ({request.PaymentMethod})",
-                ChangedBy = customerId,
-                CreatedAt = now
-            }, ct);
+                await _notificationService.CreateForUserAsync(
+                    customerId,
+                    NotificationTypes.OrderConfirmed,
+                    $"Đơn hàng {order.OrderCode} đã được xác nhận",
+                    "Đơn hàng của bạn đã được tiếp nhận và đang chờ người bán xác nhận.",
+                    $"/orders/{order.OrderId}",
+                    sendCustomerEmailIfImportant: true,
+                    ct);
+
+                var sellerUserIds = cartItems
+                    .Select(c => c.Variant?.Product?.Shop?.Seller?.UserId)
+                    .Where(uid => uid.HasValue)
+                    .Select(uid => uid!.Value)
+                    .Distinct();
+                foreach (var sellerUserId in sellerUserIds)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        sellerUserId,
+                        NotificationTypes.SellerNewOrder,
+                        $"Đơn hàng mới {order.OrderCode}",
+                        "Bạn có đơn hàng mới từ khách hàng, vui lòng kiểm tra và xác nhận.",
+                        "/seller/orders",
+                        cancellationToken: ct);
+                }
+            }
 
             _orderRepository.RemoveCartItems(cartItems);
             await _unitOfWork.SaveChangesAsync(ct);
@@ -324,13 +367,21 @@ public class OrderService : IOrderService
         return await _orderRepository.GetCustomerOrdersPagedAsync(customerId, query, cancellationToken);
     }
 
+    public async Task<OrderStatusCountsDto> GetMyOrderStatusCountsAsync(CancellationToken cancellationToken = default)
+    {
+        var customerId = RequireCurrentUserId();
+        return await _orderRepository.GetCustomerOrderStatusCountsAsync(customerId, cancellationToken);
+    }
+
     public async Task<OrderDetailDto> GetMyOrderByIdAsync(
         long orderId,
         CancellationToken cancellationToken = default)
     {
         var customerId = RequireCurrentUserId();
-        return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, orderId, cancellationToken)
+        var detail = await _orderRepository.GetOrderDetailForCustomerAsync(customerId, orderId, cancellationToken)
             ?? throw new NotFoundException("Order", orderId);
+        _trackingPositionService.PopulateOrderTracking(detail);
+        return detail;
     }
 
     public async Task<PagedResult<OrderListItemDto>> GetAdminOrdersAsync(
@@ -344,8 +395,10 @@ public class OrderService : IOrderService
         long orderId,
         CancellationToken cancellationToken = default)
     {
-        return await _orderRepository.GetAdminOrderDetailAsync(orderId, cancellationToken)
+        var detail = await _orderRepository.GetAdminOrderDetailAsync(orderId, cancellationToken)
             ?? throw new NotFoundException("Order", orderId);
+        _trackingPositionService.PopulateOrderTracking(detail);
+        return detail;
     }
 
     public async Task<OrderDetailDto> CancelMyOrderAsync(
@@ -405,24 +458,31 @@ public class OrderService : IOrderService
                 .Where(s => s.Status != SellerOrderStatuses.Cancelled)
                 .ToList();
 
+            var issuesToCancel = await _orderRepository.GetUnDispatchedIssuesBySellerOrderIdsAsync(
+                newlyCancelledSellerOrders.Select(s => s.SellerOrderId).ToList(), ct);
+            foreach (var issue in issuesToCancel)
+            {
+                issue.Status = IssueStatuses.Cancelled;
+            }
+
             foreach (var so in newlyCancelledSellerOrders)
             {
                 var prevSoStatus = so.Status;
                 so.Status = SellerOrderStatuses.Cancelled;
                 so.CancelReason = reason;
+                so.CancelledBy = customerId;
                 so.CancelledAt = now;
                 so.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                {
-                    OrderId = order.OrderId,
-                    SellerOrderId = so.SellerOrderId,
-                    FromStatus = prevSoStatus,
-                    ToStatus = SellerOrderStatuses.Cancelled,
-                    Reason = reason,
-                    ChangedBy = customerId,
-                    CreatedAt = now
-                }, ct);
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    so.SellerOrderId,
+                    prevSoStatus,
+                    SellerOrderStatuses.Cancelled,
+                    reason,
+                    customerId,
+                    now,
+                    ct);
             }
 
             var paidPayment = order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
@@ -455,18 +515,45 @@ public class OrderService : IOrderService
             var prevOrderStatus = order.OrderStatus;
             order.OrderStatus = OrderStatuses.Cancelled;
             order.CancelReason = reason;
+            order.CancelledBy = customerId;
             order.CancelledAt = now;
             order.UpdatedAt = now;
 
-            await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                order.OrderId,
+                null,
+                prevOrderStatus,
+                OrderStatuses.Cancelled,
+                reason,
+                customerId,
+                now,
+                ct);
+
+            if (_notificationService != null)
             {
-                OrderId = order.OrderId,
-                FromStatus = prevOrderStatus,
-                ToStatus = OrderStatuses.Cancelled,
-                Reason = reason,
-                ChangedBy = customerId,
-                CreatedAt = now
-            }, ct);
+                await _notificationService.CreateForUserAsync(
+                    customerId,
+                    NotificationTypes.OrderCancelled,
+                    $"Đơn hàng {order.OrderCode} đã bị hủy",
+                    $"Lý do: {reason}",
+                    $"/orders/{order.OrderId}",
+                    sendCustomerEmailIfImportant: true,
+                    ct);
+
+                foreach (var so in newlyCancelledSellerOrders)
+                {
+                    if (so.Seller != null)
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            so.Seller.UserId,
+                            NotificationTypes.SellerOrderCancelled,
+                            $"Khách đã hủy đơn {order.OrderCode}",
+                            $"Đơn con #{so.SellerOrderId} đã bị khách hàng hủy. Lý do: {reason}",
+                            $"/seller/orders/{so.SellerOrderId}",
+                            cancellationToken: ct);
+                    }
+                }
+            }
 
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
@@ -526,15 +613,41 @@ public class OrderService : IOrderService
                 order.OrderStatus = OrderStatuses.Confirmed;
                 order.ExpiresAt = null;
                 order.UpdatedAt = now;
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    null,
+                    OrderStatuses.PendingPayment,
+                    OrderStatuses.Confirmed,
+                    "Xác nhận thanh toán COD",
+                    customerId,
+                    now,
+                    ct);
+
+                if (_notificationService != null)
                 {
-                    OrderId = order.OrderId,
-                    FromStatus = OrderStatuses.PendingPayment,
-                    ToStatus = OrderStatuses.Confirmed,
-                    Reason = "Xác nhận thanh toán COD",
-                    ChangedBy = customerId,
-                    CreatedAt = now
-                }, ct);
+                    await _notificationService.CreateForUserAsync(
+                        customerId,
+                        NotificationTypes.OrderConfirmed,
+                        $"Đơn hàng {order.OrderCode} đã được xác nhận",
+                        "Đơn hàng của bạn đã được xác nhận và đang chờ người bán chuẩn bị.",
+                        $"/orders/{order.OrderId}",
+                        sendCustomerEmailIfImportant: true,
+                        ct);
+
+                    foreach (var so in order.SellerOrders)
+                    {
+                        if (so.Seller != null)
+                        {
+                            await _notificationService.CreateForUserAsync(
+                                so.Seller.UserId,
+                                NotificationTypes.SellerNewOrder,
+                                $"Đơn hàng mới {order.OrderCode}",
+                                "Khách hàng đã hoàn tất thanh toán cho đơn hàng mới.",
+                                $"/seller/orders/{so.SellerOrderId}",
+                                cancellationToken: ct);
+                        }
+                    }
+                }
             }
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
@@ -593,15 +706,15 @@ public class OrderService : IOrderService
                 order.OrderStatus = OrderStatuses.Expired;
                 order.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                {
-                    OrderId = order.OrderId,
-                    FromStatus = prevStatus,
-                    ToStatus = OrderStatuses.Expired,
-                    Reason = "Hệ thống tự động hủy đơn quá hạn thanh toán",
-                    ChangedBy = null,
-                    CreatedAt = now
-                }, ct);
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    null,
+                    prevStatus,
+                    OrderStatuses.Expired,
+                    "Hệ thống tự động hủy đơn quá hạn thanh toán",
+                    null,
+                    now,
+                    ct);
 
                 await _unitOfWork.SaveChangesAsync(ct);
             }, cancellationToken);
@@ -611,6 +724,449 @@ public class OrderService : IOrderService
 
         return count;
     }
+
+    public async Task<OrderTrackingDto> GetMyOrderTrackingAsync(
+        long orderId,
+        CancellationToken cancellationToken = default)
+    {
+        var detail = await GetMyOrderByIdAsync(orderId, cancellationToken);
+        return new OrderTrackingDto
+        {
+            OrderId = detail.OrderId,
+            OrderCode = detail.OrderCode,
+            OrderStatus = detail.OrderStatus,
+            CreatedAt = detail.CreatedAt,
+            Packages = detail.SellerOrders
+                .Select(so => BuildTrackingPackage(detail, so))
+                .ToList()
+        };
+    }
+
+    public async Task<OrderDetailDto> CancelMySellerOrderAsync(
+        long orderId,
+        long sellerOrderId,
+        CancelOrderRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        await _cancelValidator.ValidateAndThrowAsync(request, cancellationToken);
+        var customerId = RequireCurrentUserId();
+
+        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
+        if (order == null || order.CustomerId != customerId)
+        {
+            throw new NotFoundException("Order", orderId);
+        }
+
+        var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
+            ?? throw new NotFoundException("SellerOrder", sellerOrderId);
+
+        if (SellerOrderStatuses.NonCancellable.Contains(sellerOrder.Status))
+        {
+            throw new BusinessException(
+                ErrorCodes.InvalidStatusTransition,
+                $"Không thể hủy gói hàng đang ở trạng thái '{sellerOrder.Status}'.",
+                409);
+        }
+
+        var now = DateTime.UtcNow;
+        var reason = request.Reason.Trim();
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var itemIds = sellerOrder.Items.Select(i => i.OrderItemId).ToList();
+            var activeReservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(itemIds, ct);
+
+            foreach (var reservation in activeReservations)
+            {
+                await _inventoryLedgerService.ReleaseReservationAsync(
+                    reservation.LocationId,
+                    reservation.VariantId,
+                    reservation.Quantity,
+                    reservation.OrderItemId,
+                    customerId,
+                    $"Khách hủy gói hàng #{sellerOrder.SellerOrderId} của đơn {order.OrderCode}: {reason}",
+                    ct);
+
+                reservation.Status = ReservationStatuses.Released;
+                reservation.ResolvedAt = now;
+            }
+
+            var issuesToCancel = await _orderRepository.GetUnDispatchedIssuesBySellerOrderIdsAsync(
+                new[] { sellerOrder.SellerOrderId }, ct);
+            foreach (var issue in issuesToCancel)
+            {
+                issue.Status = IssueStatuses.Cancelled;
+            }
+
+            var prevSoStatus = sellerOrder.Status;
+            sellerOrder.Status = SellerOrderStatuses.Cancelled;
+            sellerOrder.CancelReason = reason;
+            sellerOrder.CancelledBy = customerId;
+            sellerOrder.CancelledAt = now;
+            sellerOrder.UpdatedAt = now;
+
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                order.OrderId,
+                sellerOrder.SellerOrderId,
+                prevSoStatus,
+                SellerOrderStatuses.Cancelled,
+                reason,
+                customerId,
+                now,
+                ct);
+
+            var paidPayment = order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+            if (paidPayment != null)
+            {
+                var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
+                    ?? paidPayment;
+                var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
+                var refundAmount = Math.Min(sellerOrder.Subtotal, lockedPayment.Amount - existingRefunds);
+                if (refundAmount > 0)
+                {
+                    await _refundRepository.AddAsync(new Refund
+                    {
+                        PaymentId = lockedPayment.PaymentId,
+                        SellerOrderId = sellerOrder.SellerOrderId,
+                        Amount = refundAmount,
+                        Reason = $"Hoàn tiền do khách hủy gói hàng #{sellerOrder.SellerOrderId}: {reason}",
+                        RefundStatus = RefundStatuses.Pending,
+                        CreatedAt = now
+                    }, ct);
+                }
+            }
+
+            var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(order);
+            if (nextOrderStatus != order.OrderStatus)
+            {
+                var prevOrderStatus = order.OrderStatus;
+                order.OrderStatus = nextOrderStatus;
+                order.UpdatedAt = now;
+                if (nextOrderStatus == OrderStatuses.Cancelled)
+                {
+                    order.CancelReason = reason;
+                    order.CancelledBy = customerId;
+                    order.CancelledAt = now;
+                }
+
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    null,
+                    prevOrderStatus,
+                    nextOrderStatus,
+                    $"Đồng bộ từ hủy gói hàng #{sellerOrder.SellerOrderId}",
+                    customerId,
+                    now,
+                    ct);
+            }
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    customerId,
+                    NotificationTypes.OrderCancelled,
+                    $"Đã hủy kiện hàng của đơn {order.OrderCode}",
+                    $"Kiện hàng #{sellerOrder.SellerOrderId} đã được hủy. Lý do: {reason}",
+                    $"/orders/{order.OrderId}",
+                    sendCustomerEmailIfImportant: true,
+                    ct);
+
+                if (sellerOrder.Seller != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        sellerOrder.Seller.UserId,
+                        NotificationTypes.SellerOrderCancelled,
+                        $"Khách đã hủy kiện hàng #{sellerOrder.SellerOrderId}",
+                        $"Đơn {order.OrderCode}: khách hàng đã hủy kiện. Lý do: {reason}",
+                        $"/seller/orders/{sellerOrder.SellerOrderId}",
+                        cancellationToken: ct);
+                }
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetMyOrderByIdAsync(order.OrderId, cancellationToken);
+    }
+
+    public async Task<OrderDetailDto> ConfirmReceivedAsync(
+        long orderId,
+        long sellerOrderId,
+        CancellationToken cancellationToken = default)
+    {
+        var customerId = RequireCurrentUserId();
+
+        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
+        if (order == null || order.CustomerId != customerId)
+        {
+            throw new NotFoundException("Order", orderId);
+        }
+
+        var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
+            ?? throw new NotFoundException("SellerOrder", sellerOrderId);
+
+        if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+        {
+            throw new BusinessException(
+                ErrorCodes.InvalidStatusTransition,
+                $"Chỉ có thể xác nhận đã nhận hàng khi kiện hàng đang ở trạng thái 'Delivered' (hiện tại: '{sellerOrder.Status}').",
+                409);
+        }
+
+        var now = DateTime.UtcNow;
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            sellerOrder.Status = SellerOrderStatuses.Completed;
+            sellerOrder.UpdatedAt = now;
+
+            await _trackingEventWriter.WriteOrderStatusEventAsync(
+                order.OrderId,
+                sellerOrder.SellerOrderId,
+                SellerOrderStatuses.Delivered,
+                SellerOrderStatuses.Completed,
+                "Khách hàng xác nhận đã nhận hàng",
+                customerId,
+                now,
+                ct);
+
+            var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(order);
+            if (nextOrderStatus != order.OrderStatus)
+            {
+                var prevOrderStatus = order.OrderStatus;
+                order.OrderStatus = nextOrderStatus;
+                order.UpdatedAt = now;
+
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    null,
+                    prevOrderStatus,
+                    nextOrderStatus,
+                    "Khách hàng xác nhận đã nhận hàng",
+                    customerId,
+                    now,
+                    ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetMyOrderByIdAsync(order.OrderId, cancellationToken);
+    }
+
+    public async Task<int> AutoCompleteDeliveredOrdersAsync(CancellationToken cancellationToken = default)
+    {
+        var autoCompleteDays = double.TryParse(
+            _configuration?["Order:AutoCompleteDays"],
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var parsedDays) && parsedDays > 0
+            ? parsedDays
+            : 7.0;
+
+        var timeScale = double.TryParse(
+            _configuration?["Tracking:TimeScale"],
+            System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var parsedScale) && parsedScale > 0
+            ? parsedScale
+            : 1.0;
+
+        var now = DateTime.UtcNow;
+        var cutoffUtc = now - TimeSpan.FromDays(autoCompleteDays / timeScale);
+        var candidates = await _orderRepository.GetDeliveredSellerOrdersOlderThanAsync(cutoffUtc, cancellationToken);
+        var count = 0;
+
+        foreach (var sellerOrder in candidates)
+        {
+            if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+            {
+                continue;
+            }
+
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+                {
+                    return;
+                }
+
+                sellerOrder.Status = SellerOrderStatuses.Completed;
+                sellerOrder.UpdatedAt = now;
+
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    sellerOrder.OrderId,
+                    sellerOrder.SellerOrderId,
+                    SellerOrderStatuses.Delivered,
+                    SellerOrderStatuses.Completed,
+                    $"Hệ thống tự động hoàn tất sau {autoCompleteDays:0.#} ngày kể từ khi giao thành công",
+                    null,
+                    now,
+                    ct);
+
+                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(sellerOrder.Order);
+                if (nextOrderStatus != sellerOrder.Order.OrderStatus)
+                {
+                    var prevOrderStatus = sellerOrder.Order.OrderStatus;
+                    sellerOrder.Order.OrderStatus = nextOrderStatus;
+                    sellerOrder.Order.UpdatedAt = now;
+
+                    await _trackingEventWriter.WriteOrderStatusEventAsync(
+                        sellerOrder.OrderId,
+                        null,
+                        prevOrderStatus,
+                        nextOrderStatus,
+                        "Hệ thống tự động hoàn tất đơn hàng",
+                        null,
+                        now,
+                        ct);
+                }
+
+                await _unitOfWork.SaveChangesAsync(ct);
+                count++;
+            }, cancellationToken);
+        }
+
+        return count;
+    }
+
+    private static OrderTrackingPackageDto BuildTrackingPackage(OrderDetailDto order, OrderSellerOrderDto so)
+    {
+        var relevantHistories = order.StatusHistories
+            .Where(h => h.SellerOrderId == so.SellerOrderId || h.SellerOrderId == null)
+            .Select(h => new MergedTrackingEventDto
+            {
+                Source = "OrderStatus",
+                Code = h.ToStatus,
+                Title = MapStatusToVietnameseTitle(h.ToStatus),
+                Description = h.Reason,
+                EventTime = h.CreatedAt,
+                ActorUserId = h.ChangedBy
+            });
+
+        var shipmentEvents = (so.Shipment?.TrackingEvents ?? new List<DTOs.Shipping.ShipmentTrackingEventDto>())
+            .Select(e => new MergedTrackingEventDto
+            {
+                Source = "Shipment",
+                Code = e.Milestone,
+                Title = e.Title,
+                Description = e.Description,
+                LocationName = e.LocationName,
+                Latitude = e.Latitude,
+                Longitude = e.Longitude,
+                EventTime = e.EventTime
+            });
+
+        var timeline = relevantHistories
+            .Concat(shipmentEvents)
+            .OrderByDescending(e => e.EventTime)
+            .ToList();
+
+        var (stepIndex, stepKey) = so.Status switch
+        {
+            SellerOrderStatuses.Pending => (0, "Placed"),
+            SellerOrderStatuses.Confirmed => (1, "Confirmed"),
+            SellerOrderStatuses.Preparing or SellerOrderStatuses.ReadyToShip => (2, "Preparing"),
+            SellerOrderStatuses.Shipped or SellerOrderStatuses.DeliveryFailed => (3, "Shipping"),
+            SellerOrderStatuses.Delivered or SellerOrderStatuses.Completed => (4, "Delivered"),
+            SellerOrderStatuses.Returned => (3, "Returned"),
+            SellerOrderStatuses.Cancelled => (0, "Cancelled"),
+            _ => (0, "Placed")
+        };
+
+        var isCancelled = so.Status == SellerOrderStatuses.Cancelled;
+        var stepDefs = new (string Key, string Label, int Index)[]
+        {
+            ("Placed", "Đã đặt", 0),
+            ("Confirmed", "Đã xác nhận", 1),
+            ("Preparing", "Đang chuẩn bị", 2),
+            ("Shipping", "Đang giao", 3),
+            ("Delivered", "Đã giao", 4)
+        };
+
+        var steps = stepDefs.Select(def => new OrderTrackingStepDto
+        {
+            Key = def.Key,
+            Label = def.Label,
+            IsCompleted = !isCancelled && (stepIndex > def.Index || (stepIndex == def.Index && def.Index == 4)),
+            IsCurrent = !isCancelled && stepIndex == def.Index,
+            CompletedAt = ResolveStepTime(def.Key, order, so)
+        }).ToList();
+
+        return new OrderTrackingPackageDto
+        {
+            SellerOrderId = so.SellerOrderId,
+            SellerId = so.SellerId,
+            SellerBusinessName = so.SellerBusinessName,
+            Status = so.Status,
+            CarrierCode = so.Shipment?.CarrierCode,
+            CarrierName = so.Shipment?.CarrierName,
+            TrackingNumber = so.Shipment?.TrackingNumber,
+            ShippingStatus = so.Shipment?.ShippingStatus,
+            ShippedAt = so.Shipment?.ShippedAt,
+            EstimatedDeliveryAt = so.EstimatedDeliveryAt,
+            DeliveredAt = so.Shipment?.DeliveredAt,
+            DeliveryAttempts = so.Shipment?.DeliveryAttempts ?? 0,
+            FailedReason = so.Shipment?.FailedReason,
+            Warehouse = so.Warehouse,
+            Destination = so.Destination,
+            EstimatedPosition = so.EstimatedPosition,
+            IsEstimated = so.IsEstimated,
+            CurrentStepKey = stepKey,
+            CurrentStepIndex = stepIndex,
+            Steps = steps,
+            Items = so.Items,
+            Timeline = timeline
+        };
+    }
+
+    private static DateTime? ResolveStepTime(string stepKey, OrderDetailDto order, OrderSellerOrderDto so)
+    {
+        return stepKey switch
+        {
+            "Placed" => order.CreatedAt,
+            "Confirmed" => order.StatusHistories
+                .Where(h => (h.SellerOrderId == so.SellerOrderId || h.SellerOrderId == null) &&
+                            (h.ToStatus == SellerOrderStatuses.Confirmed || h.ToStatus == OrderStatuses.Confirmed))
+                .OrderBy(h => h.CreatedAt)
+                .Select(h => (DateTime?)h.CreatedAt)
+                .FirstOrDefault(),
+            "Preparing" => order.StatusHistories
+                .Where(h => h.SellerOrderId == so.SellerOrderId &&
+                            (h.ToStatus == SellerOrderStatuses.Preparing || h.ToStatus == SellerOrderStatuses.ReadyToShip))
+                .OrderBy(h => h.CreatedAt)
+                .Select(h => (DateTime?)h.CreatedAt)
+                .FirstOrDefault(),
+            "Shipping" => so.Shipment?.ShippedAt ?? order.StatusHistories
+                .Where(h => h.SellerOrderId == so.SellerOrderId && h.ToStatus == SellerOrderStatuses.Shipped)
+                .OrderBy(h => h.CreatedAt)
+                .Select(h => (DateTime?)h.CreatedAt)
+                .FirstOrDefault(),
+            "Delivered" => so.Shipment?.DeliveredAt ?? order.StatusHistories
+                .Where(h => h.SellerOrderId == so.SellerOrderId &&
+                            (h.ToStatus == SellerOrderStatuses.Delivered || h.ToStatus == SellerOrderStatuses.Completed))
+                .OrderBy(h => h.CreatedAt)
+                .Select(h => (DateTime?)h.CreatedAt)
+                .FirstOrDefault(),
+            _ => null
+        };
+    }
+
+    private static string MapStatusToVietnameseTitle(string status) => status switch
+    {
+        OrderStatuses.PendingPayment => "Đơn hàng chờ thanh toán",
+        SellerOrderStatuses.Confirmed => "Đơn hàng đã được xác nhận",
+        SellerOrderStatuses.Preparing => "Kho đang soạn hàng",
+        SellerOrderStatuses.ReadyToShip => "Đơn hàng đã đóng gói sẵn sàng giao",
+        SellerOrderStatuses.Shipped => "Đơn hàng đã xuất kho bàn giao vận chuyển",
+        SellerOrderStatuses.Delivered => "Giao hàng thành công",
+        SellerOrderStatuses.Completed => "Đơn hàng đã hoàn tất",
+        SellerOrderStatuses.DeliveryFailed => "Giao hàng không thành công",
+        SellerOrderStatuses.Returned => "Đơn hàng đang hoàn về kho",
+        SellerOrderStatuses.Cancelled => "Đơn hàng đã bị hủy",
+        OrderStatuses.Expired => "Đơn hàng hết hạn thanh toán",
+        OrderStatuses.PartiallyShipped => "Đơn hàng đang được giao từng phần",
+        _ => $"Cập nhật trạng thái: {status}"
+    };
 
     private long RequireCurrentUserId()
     {

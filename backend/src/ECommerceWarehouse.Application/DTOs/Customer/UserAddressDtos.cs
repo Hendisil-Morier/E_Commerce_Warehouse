@@ -11,6 +11,8 @@ public class UserAddressDto
     public string Ward { get; set; } = null!;
     public string StreetAddress { get; set; } = null!;
     public string FullAddress { get; set; } = null!;
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public bool IsDefault { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
@@ -24,6 +26,8 @@ public class CreateAddressRequestDto
     public string District { get; set; } = null!;
     public string Ward { get; set; } = null!;
     public string StreetAddress { get; set; } = null!;
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public bool IsDefault { get; set; }
 }
 
@@ -35,5 +39,7 @@ public class UpdateAddressRequestDto
     public string District { get; set; } = null!;
     public string Ward { get; set; } = null!;
     public string StreetAddress { get; set; } = null!;
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public bool IsDefault { get; set; }
 }

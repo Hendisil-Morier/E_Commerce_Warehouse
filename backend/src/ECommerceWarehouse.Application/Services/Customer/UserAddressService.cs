@@ -71,6 +71,8 @@ public class UserAddressService : IUserAddressService
             District = request.District.Trim(),
             Ward = request.Ward.Trim(),
             StreetAddress = request.StreetAddress.Trim(),
+            Latitude = request.Latitude,
+            Longitude = request.Longitude,
             IsDefault = shouldBeDefault,
             CreatedAt = now,
             UpdatedAt = now
@@ -133,6 +135,8 @@ public class UserAddressService : IUserAddressService
                 address.District = request.District.Trim();
                 address.Ward = request.Ward.Trim();
                 address.StreetAddress = request.StreetAddress.Trim();
+                address.Latitude = request.Latitude;
+                address.Longitude = request.Longitude;
                 address.IsDefault = true;
                 address.UpdatedAt = now;
 
@@ -155,6 +159,8 @@ public class UserAddressService : IUserAddressService
             address.District = request.District.Trim();
             address.Ward = request.Ward.Trim();
             address.StreetAddress = request.StreetAddress.Trim();
+            address.Latitude = request.Latitude;
+            address.Longitude = request.Longitude;
             address.IsDefault = isDefault;
             address.UpdatedAt = now;
 
@@ -251,6 +257,8 @@ public class UserAddressService : IUserAddressService
             Ward = address.Ward,
             StreetAddress = address.StreetAddress,
             FullAddress = $"{address.StreetAddress}, {address.Ward}, {address.District}, {address.Province}",
+            Latitude = address.Latitude,
+            Longitude = address.Longitude,
             IsDefault = address.IsDefault,
             CreatedAt = address.CreatedAt,
             UpdatedAt = address.UpdatedAt
