@@ -21,6 +21,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { ProductCard } from "@/components/common/ProductCard";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ROUTES } from "@/constants/routes";
+import { FlashSaleBanner } from "@/features/catalog/components/FlashSaleBanner";
 import {
   usePublicCategories,
   usePublicProducts,
@@ -138,7 +139,10 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Guarantees Strip */}
+      {/* 2. Flash Sale Banner */}
+      <FlashSaleBanner />
+
+      {/* 3. Guarantees Strip */}
       <section className="ks-guarantees-bar" aria-label="Cam kết dịch vụ">
         <div className="ks-guarantee-item">
           <span className="ks-guarantee-icon" aria-hidden="true">

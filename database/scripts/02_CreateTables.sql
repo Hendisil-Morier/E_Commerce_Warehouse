@@ -3,13 +3,13 @@
  Dự án      : E-Commerce Marketplace (đa người bán) + Warehouse Management
  Database   : ECommerceWarehouse (MySQL 8.0.16+)
  File       : 02_CreateTables.sql
- Mục đích   : Tạo toàn bộ 39 bảng, khóa chính, UNIQUE và CHECK.
+ Mục đích   : Tạo toàn bộ 42 bảng, khóa chính, UNIQUE và CHECK.
               CHẠY LẠI ĐƯỢC NHIỀU LẦN: mỗi bảng có DROP TABLE IF EXISTS phía trước.
               CẢNH BÁO: chạy lại sẽ XÓA TOÀN BỘ DỮ LIỆU và các khóa ngoại/chỉ mục đã tạo.
               Sau khi chạy lại file này phải chạy lại 03, 04, 05, 06 theo thứ tự.
               Khóa ngoại nằm ở 03_CreateForeignKeys.sql, chỉ mục truy vấn ở 04.
 
- DANH SÁCH MỤC (39 bảng):
+ DANH SÁCH MỤC (42 bảng):
    1. Identity & Sellers        : Users, Roles, UserRoles, RefreshTokens, Sellers, Shops            (6)
    2. Product Catalog           : Categories, Products, ProductVariants, ProductImages               (4)
    3. Customer Interactions     : UserAddresses, Carts, CartItems, Wishlists, WishlistItems          (5)
@@ -18,7 +18,9 @@
                                   InventoryReceipts, ReceiptDetails, InventoryIssues, IssueDetails,
                                   StockTransfers, StockTransferDetails, StockCounts, StockCountDetails,
                                   StockMovements                                                    (13)
-   6. Shipping, Returns, Reviews: Carriers, Shipments, ReturnRequests, ReturnRequestItems, Reviews  (5)
+   6. Shipping, Returns, Reviews: Carriers, Shipments, ShipmentTrackingEvents, ReturnRequests,
+                                  ReturnRequestItems, Reviews                                       (6)
+   7. Seller Settlements        : SellerSettlements, SellerSettlementItems                          (2)
 
  NHỮNG ĐIỂM THIẾT KẾ QUAN TRỌNG (so với bản cũ):
    - Bỏ Products.SellerId: người bán suy ra qua Shops (tránh mâu thuẫn Seller/Shop).
@@ -161,6 +163,7 @@ CREATE TABLE Products (
     ProductName    VARCHAR(250)  NOT NULL,
     Description    TEXT          NULL,
     ProductStatus  VARCHAR(30)   NOT NULL DEFAULT 'Draft',
+    RejectReason   VARCHAR(500)  NULL,
     CreatedAt      DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt      DATETIME(3)   NULL,
     CONSTRAINT PK_Products PRIMARY KEY (ProductId),
@@ -283,6 +286,7 @@ CREATE TABLE Orders (
     OrderId                BIGINT        NOT NULL AUTO_INCREMENT,
     CustomerId             BIGINT        NOT NULL,
     OrderCode              VARCHAR(40)   NOT NULL,
+    IdempotencyKey         VARCHAR(100)  NULL,
     RecipientName          VARCHAR(150)  NOT NULL,
     RecipientPhone         VARCHAR(20)   NOT NULL,
     ShippingProvince       VARCHAR(100)  NOT NULL,
@@ -303,6 +307,7 @@ CREATE TABLE Orders (
     RowVersion             TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     CONSTRAINT PK_Orders PRIMARY KEY (OrderId),
     CONSTRAINT UQ_Orders_Code UNIQUE (OrderCode),
+    CONSTRAINT UQ_Orders_Customer_Idempotency UNIQUE (CustomerId, IdempotencyKey),
     CONSTRAINT CK_Orders_Amounts   CHECK (Subtotal >= 0 AND ShippingFee >= 0 AND DiscountAmount >= 0 AND TotalAmount >= 0),
     CONSTRAINT CK_Orders_Total     CHECK (TotalAmount = Subtotal + ShippingFee - DiscountAmount),
     CONSTRAINT CK_Orders_Discount  CHECK (DiscountAmount <= Subtotal + ShippingFee),
@@ -734,6 +739,22 @@ CREATE TABLE Shipments (
     CONSTRAINT CK_Shipments_Delivered CHECK (ShippingStatus <> 'Delivered' OR DeliveredAt IS NOT NULL)
 ) ENGINE=InnoDB;
 
+DROP TABLE IF EXISTS ShipmentTrackingEvents;
+-- Nhật ký các chặng hành trình của kiện hàng (chuẩn theo dõi kiểu Shopee: lấy hàng, qua kho phân loại, đang giao, giao thành công).
+CREATE TABLE ShipmentTrackingEvents (
+    EventId       BIGINT         NOT NULL AUTO_INCREMENT,
+    ShipmentId    BIGINT         NOT NULL,
+    Milestone     VARCHAR(40)    NOT NULL,
+    Title         VARCHAR(200)   NOT NULL,
+    Description   VARCHAR(500)   NULL,
+    LocationName  VARCHAR(200)   NULL,
+    Latitude      DECIMAL(10,7)  NULL,
+    Longitude     DECIMAL(10,7)  NULL,
+    EventTime     DATETIME(3)    NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CreatedBy     BIGINT         NULL,
+    CONSTRAINT PK_ShipmentTrackingEvents PRIMARY KEY (EventId)
+) ENGINE=InnoDB;
+
 DROP TABLE IF EXISTS ReturnRequests;
 -- Yêu cầu TRẢ HÀNG của khách (theo đơn seller). Hàng hoàn KHÔNG tự cộng tồn bán được:
 -- nhận về -> kiểm tra từng dòng (ReturnRequestItems.InspectionResult) -> mới nhập vào kệ bán hoặc khu hàng hỏng.
@@ -792,6 +813,51 @@ CREATE TABLE Reviews (
     CONSTRAINT PK_Reviews PRIMARY KEY (ReviewId),
     CONSTRAINT UQ_Reviews_Customer_Item UNIQUE (CustomerId, OrderItemId),
     CONSTRAINT CK_Reviews_Rating CHECK (Rating BETWEEN 1 AND 5)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS SellerSettlements;
+-- Kỳ đối soát & chi trả doanh thu cho Seller (áp dụng Seller.CommissionRate tại thời điểm chốt).
+CREATE TABLE SellerSettlements (
+    SettlementId            BIGINT        NOT NULL AUTO_INCREMENT,
+    SellerId                BIGINT        NOT NULL,
+    SettlementCode          VARCHAR(40)   NOT NULL,
+    PeriodStart             DATETIME(3)   NOT NULL,
+    PeriodEnd               DATETIME(3)   NOT NULL,
+    GrossAmount             DECIMAL(18,2) NOT NULL DEFAULT 0,
+    RefundDeductionAmount   DECIMAL(18,2) NOT NULL DEFAULT 0,
+    CommissionRateSnapshot  DECIMAL(5,2)  NOT NULL,
+    CommissionAmount        DECIMAL(18,2) NOT NULL DEFAULT 0,
+    NetPayoutAmount         DECIMAL(18,2) NOT NULL DEFAULT 0,
+    Status                  VARCHAR(20)   NOT NULL DEFAULT 'Pending',
+    PaymentReference        VARCHAR(100)  NULL,
+    Note                    VARCHAR(500)  NULL,
+    CreatedBy               BIGINT        NOT NULL,
+    ApprovedBy              BIGINT        NULL,
+    ApprovedAt              DATETIME(3)   NULL,
+    PaidAt                  DATETIME(3)   NULL,
+    CreatedAt               DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_SellerSettlements PRIMARY KEY (SettlementId),
+    CONSTRAINT UQ_SellerSettlements_Code UNIQUE (SettlementCode),
+    CONSTRAINT CK_SellerSettlements_Status CHECK (Status IN ('Pending','Approved','Paid','Cancelled')),
+    CONSTRAINT CK_SellerSettlements_Amounts CHECK (
+        GrossAmount >= 0 AND RefundDeductionAmount >= 0 AND CommissionAmount >= 0 AND NetPayoutAmount >= 0),
+    CONSTRAINT CK_SellerSettlements_Rate CHECK (CommissionRateSnapshot >= 0 AND CommissionRateSnapshot <= 100)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS SellerSettlementItems;
+-- Chi tiết từng đơn con thuộc kỳ đối soát; UNIQUE(SellerOrderId) đảm bảo không đối soát trùng.
+CREATE TABLE SellerSettlementItems (
+    SettlementItemId  BIGINT        NOT NULL AUTO_INCREMENT,
+    SettlementId      BIGINT        NOT NULL,
+    SellerOrderId     BIGINT        NOT NULL,
+    GrossAmount       DECIMAL(18,2) NOT NULL,
+    RefundAmount      DECIMAL(18,2) NOT NULL DEFAULT 0,
+    CommissionAmount  DECIMAL(18,2) NOT NULL DEFAULT 0,
+    NetAmount         DECIMAL(18,2) NOT NULL DEFAULT 0,
+    CONSTRAINT PK_SellerSettlementItems PRIMARY KEY (SettlementItemId),
+    CONSTRAINT UQ_SellerSettlementItems_SellerOrder UNIQUE (SellerOrderId),
+    CONSTRAINT CK_SellerSettlementItems_Amounts CHECK (
+        GrossAmount >= 0 AND RefundAmount >= 0 AND CommissionAmount >= 0 AND NetAmount >= 0)
 ) ENGINE=InnoDB;
 
 -- Bật lại kiểm tra khóa ngoại.

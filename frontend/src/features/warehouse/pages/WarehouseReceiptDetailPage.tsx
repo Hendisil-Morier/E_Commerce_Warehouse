@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -9,31 +10,78 @@ import {
   XCircle,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useToast } from "@/hooks/useToast";
-import { isSameWarehouseActor, useOperationsStore } from "@/services/operationsStore";
+import { warehouseService } from "@/services/warehouse.service";
 import { useAuthStore } from "@/stores/authStore";
 import { RECEIPT_TYPE_LABELS } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 export const WarehouseReceiptDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.user);
-
-  const receipts = useOperationsStore((s) => s.receipts);
-  const confirmReceipt = useOperationsStore((s) => s.confirmReceipt);
-  const cancelReceipt = useOperationsStore((s) => s.cancelReceipt);
+  const receiptId = Number(id);
 
   const [modalMode, setModalMode] = useState<"CONFIRM" | "CANCEL" | null>(null);
 
-  const receipt = receipts.find((r) => r.receiptId === Number(id));
+  const receiptQuery = useQuery({
+    queryKey: ["warehouse", "receipt", receiptId],
+    queryFn: () => warehouseService.getReceiptById(receiptId),
+    enabled: Number.isFinite(receiptId) && receiptId > 0,
+  });
+
+  const confirmMutation = useMutation({
+    mutationFn: () => warehouseService.confirmReceipt(receiptId),
+    onSuccess: (updated) => {
+      toast.success(`Đã xác nhận phiếu nhập ${updated.receiptCode} và ghi tồn kho.`);
+      setModalMode(null);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => warehouseService.cancelReceipt(receiptId),
+    onSuccess: (updated) => {
+      toast.success(`Đã hủy phiếu nhập Draft ${updated.receiptCode}.`);
+      setModalMode(null);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  if (receiptQuery.isLoading) {
+    return (
+      <div className="ew-card">
+        <div className="ew-card-body">
+          <Skeleton lines={6} height={24} />
+        </div>
+      </div>
+    );
+  }
+
+  if (receiptQuery.isError) {
+    return (
+      <div className="ew-card">
+        <ErrorState
+          message={getErrorMessage(receiptQuery.error)}
+          onRetry={() => receiptQuery.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const receipt = receiptQuery.data;
 
   if (!receipt) {
     return (
@@ -53,29 +101,13 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
   }
 
   const isDraft = receipt.status === "Draft";
-  const isSelfCreated =
-    currentUser !== null &&
-    isSameWarehouseActor(
-      receipt.createdBy,
-      receipt.createdByEmail,
-      currentUser.userId,
-      currentUser.email
-    );
+  const isSelfCreated = currentUser !== null && receipt.createdBy === currentUser.userId;
 
-  const handleAction = async (reason: string) => {
-    const actorId = currentUser?.userId ?? 3;
-    const actorName = currentUser?.fullName ?? "Quản lý kho";
-
-    const res =
-      modalMode === "CONFIRM"
-        ? confirmReceipt(receipt.receiptId, actorId, actorName, currentUser?.email ?? null)
-        : cancelReceipt(receipt.receiptId, reason, actorName);
-
-    if (res.ok) {
-      toast.success(res.message);
-      setModalMode(null);
-    } else {
-      toast.error(res.message);
+  const handleAction = async () => {
+    if (modalMode === "CONFIRM") {
+      await confirmMutation.mutateAsync();
+    } else if (modalMode === "CANCEL") {
+      await cancelMutation.mutateAsync();
     }
   };
 
@@ -88,7 +120,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
 
       <PageHeader
         title={`Phiếu nhập kho #${receipt.receiptCode}`}
-        subtitle={`${RECEIPT_TYPE_LABELS[receipt.receiptType]} · ${receipt.warehouseName} · Tạo lúc ${formatDate(receipt.createdAt)}`}
+        subtitle={`${RECEIPT_TYPE_LABELS[receipt.receiptType] ?? receipt.receiptType} · ${receipt.warehouseName} · Tạo lúc ${formatDate(receipt.createdAt)}`}
         badge={<StatusBadge status={receipt.status} domain="receipt" size="md" />}
         actions={
           isDraft ? (
@@ -118,9 +150,6 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint={`GET /api/v1/receipts/${receipt.receiptId} · POST .../confirm | /cancel`} />
-
-      {/* Cảnh báo tách quyền SELF_APPROVAL_NOT_ALLOWED */}
       {isDraft && isSelfCreated && (
         <div className="ew-notice ew-notice--warning" style={{ marginBottom: "18px" }}>
           <div className="ew-notice__head">
@@ -129,8 +158,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
           </div>
           <div>
             Bạn (<strong>{currentUser?.fullName}</strong>) là người tạo phiếu nhập này. Theo ràng buộc{" "}
-            <code>CK_Receipts_Separation</code>, vui lòng đăng nhập bằng tài khoản Quản lý kho thứ 2 (
-            <code>manager2@gmail.com</code> hoặc <code>manager1@gmail.com</code>) để xác nhận nhập kho.
+            <code>CK_Receipts_Separation</code>, vui lòng đăng nhập bằng tài khoản Quản lý kho thứ 2 để xác nhận nhập kho.
           </div>
         </div>
       )}
@@ -142,7 +170,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
             <span>Phiếu đã xác nhận nhập kho — Không thể hủy trực tiếp</span>
           </div>
           <div>
-            Xác nhận bởi <strong>{receipt.confirmedByName}</strong> lúc{" "}
+            Xác nhận bởi <strong>{receipt.confirmedByName ?? `User #${receipt.confirmedBy}`}</strong> lúc{" "}
             <span className="ks-tabular">{formatDate(receipt.confirmedAt)}</span>. Tồn kho đã được cộng và bút toán đã ghi vào{" "}
             <Link to={ROUTES.WAREHOUSE_STOCK_MOVEMENTS} style={{ textDecoration: "underline", fontWeight: 700 }}>
               Thẻ kho (W4)
@@ -175,7 +203,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
                         {d.productName}
                       </div>
                       <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                        SKU: {d.sku} · Barcode: {d.barcode || "—"}
+                        SKU: {d.sku} · {d.variantName}
                       </div>
                     </td>
                     <td className="ks-tabular" style={{ fontWeight: 700 }}>
@@ -210,7 +238,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
               </div>
               <div className="ew-info-row">
                 <span className="ew-info-key">Người tạo (CreatedBy)</span>
-                <span className="ew-info-val">{receipt.createdByName}</span>
+                <span className="ew-info-val">{receipt.createdByName ?? `User #${receipt.createdBy}`}</span>
               </div>
               <div className="ew-info-row">
                 <span className="ew-info-key">Người xác nhận (ConfirmedBy)</span>
@@ -239,8 +267,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
         }
         confirmLabel={modalMode === "CONFIRM" ? "Xác nhận nhập kho" : "Xác nhận hủy phiếu"}
         tone={modalMode === "CONFIRM" ? "primary" : "danger"}
-        requireReason={modalMode === "CANCEL"}
-        reasonLabel="Lý do hủy phiếu nhập Draft"
+        requireReason={false}
         onConfirm={handleAction}
         onClose={() => setModalMode(null)}
       />

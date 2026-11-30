@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Building2, Percent, ShieldCheck, Store, User } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -13,6 +14,7 @@ import { ROUTES } from "@/constants/routes";
 import { useSellerShopsQuery } from "@/features/seller/hooks/useSellerCatalog";
 import { useMySeller } from "@/features/seller/hooks/useSellerRegistration";
 import { useToast } from "@/hooks/useToast";
+import { sellerService } from "@/services/seller.service";
 import { useAuthStore } from "@/stores/authStore";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
@@ -23,36 +25,49 @@ export const SellerProfilePage: React.FC = () => {
   const sellerQuery = useMySeller();
   const shopsQuery = useSellerShopsQuery();
 
+  const [businessNameDraft, setBusinessNameDraft] = useState<string | null>(null);
+  const [taxCodeDraft, setTaxCodeDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
-  const [contactPhoneDraft, setContactPhoneDraft] = useState<string | null>(null);
-  const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const profile = sellerQuery.data;
+  const businessName = businessNameDraft ?? profile?.businessName ?? "";
+  const taxCode = taxCodeDraft ?? profile?.taxCode ?? "";
   const description = descriptionDraft ?? profile?.description ?? "";
-  const contactPhone =
-    contactPhoneDraft ?? profile?.user?.phoneNumber ?? authUser?.phoneNumber ?? "";
 
-  const handleSave = async (e: React.FormEvent) => {
+  const updateMutation = useMutation({
+    mutationFn: () =>
+      sellerService.updateMySeller({
+        businessName: businessName.trim(),
+        taxCode: taxCode.trim() || null,
+        description: description.trim() || null,
+      }),
+    onSuccess: async () => {
+      setBusinessNameDraft(null);
+      setTaxCodeDraft(null);
+      setDescriptionDraft(null);
+      setFormError(null);
+      await sellerQuery.refetch();
+      toast.success("Đã cập nhật hồ sơ người bán thành công.");
+    },
+    onError: (err) => {
+      const msg = getErrorMessage(err);
+      setFormError(msg);
+      toast.error(msg);
+    },
+  });
+
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedPhone = contactPhone.trim();
-    if (trimmedPhone && !/^0\d{9,10}$/.test(trimmedPhone)) {
-      const msg = "Số điện thoại liên hệ phải bắt đầu bằng 0 và gồm 10–11 chữ số.";
-      setPhoneError(msg);
+    if (!businessName.trim()) {
+      const msg = "Tên doanh nghiệp / người bán không được để trống.";
+      setFormError(msg);
       toast.error(msg);
       return;
     }
 
-    setPhoneError(null);
-    setSaving(true);
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 250));
-      toast.info(
-        "Đã ghi nhận thông tin cập nhật cục bộ. Backend sẽ lưu chính thức khi bổ sung endpoint PUT /api/v1/sellers/me."
-      );
-    } finally {
-      setSaving(false);
-    }
+    setFormError(null);
+    updateMutation.mutate();
   };
 
   if (sellerQuery.isLoading) {
@@ -155,19 +170,22 @@ export const SellerProfilePage: React.FC = () => {
               onSubmit={handleSave}
               style={{ display: "flex", flexDirection: "column", gap: "14px" }}
             >
-              <FormField
-                label="Số điện thoại liên hệ vận hành"
-                error={phoneError ?? undefined}
-                hint="Định dạng Việt Nam: bắt đầu bằng 0, gồm 10–11 chữ số."
-              >
+              <FormField label="Tên doanh nghiệp / người bán (BusinessName)" required>
                 <Input
-                  value={contactPhone}
-                  hasError={Boolean(phoneError)}
+                  value={businessName}
                   onChange={(e) => {
-                    setContactPhoneDraft(e.target.value);
-                    if (phoneError) setPhoneError(null);
+                    setBusinessNameDraft(e.target.value);
+                    if (formError) setFormError(null);
                   }}
-                  placeholder="VD: 0988123456"
+                  placeholder="VD: Công ty TNHH Thiết Bị Công Nghệ ABC"
+                />
+              </FormField>
+
+              <FormField label="Mã số thuế (TaxCode)">
+                <Input
+                  value={taxCode}
+                  onChange={(e) => setTaxCodeDraft(e.target.value)}
+                  placeholder="VD: 0108123456"
                 />
               </FormField>
 
@@ -180,12 +198,21 @@ export const SellerProfilePage: React.FC = () => {
                 />
               </FormField>
 
-              <div className="ew-notice ew-notice--info">
-                Tên doanh nghiệp và Mã số thuế đã được khóa sau khi Admin xét duyệt (<code>Approved</code>). Biểu mẫu này sẵn sàng nối với <code>PUT /api/v1/sellers/me</code> khi Backend bổ sung.
-              </div>
+              {formError && <p className="ew-field__error">{formError}</p>}
+
+              {profile.status !== "Approved" && (
+                <div className="ew-notice ew-notice--warning">
+                  Hồ sơ người bán hiện đang ở trạng thái <strong>{profile.status}</strong>. Chỉ người bán đã được duyệt (<code>Approved</code>) mới có thể cập nhật hồ sơ.
+                </div>
+              )}
 
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button type="submit" variant="primary" loading={saving}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={updateMutation.isPending}
+                  disabled={profile.status !== "Approved"}
+                >
                   Lưu thay đổi hồ sơ
                 </Button>
               </div>

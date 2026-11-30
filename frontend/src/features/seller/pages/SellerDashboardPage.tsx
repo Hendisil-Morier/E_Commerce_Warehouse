@@ -1,5 +1,7 @@
 import React from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { AnalyticsChartsPanel } from "@/components/common/AnalyticsChartsPanel";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
@@ -23,15 +25,22 @@ import {
   useSellerShopsQuery,
 } from "@/features/seller/hooks/useSellerCatalog";
 import { useMySeller } from "@/features/seller/hooks/useSellerRegistration";
-import { useOperationsStore } from "@/services/operationsStore";
+import { operationsApiService } from "@/services/operationsApi.service";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 export const SellerDashboardPage: React.FC = () => {
   const navigate = useNavigate();
 
-  // API thật từ Backend
   const sellerQuery = useMySeller();
   const shopsQuery = useSellerShopsQuery();
+  const dashboardQuery = useQuery({
+    queryKey: ["seller", "dashboard"],
+    queryFn: () => operationsApiService.getSellerDashboard(),
+  });
+  const recentOrdersQuery = useQuery({
+    queryKey: ["seller", "orders", "recent"],
+    queryFn: () => operationsApiService.getSellerOrders({ page: 1, pageSize: 5 }),
+  });
   const pendingProductsQuery = useSellerProductsQuery({
     status: "PendingReview",
     page: 1,
@@ -43,24 +52,14 @@ export const SellerDashboardPage: React.FC = () => {
     pageSize: 5,
   });
 
-  // Dữ liệu mô phỏng chuẩn CSDL cho các module chờ BE (Orders, Inventory, Returns)
-  const sellerOrders = useOperationsStore((s) => s.sellerOrders);
-  const inventory = useOperationsStore((s) => s.inventory);
-  const returns = useOperationsStore((s) => s.returns);
+  const dashboard = dashboardQuery.data;
+  const recentOrders = recentOrdersQuery.data?.items ?? [];
 
-  const myOrders = sellerOrders.filter((o) => o.sellerId === 1);
-  const pendingConfirmCount = myOrders.filter((o) => o.status === "Pending").length;
-  const preparingCount = myOrders.filter(
-    (o) => o.status === "Confirmed" || o.status === "Preparing" || o.status === "ReadyToShip"
-  ).length;
-  const lowStockCount = inventory.filter(
-    (i) => i.sellerId === 1 && i.availableQuantity <= i.lowStockThreshold
-  ).length;
-  const requestedReturnsCount = returns.filter(
-    (r) => r.sellerId === 1 && r.status === "Requested"
-  ).length;
-
-  const pendingProductsTotal = pendingProductsQuery.data?.totalItems ?? 0;
+  const pendingConfirmCount = dashboard?.pendingOrders ?? 0;
+  const totalOrdersCount = dashboard?.totalOrders ?? 0;
+  const lowStockCount = dashboard?.lowStockVariantCount ?? 0;
+  const requestedReturnsCount = dashboard?.openReturns ?? 0;
+  const pendingProductsTotal = dashboard?.pendingProducts ?? pendingProductsQuery.data?.totalItems ?? 0;
   const rejectedProductsTotal = rejectedProductsQuery.data?.totalItems ?? 0;
   const activeShopsCount = (shopsQuery.data ?? []).filter((s) => s.isActive).length;
 
@@ -85,7 +84,7 @@ export const SellerDashboardPage: React.FC = () => {
     },
     {
       id: "todo-returns",
-      label: "Yêu cầu trả hàng chờ phản hồi",
+      label: "Yêu cầu trả hàng đang mở",
       count: requestedReturnsCount,
       hint: "Duyệt hoặc từ chối (kèm lý do) trước khi Kho nhận hàng hoàn",
       to: `${ROUTES.SELLER_RETURNS}?status=Requested`,
@@ -107,7 +106,7 @@ export const SellerDashboardPage: React.FC = () => {
         title={`Tổng quan Kênh Người bán${
           sellerProfile?.businessName ? ` · ${sellerProfile.businessName}` : ""
         }`}
-        subtitle="Theo dõi đơn con chờ xác nhận, tiến độ duyệt sản phẩm, tồn kho tại Kho sàn và yêu cầu trả hàng."
+        subtitle="Theo dõi đơn con chờ xác nhận, tiến độ duyệt sản phẩm, tồn kho tại Kho sàn và yêu cầu trả hàng trực tiếp từ MySQL."
         badge={
           sellerProfile ? (
             <StatusBadge status={sellerProfile.status} domain="seller" size="md" />
@@ -133,7 +132,6 @@ export const SellerDashboardPage: React.FC = () => {
         }
       />
 
-      {/* 5-Column KPI Strip (chuẩn đặc tả S1) */}
       <div className="ew-kpi-grid ew-kpi-grid--5" aria-label="Chỉ số vận hành Kênh người bán">
         <button
           type="button"
@@ -142,21 +140,21 @@ export const SellerDashboardPage: React.FC = () => {
         >
           <span className="ew-kpi-label">Đơn chờ xác nhận</span>
           <span className="ew-kpi-value ew-kpi-value--warning ks-tabular">
-            {pendingConfirmCount}
+            {dashboardQuery.isLoading ? "…" : pendingConfirmCount}
           </span>
-          <span className="ew-kpi-sub">Trạng thái Pending · cần xử lý</span>
+          <span className="ew-kpi-sub">Tổng {totalOrdersCount} đơn con</span>
         </button>
 
         <button
           type="button"
           className="ew-kpi-card ew-kpi-card--interactive"
-          onClick={() => navigate(`${ROUTES.SELLER_ORDERS}?status=Preparing`)}
+          onClick={() => navigate(ROUTES.SELLER_ORDERS)}
         >
-          <span className="ew-kpi-label">Đơn đang chuẩn bị</span>
-          <span className="ew-kpi-value ew-kpi-value--primary ks-tabular">
-            {preparingCount}
+          <span className="ew-kpi-label">Doanh thu tích lũy</span>
+          <span className="ew-kpi-value ew-kpi-value--primary ks-tabular" style={{ fontSize: "1.2rem" }}>
+            {dashboardQuery.isLoading ? "…" : formatCurrency(dashboard?.totalRevenue ?? 0)}
           </span>
-          <span className="ew-kpi-sub">Confirmed / Preparing / ReadyToShip</span>
+          <span className="ew-kpi-sub">{dashboard?.completedOrders ?? 0} đơn hoàn tất</span>
         </button>
 
         <button
@@ -166,9 +164,9 @@ export const SellerDashboardPage: React.FC = () => {
         >
           <span className="ew-kpi-label">SP chờ Admin duyệt</span>
           <span className="ew-kpi-value ks-tabular">
-            {pendingProductsQuery.isLoading ? "…" : pendingProductsTotal}
+            {dashboardQuery.isLoading ? "…" : pendingProductsTotal}
           </span>
-          <span className="ew-kpi-sub">Dữ liệu trực tiếp từ API Catalog</span>
+          <span className="ew-kpi-sub">{dashboard?.approvedProducts ?? 0} SP đang bán</span>
         </button>
 
         <button
@@ -198,13 +196,12 @@ export const SellerDashboardPage: React.FC = () => {
               lowStockCount > 0 ? "ew-kpi-value--warning" : ""
             }`}
           >
-            {lowStockCount}
+            {dashboardQuery.isLoading ? "…" : lowStockCount}
           </span>
-          <span className="ew-kpi-sub">Tại Kho sàn Hà Nội</span>
+          <span className="ew-kpi-sub">Tại Kho sàn</span>
         </button>
       </div>
 
-      {/* Quick Access Strip */}
       <div className="ew-quick-grid" aria-label="Lối tắt nghiệp vụ Kênh người bán">
         <button
           type="button"
@@ -233,7 +230,7 @@ export const SellerDashboardPage: React.FC = () => {
           <div>
             <div className="ew-quick-card__title">Đơn hàng của Shop (S5)</div>
             <div className="ew-quick-card__sub">
-              {myOrders.length} đơn con · xác nhận &amp; theo dõi vận đơn
+              {totalOrdersCount} đơn con · xác nhận &amp; theo dõi
             </div>
           </div>
         </button>
@@ -249,7 +246,7 @@ export const SellerDashboardPage: React.FC = () => {
           <div>
             <div className="ew-quick-card__title">Yêu cầu trả hàng (S8)</div>
             <div className="ew-quick-card__sub">
-              {requestedReturnsCount} yêu cầu đang chờ Shop duyệt
+              {requestedReturnsCount} yêu cầu đang mở
             </div>
           </div>
         </button>
@@ -271,9 +268,7 @@ export const SellerDashboardPage: React.FC = () => {
         </button>
       </div>
 
-      {/* 2-Column Operational Summary */}
       <div className="ew-split-2">
-        {/* Left: Danh sách việc cần làm */}
         <div className="ew-card">
           <div className="ew-card-head">
             <h2 className="ew-card-title">
@@ -321,7 +316,6 @@ export const SellerDashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Đơn con gần đây + Sản phẩm chờ duyệt (API thật) */}
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
           <div className="ew-card">
             <div className="ew-card-head">
@@ -334,45 +328,59 @@ export const SellerDashboardPage: React.FC = () => {
                 <ArrowRight size={14} aria-hidden="true" />
               </Link>
             </div>
-            <div className="ew-table-scroll">
-              <table className="ew-table">
-                <thead>
-                  <tr>
-                    <th>Mã đơn con</th>
-                    <th>Khách hàng</th>
-                    <th className="ew-table__cell--right">Tổng tiền</th>
-                    <th>Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {myOrders.slice(0, 4).map((ord) => (
-                    <tr
-                      key={ord.sellerOrderId}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => navigate(`/seller/orders/${ord.sellerOrderId}`)}
-                    >
-                      <td className="ks-tabular" style={{ fontWeight: 700 }}>
-                        {ord.sellerOrderCode}
-                      </td>
-                      <td>{ord.customerName}</td>
-                      <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 700 }}>
-                        {formatCurrency(ord.subtotal)}
-                      </td>
-                      <td>
-                        <StatusBadge status={ord.status} domain="sellerOrder" />
-                      </td>
+            {recentOrdersQuery.isLoading ? (
+              <div className="ew-card-body">
+                <Skeleton lines={3} height={18} />
+              </div>
+            ) : (
+              <div className="ew-table-scroll">
+                <table className="ew-table">
+                  <thead>
+                    <tr>
+                      <th>Mã đơn</th>
+                      <th>Khách hàng</th>
+                      <th className="ew-table__cell--right">Tổng tiền</th>
+                      <th>Trạng thái</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {recentOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: "center", color: "var(--color-muted)" }}>
+                          Chưa có đơn hàng nào.
+                        </td>
+                      </tr>
+                    ) : (
+                      recentOrders.slice(0, 4).map((ord) => (
+                        <tr
+                          key={ord.sellerOrderId}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => navigate(`/seller/orders/${ord.sellerOrderId}`)}
+                        >
+                          <td className="ks-tabular" style={{ fontWeight: 700 }}>
+                            {ord.orderCode}
+                          </td>
+                          <td>{ord.customerName}</td>
+                          <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 700 }}>
+                            {formatCurrency(ord.subtotal)}
+                          </td>
+                          <td>
+                            <StatusBadge status={ord.status} domain="sellerOrder" />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
                 <Package size={17} color="var(--color-primary)" aria-hidden="true" />
-                <span>Sản phẩm chờ duyệt (API thật)</span>
+                <span>Sản phẩm chờ duyệt</span>
               </h2>
               <Link to={ROUTES.SELLER_PRODUCTS} className="ew-back-link" style={{ marginBottom: 0 }}>
                 <span>Quản lý sản phẩm</span>
@@ -408,6 +416,8 @@ export const SellerDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AnalyticsChartsPanel scope="seller" />
     </section>
   );
 };

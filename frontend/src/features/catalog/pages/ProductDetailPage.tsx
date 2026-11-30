@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronRight,
+  Heart,
   Package,
   ShieldCheck,
   ShoppingCart,
@@ -17,7 +18,13 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useAddCartItem } from "@/features/cart/hooks/useCart";
+import { ProductReviewsSection } from "@/features/catalog/components/ProductReviewsSection";
+import { RelatedProductsSection } from "@/features/catalog/components/RelatedProductsSection";
 import { usePublicProductDetail } from "@/features/catalog/hooks/usePublicCatalog";
+import {
+  useMyWishlist,
+  useToggleWishlistMutation,
+} from "@/features/customer/hooks/useWishlist";
 import { useToast } from "@/hooks/useToast";
 import { useAuthStore } from "@/stores/authStore";
 import { formatPriceRange, resolveStockStatusKey } from "@/utils/catalogHelpers";
@@ -35,6 +42,11 @@ export const ProductDetailPage: React.FC = () => {
   const { data: product, isLoading, isError, error, refetch } =
     usePublicProductDetail(productId);
   const addCartMutation = useAddCartItem();
+  const wishlistQuery = useMyWishlist();
+  const toggleWishlistMutation = useToggleWishlistMutation();
+  const isWishlisted = Boolean(
+    product && wishlistQuery.data?.items.some((i) => i.productId === product.productId)
+  );
 
   const sortedImages = useMemo(() => {
     if (!product?.images) return [];
@@ -64,6 +76,32 @@ export const ProductDetailPage: React.FC = () => {
   const maxOrderQty = activeVariant?.inStock ? activeVariant.availableQuantity : 0;
   const clampedQty = maxOrderQty > 0 ? Math.min(Math.max(1, quantity), maxOrderQty) : 1;
   const isCustomer = isAuthenticated && hasRole(user, ROLES.CUSTOMER);
+
+  const handleToggleWishlist = async () => {
+    if (!product) return;
+    if (!isAuthenticated) {
+      toast.info("Vui lòng đăng nhập tài khoản Khách hàng để lưu sản phẩm yêu thích.");
+      navigate(ROUTES.LOGIN);
+      return;
+    }
+    if (!isCustomer) {
+      toast.error("Tài khoản hiện tại không có quyền Khách hàng.");
+      return;
+    }
+    try {
+      await toggleWishlistMutation.mutateAsync({
+        productId: product.productId,
+        currentlyWishlisted: isWishlisted,
+      });
+      toast.success(
+        isWishlisted
+          ? "Đã bỏ sản phẩm khỏi danh sách yêu thích."
+          : "Đã thêm sản phẩm vào danh sách yêu thích."
+      );
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
 
   const handleAddToCart = async (goToCartAfter: boolean) => {
     if (!activeVariant || !activeVariant.inStock) return;
@@ -402,6 +440,16 @@ export const ProductDetailPage: React.FC = () => {
               >
                 Mua ngay
               </Button>
+              <Button
+                variant={isWishlisted ? "danger" : "secondary"}
+                size="lg"
+                aria-label={isWishlisted ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"}
+                title={isWishlisted ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"}
+                loading={toggleWishlistMutation.isPending}
+                onClick={() => void handleToggleWishlist()}
+              >
+                <Heart size={18} fill={isWishlisted ? "currentColor" : "none"} />
+              </Button>
             </div>
 
             {/* Shop Info Card */}
@@ -426,13 +474,21 @@ export const ProductDetailPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <Link
-                to={`/shops/${product.shop.shopId}`}
-                className="ew-btn ew-btn--secondary ew-btn--sm"
-              >
-                <Store size={14} aria-hidden="true" />
-                <span>Xem gian hàng</span>
-              </Link>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Link
+                  to={`/account/messages?shopId=${product.shop.shopId}`}
+                  className="ew-btn ew-btn--primary ew-btn--sm"
+                >
+                  <span>Nhắn tin với Shop</span>
+                </Link>
+                <Link
+                  to={`/shops/${product.shop.shopId}`}
+                  className="ew-btn ew-btn--secondary ew-btn--sm"
+                >
+                  <Store size={14} aria-hidden="true" />
+                  <span>Xem gian hàng</span>
+                </Link>
+              </div>
             </div>
 
             {/* Description & Real Technical Specs */}
@@ -490,6 +546,10 @@ export const ProductDetailPage: React.FC = () => {
             </div>
           </section>
         </div>
+
+        <ProductReviewsSection productId={product.productId} />
+
+        <RelatedProductsSection productId={product.productId} limit={8} />
       </div>
     </div>
   );

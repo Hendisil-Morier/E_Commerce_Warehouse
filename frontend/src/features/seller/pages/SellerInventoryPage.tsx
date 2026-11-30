@@ -1,78 +1,110 @@
 import React, { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Boxes, RotateCcw, Warehouse } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useSellerShopsQuery } from "@/features/seller/hooks/useSellerCatalog";
-import { useOperationsStore } from "@/services/operationsStore";
+import { aiService } from "@/services/ai.service";
+import { warehouseService } from "@/services/warehouse.service";
 import { STORAGE_TYPE_META } from "@/types/operations";
+import type { StockoutRiskLevel } from "@/types/ai";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
+const LOW_STOCK_THRESHOLD = 10;
+
+const SELLER_FORECAST_BADGE: Record<StockoutRiskLevel, { label: string; bg: string; color: string }> = {
+  OutOfStock: { label: "Hết hàng", bg: "#fee2e2", color: "#991b1b" },
+  Critical: { label: "Nguy cấp", bg: "#fef2f2", color: "#b91c1c" },
+  Warning: { label: "Sắp hết", bg: "#fef3c7", color: "#92400e" },
+  Safe: { label: "An toàn", bg: "#dcfce7", color: "#166534" },
+  NoDemand: { label: "Chưa có lực bán", bg: "#f1f5f9", color: "#475569" },
+};
+
 export const SellerInventoryPage: React.FC = () => {
-  const inventory = useOperationsStore((s) => s.inventory);
   const shopsQuery = useSellerShopsQuery();
 
   const [query, setQuery] = useState("");
   const [shopFilter, setShopFilter] = useState("ALL");
-  const [stockFilter, setStockFilter] = useState<"ALL" | "LOW" | "OUT">("ALL");
+  const [stockFilter, setStockFilter] = useState<"ALL" | "LOW" | "OUT" | "FORECAST_RISK">("ALL");
+
+  const inventoryQuery = useQuery({
+    queryKey: ["seller", "inventory", { search: query.trim() }],
+    queryFn: () =>
+      warehouseService.getInventory({
+        search: query.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
+  const forecastQuery = useQuery({
+    queryKey: ["seller", "ai-stockout-forecast"],
+    queryFn: () => aiService.getSellerStockoutForecast(),
+  });
 
   const myInventory = useMemo(
-    () => inventory.filter((row) => row.sellerId === 1),
-    [inventory]
+    () => inventoryQuery.data?.items ?? [],
+    [inventoryQuery.data]
+  );
+
+  const forecastByVariant = useMemo(
+    () => new Map((forecastQuery.data?.items ?? []).map((item) => [item.variantId, item])),
+    [forecastQuery.data]
   );
 
   const shopOptions = useMemo(() => {
-    const apiShops = (shopsQuery.data ?? []).map((s) => ({
-      value: String(s.shopId),
-      label: s.shopName,
-    }));
-    const fallbackNames = Array.from(new Set(myInventory.map((i) => i.shopName)));
-    if (apiShops.length > 0) {
-      return [{ value: "ALL", label: "Tất cả gian hàng" }, ...apiShops];
-    }
+    const names = Array.from(
+      new Set([
+        ...(shopsQuery.data ?? []).map((s) => s.shopName),
+        ...myInventory.map((i) => i.shopName),
+      ])
+    );
     return [
       { value: "ALL", label: "Tất cả gian hàng" },
-      ...fallbackNames.map((name, idx) => ({ value: String(idx + 1), label: name })),
+      ...names.map((name) => ({ value: name, label: name })),
     ];
   }, [shopsQuery.data, myInventory]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return myInventory.filter((row) => {
-      if (shopFilter !== "ALL" && String(row.shopId) !== shopFilter) return false;
+      if (shopFilter !== "ALL" && row.shopName !== shopFilter) return false;
       if (stockFilter === "OUT" && row.availableQuantity > 0) return false;
       if (
         stockFilter === "LOW" &&
-        !(row.availableQuantity > 0 && row.availableQuantity <= row.lowStockThreshold)
+        !(row.availableQuantity > 0 && row.availableQuantity <= LOW_STOCK_THRESHOLD)
       ) {
         return false;
       }
-      if (!q) return true;
-      return (
-        row.sku.toLowerCase().includes(q) ||
-        row.productName.toLowerCase().includes(q) ||
-        row.locationCode.toLowerCase().includes(q)
-      );
+      if (stockFilter === "FORECAST_RISK") {
+        const f = forecastByVariant.get(row.variantId);
+        if (!f || (f.riskLevel !== "OutOfStock" && f.riskLevel !== "Critical" && f.riskLevel !== "Warning")) {
+          return false;
+        }
+      }
+      return true;
     });
-  }, [myInventory, shopFilter, stockFilter, query]);
+  }, [myInventory, shopFilter, stockFilter, forecastByVariant]);
 
   const totals = useMemo(
     () => ({
       onHand: myInventory.reduce((sum, r) => sum + r.quantityOnHand, 0),
       reserved: myInventory.reduce((sum, r) => sum + r.quantityReserved, 0),
       available: myInventory.reduce((sum, r) => sum + r.availableQuantity, 0),
-      lowOrOut: myInventory.filter((r) => r.availableQuantity <= r.lowStockThreshold).length,
+      lowOrOut: myInventory.filter((r) => r.availableQuantity <= LOW_STOCK_THRESHOLD).length,
     }),
     [myInventory]
   );
 
-  const getStockStatus = (available: number, threshold: number) => {
+  const getStockStatus = (available: number) => {
     if (available <= 0) return "OutOfStock";
-    if (available <= threshold) return "LowStock";
+    if (available <= LOW_STOCK_THRESHOLD) return "LowStock";
     return "InStock";
   };
 
@@ -80,12 +112,9 @@ export const SellerInventoryPage: React.FC = () => {
     <section>
       <PageHeader
         title="Tồn kho của tôi"
-        subtitle="Theo dõi số lượng tồn thực tế, đang giữ chỗ và tồn khả dụng của từng biến thể tại Kho sàn (chỉ xem)."
+        subtitle="Theo dõi số lượng tồn thực tế, đang giữ chỗ và tồn khả dụng của từng biến thể trực tiếp từ MySQL kèm dự báo hết hàng 0-token."
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/inventory?variantId= (lọc tự động theo Seller đang đăng nhập)" />
-
-      {/* Summary KPIs */}
       <div className="ew-kpi-grid">
         <div className="ew-kpi-card">
           <span className="ew-kpi-label">Tổng tồn thực (OnHand)</span>
@@ -109,7 +138,6 @@ export const SellerInventoryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter Bar */}
       <div className="ew-card ew-toolbar" style={{ marginBottom: "16px" }}>
         <div className="ew-toolbar__search">
           <SearchInput
@@ -133,10 +161,13 @@ export const SellerInventoryPage: React.FC = () => {
             value={stockFilter}
             options={[
               { value: "ALL", label: "Tất cả mức tồn" },
+              { value: "FORECAST_RISK", label: "Dự báo hết ≤ 7 ngày" },
               { value: "LOW", label: "Sắp hết hàng" },
               { value: "OUT", label: "Hết hàng (0 khả dụng)" },
             ]}
-            onChange={(e) => setStockFilter(e.target.value as "ALL" | "LOW" | "OUT")}
+            onChange={(e) =>
+              setStockFilter(e.target.value as "ALL" | "LOW" | "OUT" | "FORECAST_RISK")
+            }
           />
         </div>
         {(query || shopFilter !== "ALL" || stockFilter !== "ALL") && (
@@ -155,7 +186,20 @@ export const SellerInventoryPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {inventoryQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : inventoryQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(inventoryQuery.error)}
+            onRetry={() => inventoryQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<Boxes size={28} />}
@@ -174,13 +218,17 @@ export const SellerInventoryPage: React.FC = () => {
                   <th className="ew-table__cell--right">Tồn thực (OnHand)</th>
                   <th className="ew-table__cell--right">Giữ chỗ (Reserved)</th>
                   <th className="ew-table__cell--right">Khả dụng (Available)</th>
+                  <th>Dự báo hết hàng</th>
+                  <th className="ew-table__cell--right">Đề xuất gửi kho</th>
                   <th>Tình trạng</th>
                   <th>Cập nhật</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((row) => {
-                  const status = getStockStatus(row.availableQuantity, row.lowStockThreshold);
+                  const status = getStockStatus(row.availableQuantity);
+                  const forecast = forecastByVariant.get(row.variantId);
+                  const forecastBadge = forecast ? SELLER_FORECAST_BADGE[forecast.riskLevel] : null;
                   const rowClass =
                     status === "OutOfStock"
                       ? "ew-row-highlight-danger"
@@ -203,7 +251,7 @@ export const SellerInventoryPage: React.FC = () => {
                           <span className="ks-tabular">{row.locationCode}</span>
                         </div>
                         <div style={{ fontSize: "0.76rem", color: "var(--color-muted)" }}>
-                          {row.warehouseName} · {STORAGE_TYPE_META[row.storageType].shortLabel}
+                          {row.warehouseName} · {(STORAGE_TYPE_META[row.storageType] ?? STORAGE_TYPE_META.Standard).shortLabel}
                         </div>
                       </td>
                       <td className="ew-table__cell--right ks-tabular">{row.quantityOnHand}</td>
@@ -228,6 +276,38 @@ export const SellerInventoryPage: React.FC = () => {
                             aria-hidden="true"
                           />
                         )}
+                      </td>
+                      <td>
+                        {forecast && forecastBadge ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                            <span
+                              style={{
+                                display: "inline-block",
+                                width: "fit-content",
+                                padding: "2px 8px",
+                                borderRadius: "999px",
+                                fontSize: "0.75rem",
+                                fontWeight: 700,
+                                background: forecastBadge.bg,
+                                color: forecastBadge.color,
+                              }}
+                            >
+                              {forecast.daysOfSupply !== null
+                                ? `${forecastBadge.label} (~${forecast.daysOfSupply} ngày)`
+                                : forecastBadge.label}
+                            </span>
+                            <span className="ks-tabular" style={{ fontSize: "0.75rem", color: "var(--color-muted)" }}>
+                              Bán TB: {forecast.dailyVelocity}/ngày
+                            </span>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 700 }}>
+                        {forecast && forecast.suggestedRestockQty > 0
+                          ? `+${forecast.suggestedRestockQty}`
+                          : "—"}
                       </td>
                       <td>
                         <StatusBadge status={status} domain="stock" />

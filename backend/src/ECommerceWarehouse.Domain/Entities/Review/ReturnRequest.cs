@@ -21,4 +21,5 @@ public class ReturnRequest
     public User Customer { get; set; } = null!;
     public User? ReviewedByUser { get; set; }
     public ICollection<ReturnRequestItem> Items { get; set; } = new List<ReturnRequestItem>();
+    public ICollection<ReturnRequestImage> Images { get; set; } = new List<ReturnRequestImage>();
 }

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Grid2x2,
@@ -10,7 +11,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
@@ -18,15 +19,17 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
+import { warehouseService } from "@/services/warehouse.service";
 import {
   NON_SELLABLE_STORAGE_TYPES,
   STORAGE_TYPE_META,
   type StorageType,
 } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 
 const ALL_STORAGE_TYPES: StorageType[] = [
   "Standard",
@@ -42,32 +45,83 @@ export const WarehouseLocationsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
+  const queryClient = useQueryClient();
 
-  const warehouses = useOperationsStore((s) => s.warehouses);
-  const locations = useOperationsStore((s) => s.locations);
-  const inventory = useOperationsStore((s) => s.inventory);
-  const addLocation = useOperationsStore((s) => s.addLocation);
-  const toggleLocationActive = useOperationsStore((s) => s.toggleLocationActive);
+  const warehousesQuery = useQuery({
+    queryKey: ["warehouse", "list"],
+    queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 100 }),
+  });
 
+  const warehouses = warehousesQuery.data?.items ?? [];
   const warehouseId = Number(id) || warehouses[0]?.warehouseId || 1;
   const warehouse = warehouses.find((w) => w.warehouseId === warehouseId);
+
+  const locationsQuery = useQuery({
+    queryKey: ["warehouse", "locations", warehouseId],
+    queryFn: () => warehouseService.getLocations(warehouseId),
+    enabled: warehouseId > 0,
+  });
+
+  const inventoryQuery = useQuery({
+    queryKey: ["warehouse", "inventory", { warehouseId }],
+    queryFn: () => warehouseService.getInventory({ warehouseId, page: 1, pageSize: 100 }),
+    enabled: warehouseId > 0,
+  });
+
+  const createLocationMutation = useMutation({
+    mutationFn: (payload: { locationCode: string; storageType: StorageType; isSellable: boolean }) =>
+      warehouseService.createLocation(warehouseId, payload),
+    onSuccess: (created) => {
+      toast.success(`Đã thêm vị trí kệ ${created.locationCode}.`);
+      setLocCode("");
+      setStorageType("Standard");
+      setIsSellable(true);
+      setFormError(null);
+      setOpenAdd(false);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "locations", warehouseId] });
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "list"] });
+    },
+    onError: (err) => {
+      setFormError(getErrorMessage(err));
+    },
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: ({ locationId, isActive }: { locationId: number; isActive: boolean }) =>
+      warehouseService.setLocationStatus(locationId, isActive),
+    onSuccess: (updated) => {
+      toast.info(
+        updated.isActive
+          ? `Đã kích hoạt lại vị trí ${updated.locationCode}.`
+          : `Đã tạm ngừng vị trí ${updated.locationCode}.`
+      );
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "locations", warehouseId] });
+    },
+    onError: (err) => {
+      toast.error(getErrorMessage(err));
+    },
+  });
+
+  const whLocations = useMemo(
+    () => locationsQuery.data ?? [],
+    [locationsQuery.data]
+  );
+  const inventory = useMemo(
+    () => inventoryQuery.data?.items ?? [],
+    [inventoryQuery.data]
+  );
 
   const viewMode: "list" | "map" = searchParams.get("view") === "map" ? "map" : "list";
   const [zoneFilter, setZoneFilter] = useState<"ALL" | StorageType>("ALL");
   const [query, setQuery] = useState("");
   const [selectedLocId, setSelectedLocId] = useState<number | null>(null);
+  const [expandedLocIds, setExpandedLocIds] = useState<Record<number, boolean>>({});
 
-  // Create Location modal state
   const [openAdd, setOpenAdd] = useState(false);
   const [locCode, setLocCode] = useState("");
   const [storageType, setStorageType] = useState<StorageType>("Standard");
   const [isSellable, setIsSellable] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
-
-  const whLocations = useMemo(
-    () => locations.filter((l) => l.warehouseId === warehouseId),
-    [locations, warehouseId]
-  );
 
   const filteredLocations = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,31 +146,21 @@ export const WarehouseLocationsPage: React.FC = () => {
 
   const handleStorageTypeChange = (nextType: StorageType) => {
     setStorageType(nextType);
-    if (NON_SELLABLE_STORAGE_TYPES.includes(nextType)) {
-      setIsSellable(false);
-    } else {
-      setIsSellable(true);
-    }
+    setIsSellable(!NON_SELLABLE_STORAGE_TYPES.includes(nextType));
   };
 
   const handleAddLocation = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addLocation({
-      warehouseId,
-      locationCode: locCode,
+    if (!locCode.trim()) {
+      setFormError("Vui lòng nhập mã vị trí kệ.");
+      return;
+    }
+    setFormError(null);
+    createLocationMutation.mutate({
+      locationCode: locCode.trim().toUpperCase(),
       storageType,
       isSellable: isForcedNonSellable ? false : isSellable,
     });
-    if (!res.ok) {
-      setFormError(res.message);
-      return;
-    }
-    toast.success(res.message);
-    setLocCode("");
-    setStorageType("Standard");
-    setIsSellable(true);
-    setFormError(null);
-    setOpenAdd(false);
   };
 
   const setView = (mode: "list" | "map") => {
@@ -167,8 +211,6 @@ export const WarehouseLocationsPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint={`GET/POST /api/v1/warehouses/${warehouseId}/locations`} />
-
       {/* 7 Chromatic Zone Filter Legend */}
       <div className="ew-zone-legend" role="group" aria-label="Bộ lọc 7 phân khu StorageType">
         <button
@@ -206,7 +248,6 @@ export const WarehouseLocationsPage: React.FC = () => {
         })}
       </div>
 
-      {/* Search */}
       <div className="ew-card ew-toolbar" style={{ marginBottom: "16px" }}>
         <div className="ew-toolbar__search">
           <SearchInput
@@ -218,7 +259,20 @@ export const WarehouseLocationsPage: React.FC = () => {
         </div>
       </div>
 
-      {filteredLocations.length === 0 ? (
+      {locationsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={6} height={22} />
+          </div>
+        </div>
+      ) : locationsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(locationsQuery.error)}
+            onRetry={() => locationsQuery.refetch()}
+          />
+        </div>
+      ) : filteredLocations.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<Grid2x2 size={28} />}
@@ -227,7 +281,6 @@ export const WarehouseLocationsPage: React.FC = () => {
           />
         </div>
       ) : viewMode === "list" ? (
-        /* ---------- VIEW 1: Bảng danh sách WarehouseLocations ---------- */
         <div className="ew-card">
           <div className="ew-table-scroll">
             <table className="ew-table">
@@ -244,7 +297,7 @@ export const WarehouseLocationsPage: React.FC = () => {
               </thead>
               <tbody>
                 {filteredLocations.map((loc) => {
-                  const meta = STORAGE_TYPE_META[loc.storageType];
+                  const meta = STORAGE_TYPE_META[loc.storageType] ?? STORAGE_TYPE_META.Standard;
                   const itemsInLoc = inventory.filter((inv) => inv.locationId === loc.locationId);
                   const totalUnits = itemsInLoc.reduce((s, i) => s + i.quantityOnHand, 0);
                   return (
@@ -272,10 +325,51 @@ export const WarehouseLocationsPage: React.FC = () => {
                           </span>
                         )}
                       </td>
-                      <td className="ks-tabular" style={{ fontSize: "0.84rem" }}>
-                        {itemsInLoc.length === 0
-                          ? "Ô trống"
-                          : itemsInLoc.map((i) => i.sku).join(", ")}
+                      <td className="ks-tabular" style={{ fontSize: "0.82rem", maxWidth: "280px" }}>
+                        {itemsInLoc.length === 0 ? (
+                          <span style={{ color: "var(--color-muted)" }}>Ô trống</span>
+                        ) : (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" }}>
+                            {(expandedLocIds[loc.locationId]
+                              ? itemsInLoc
+                              : itemsInLoc.slice(0, 3)
+                            ).map((i) => (
+                              <span
+                                key={i.inventoryId}
+                                className="ew-chip"
+                                style={{ fontSize: "0.74rem", padding: "2px 6px" }}
+                                title={`${i.sku} — ${i.productName} (${i.quantityOnHand} SP)`}
+                              >
+                                {i.sku}
+                              </span>
+                            ))}
+                            {itemsInLoc.length > 3 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLocIds((prev) => ({
+                                    ...prev,
+                                    [loc.locationId]: !prev[loc.locationId],
+                                  }))
+                                }
+                                style={{
+                                  border: "none",
+                                  background: "var(--color-accent-soft)",
+                                  color: "var(--color-primary)",
+                                  borderRadius: "999px",
+                                  padding: "2px 8px",
+                                  fontSize: "0.73rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {expandedLocIds[loc.locationId]
+                                  ? "Thu gọn"
+                                  : `+${itemsInLoc.length - 3} SKU khác`}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 700 }}>
                         {totalUnits} SP
@@ -287,11 +381,14 @@ export const WarehouseLocationsPage: React.FC = () => {
                         <Button
                           variant="secondary"
                           size="sm"
+                          disabled={toggleStatusMutation.isPending}
                           leftIcon={<Power size={13} />}
-                          onClick={() => {
-                            const res = toggleLocationActive(loc.locationId);
-                            if (res.ok) toast.info(res.message);
-                          }}
+                          onClick={() =>
+                            toggleStatusMutation.mutate({
+                              locationId: loc.locationId,
+                              isActive: !loc.isActive,
+                            })
+                          }
                         >
                           {loc.isActive ? "Ngừng dùng" : "Kích hoạt"}
                         </Button>
@@ -304,11 +401,10 @@ export const WarehouseLocationsPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* ---------- VIEW 2: Sơ đồ Kho 2D 7 màu + Inspector ---------- */
         <div className="ew-binmap-layout">
           <div className="ew-bin-grid">
             {filteredLocations.map((loc) => {
-              const meta = STORAGE_TYPE_META[loc.storageType];
+              const meta = STORAGE_TYPE_META[loc.storageType] ?? STORAGE_TYPE_META.Standard;
               const itemsInLoc = inventory.filter((inv) => inv.locationId === loc.locationId);
               const totalUnits = itemsInLoc.reduce((s, i) => s + i.quantityOnHand, 0);
               const isSelected = activeBin?.locationId === loc.locationId;
@@ -334,7 +430,12 @@ export const WarehouseLocationsPage: React.FC = () => {
                     <div className="ew-bin-sku ks-tabular">
                       {itemsInLoc.length === 0
                         ? "Ô kệ trống"
-                        : itemsInLoc.map((i) => i.sku).join(", ")}
+                        : itemsInLoc.length <= 2
+                        ? itemsInLoc.map((i) => i.sku).join(", ")
+                        : `${itemsInLoc
+                            .slice(0, 2)
+                            .map((i) => i.sku)
+                            .join(", ")} (+${itemsInLoc.length - 2} SKU)`}
                     </div>
                   </div>
 
@@ -343,7 +444,13 @@ export const WarehouseLocationsPage: React.FC = () => {
                       <span>{meta.shortLabel}</span>
                       <strong>{totalUnits} SP</strong>
                     </div>
-                    <div style={{ fontSize: "0.7rem", fontWeight: 700, color: loc.isSellable ? "var(--color-success-text)" : "var(--color-rejected-text)" }}>
+                    <div
+                      style={{
+                        fontSize: "0.7rem",
+                        fontWeight: 700,
+                        color: loc.isSellable ? "var(--color-success-text)" : "var(--color-rejected-text)",
+                      }}
+                    >
                       {loc.isSellable ? "Tính vào tồn bán" : "Không bán được"}
                     </div>
                   </div>
@@ -352,7 +459,6 @@ export const WarehouseLocationsPage: React.FC = () => {
             })}
           </div>
 
-          {/* Right Inspector Card */}
           {activeBin && (
             <aside className="ew-card" aria-label="Chi tiết vị trí kệ đang chọn">
               <div className="ew-card-head">
@@ -364,7 +470,7 @@ export const WarehouseLocationsPage: React.FC = () => {
                   <div className="ew-info-row">
                     <span className="ew-info-key">Phân khu (StorageType)</span>
                     <span className="ew-info-val">
-                      {STORAGE_TYPE_META[activeBin.storageType].label}
+                      {(STORAGE_TYPE_META[activeBin.storageType] ?? STORAGE_TYPE_META.Standard).label}
                     </span>
                   </div>
                   <div className="ew-info-row">
@@ -416,11 +522,14 @@ export const WarehouseLocationsPage: React.FC = () => {
                 <Button
                   variant="secondary"
                   fullWidth
+                  disabled={toggleStatusMutation.isPending}
                   leftIcon={<Power size={14} />}
-                  onClick={() => {
-                    const res = toggleLocationActive(activeBin.locationId);
-                    if (res.ok) toast.info(res.message);
-                  }}
+                  onClick={() =>
+                    toggleStatusMutation.mutate({
+                      locationId: activeBin.locationId,
+                      isActive: !activeBin.isActive,
+                    })
+                  }
                 >
                   {activeBin.isActive ? "Tạm ngừng sử dụng kệ này" : "Kích hoạt lại kệ này"}
                 </Button>
@@ -430,7 +539,6 @@ export const WarehouseLocationsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Thêm vị trí kệ mới */}
       <Modal
         open={openAdd}
         onClose={() => setOpenAdd(false)}
@@ -441,7 +549,7 @@ export const WarehouseLocationsPage: React.FC = () => {
             <Button variant="secondary" onClick={() => setOpenAdd(false)}>
               Hủy
             </Button>
-            <Button variant="primary" onClick={handleAddLocation}>
+            <Button variant="primary" loading={createLocationMutation.isPending} onClick={handleAddLocation}>
               Lưu vị trí kệ
             </Button>
           </>

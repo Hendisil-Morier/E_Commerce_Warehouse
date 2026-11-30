@@ -41,3 +41,5 @@ export function usePublicShopDetail(shopId: number | null) {
     enabled: shopId !== null && Number.isFinite(shopId) && shopId > 0,
   });
 }
+
+export const useCategoriesTree = usePublicCategories;

@@ -1,7 +1,9 @@
 using ECommerceWarehouse.Domain.Entities.Catalog;
+using ECommerceWarehouse.Domain.Entities.Chat;
 using ECommerceWarehouse.Domain.Entities.Customer;
 using ECommerceWarehouse.Domain.Entities.Identity;
 using ECommerceWarehouse.Domain.Entities.Order;
+using ECommerceWarehouse.Domain.Entities.Promotion;
 using ECommerceWarehouse.Domain.Entities.Review;
 using ECommerceWarehouse.Domain.Entities.Seller;
 using ECommerceWarehouse.Domain.Entities.Warehouse;
@@ -23,7 +25,9 @@ public class ApplicationDbContext : DbContext
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Seller> Sellers => Set<Seller>();
-    public DbSet<Shop> Shops => Set<Shop>();    
+    public DbSet<Shop> Shops => Set<Shop>();
+    public DbSet<SellerSettlement> SellerSettlements => Set<SellerSettlement>();
+    public DbSet<SellerSettlementItem> SellerSettlementItems => Set<SellerSettlementItem>();
 
     // 2. Product Catalog
     public DbSet<Category> Categories => Set<Category>();
@@ -67,10 +71,24 @@ public class ApplicationDbContext : DbContext
     
     // 6. Shipping, Returns & Reviews
     public DbSet<Carrier> Carriers => Set<Carrier>();
+    public DbSet<ShippingRate> ShippingRates => Set<ShippingRate>();
     public DbSet<Shipment> Shipments => Set<Shipment>();
+    public DbSet<ShipmentTrackingEvent> ShipmentTrackingEvents => Set<ShipmentTrackingEvent>();
     public DbSet<ReturnRequest> ReturnRequests => Set<ReturnRequest>();
     public DbSet<ReturnRequestItem> ReturnRequestItems => Set<ReturnRequestItem>();
+    public DbSet<ReturnRequestImage> ReturnRequestImages => Set<ReturnRequestImage>();
     public DbSet<Review> Reviews => Set<Review>();
+    public DbSet<ReviewImage> ReviewImages => Set<ReviewImage>();
+
+    // 7. Promotions (Vouchers & Flash Sales)
+    public DbSet<Voucher> Vouchers => Set<Voucher>();
+    public DbSet<VoucherUsage> VoucherUsages => Set<VoucherUsage>();
+    public DbSet<FlashSale> FlashSales => Set<FlashSale>();
+    public DbSet<FlashSaleItem> FlashSaleItems => Set<FlashSaleItem>();
+
+    // 8. Direct Chat (Buyer <-> Seller)
+    public DbSet<ChatConversation> ChatConversations => Set<ChatConversation>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -52,3 +52,7 @@ export interface CartDto {
   updatedAt: string | null;
   shops: CartShopGroupDto[];
 }
+
+export type Cart = CartDto;
+export type CartItem = CartItemDto;
+export type CartShopGroup = CartShopGroupDto;

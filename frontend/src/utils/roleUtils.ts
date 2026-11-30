@@ -4,6 +4,7 @@ import type { User } from "@/types/auth";
 export const ROLES = {
   CUSTOMER: "Customer",
   SELLER: "Seller",
+  WAREHOUSE_STAFF: "WarehouseStaff",
   WAREHOUSE_MANAGER: "WarehouseManager",
   ADMIN: "Admin",
 } as const;
@@ -13,6 +14,7 @@ export type UserRole = (typeof ROLES)[keyof typeof ROLES];
 export const ROLE_PRIORITY: readonly UserRole[] = [
   ROLES.ADMIN,
   ROLES.WAREHOUSE_MANAGER,
+  ROLES.WAREHOUSE_STAFF,
   ROLES.SELLER,
   ROLES.CUSTOMER,
 ];
@@ -20,6 +22,7 @@ export const ROLE_PRIORITY: readonly UserRole[] = [
 export const ROLE_LABELS: Record<string, string> = {
   [ROLES.CUSTOMER]: "Khách hàng",
   [ROLES.SELLER]: "Người bán",
+  [ROLES.WAREHOUSE_STAFF]: "Nhân viên kho",
   [ROLES.WAREHOUSE_MANAGER]: "Quản lý kho",
   [ROLES.ADMIN]: "Quản trị viên",
 };
@@ -79,6 +82,7 @@ export function getDefaultRouteForUser(user: RoleBearingUser): string {
     case ROLES.ADMIN:
       return ROUTES.ADMIN;
     case ROLES.WAREHOUSE_MANAGER:
+    case ROLES.WAREHOUSE_STAFF:
       return ROUTES.WAREHOUSE;
     case ROLES.SELLER:
       return ROUTES.SELLER;
@@ -107,12 +111,13 @@ export function getAvailableWorkspaces(user: RoleBearingUser): WorkspaceOption[]
     });
   }
 
-  if (hasRole(user, ROLES.WAREHOUSE_MANAGER)) {
+  if (hasRole(user, [ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF])) {
+    const isManager = hasRole(user, ROLES.WAREHOUSE_MANAGER);
     workspaces.push({
       key: "warehouse",
-      label: "Quản lý kho",
+      label: isManager ? "Quản lý kho" : "Vận hành kho",
       path: ROUTES.WAREHOUSE,
-      role: ROLES.WAREHOUSE_MANAGER,
+      role: isManager ? ROLES.WAREHOUSE_MANAGER : ROLES.WAREHOUSE_STAFF,
     });
   }
 

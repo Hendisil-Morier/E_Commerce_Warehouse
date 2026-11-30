@@ -34,9 +34,9 @@ CREATE INDEX IX_Products_Shop_Status
 CREATE INDEX IX_Products_Category_Status
     ON Products (CategoryId, ProductStatus);
 
--- Admin: hàng đợi duyệt sản phẩm mới nhất trước (WHERE ProductStatus = 'PendingReview' ORDER BY CreatedAt).
+-- Storefront & Admin: lọc theo trạng thái và sắp xếp mới nhất trước (ORDER BY CreatedAt DESC, ProductId DESC).
 CREATE INDEX IX_Products_Status_Created
-    ON Products (ProductStatus, CreatedAt);
+    ON Products (ProductStatus, CreatedAt DESC, ProductId DESC);
 
 -- Tìm kiếm theo tên sản phẩm (MATCH ... AGAINST). Parser mặc định tách từ theo khoảng trắng, phù hợp tiếng Việt có dấu.
 CREATE FULLTEXT INDEX FT_Products_Name
@@ -156,6 +156,10 @@ CREATE INDEX IX_Transfers_Destination_Status
 CREATE INDEX IX_Shipments_SellerOrder_Status
     ON Shipments (SellerOrderId, ShippingStatus);
 
+-- Nhật ký hành trình của một vận đơn, mới nhất trước.
+CREATE INDEX IX_TrackingEvents_Shipment_Time
+    ON ShipmentTrackingEvents (ShipmentId, EventTime DESC);
+
 -- Hàng đợi xử lý trả hàng theo trạng thái.
 CREATE INDEX IX_ReturnRequests_Status_Created
     ON ReturnRequests (Status, CreatedAt);
@@ -171,3 +175,10 @@ CREATE INDEX IX_RefreshTokens_User_Expires
 -- Seller duyệt/ngừng: lọc hồ sơ seller theo trạng thái.
 CREATE INDEX IX_Sellers_Status
     ON Sellers (Status);
+
+-- Đối soát tài chính Seller theo trạng thái và ngày tạo.
+CREATE INDEX IX_SellerSettlements_Seller_Status_Created
+    ON SellerSettlements (SellerId, Status, CreatedAt DESC);
+
+CREATE INDEX IX_SellerSettlementItems_Settlement
+    ON SellerSettlementItems (SettlementId);

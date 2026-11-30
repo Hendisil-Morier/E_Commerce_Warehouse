@@ -106,13 +106,15 @@ export const AdminProductsPage: React.FC = () => {
 
   const openModerationFromDrawer = (
     detail: AdminProductDetailDto,
-    action: ProductModerationAction
+    action: ProductModerationAction,
+    initialReason?: string
   ) => {
     setModerationTarget({
       productId: detail.productId,
       productName: detail.productName,
       shopName: detail.shop.shopName,
       action,
+      initialReason,
     });
   };
 

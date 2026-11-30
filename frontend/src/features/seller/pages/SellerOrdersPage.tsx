@@ -1,15 +1,18 @@
 import React, { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { Eye, RotateCcw, ShoppingBag, Truck } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Eye, RotateCcw, ShoppingBag } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { useOperationsStore } from "@/services/operationsStore";
-import type { SellerOrderStatus } from "@/types/operations";
+import { operationsApiService } from "@/services/operationsApi.service";
+import { PAYMENT_METHOD_LABELS, type SellerOrderStatus } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 type TabValue = "ALL" | SellerOrderStatus | "CANCELLED_RETURNED";
@@ -29,12 +32,21 @@ const DEFAULT_FILTERS = { status: "ALL", q: "" };
 
 export const SellerOrdersPage: React.FC = () => {
   const navigate = useNavigate();
-  const sellerOrders = useOperationsStore((s) => s.sellerOrders);
   const { filters, setFilter, resetFilters } = useUrlFilters({ defaults: DEFAULT_FILTERS });
 
+  const ordersQuery = useQuery({
+    queryKey: ["seller", "orders", { search: filters.q.trim() }],
+    queryFn: () =>
+      operationsApiService.getSellerOrders({
+        search: filters.q.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
   const myOrders = useMemo(
-    () => sellerOrders.filter((o) => o.sellerId === 1),
-    [sellerOrders]
+    () => ordersQuery.data?.items ?? [],
+    [ordersQuery.data]
   );
 
   const countByTab = useMemo(() => {
@@ -53,34 +65,24 @@ export const SellerOrdersPage: React.FC = () => {
   }, [myOrders]);
 
   const filtered = useMemo(() => {
-    const q = filters.q.trim().toLowerCase();
     return myOrders.filter((o) => {
       if (filters.status === "CANCELLED_RETURNED") {
-        if (!["Cancelled", "Returned", "DeliveryFailed"].includes(o.status)) return false;
-      } else if (filters.status !== "ALL" && o.status !== filters.status) {
+        return ["Cancelled", "Returned", "DeliveryFailed"].includes(o.status);
+      }
+      if (filters.status !== "ALL" && o.status !== filters.status) {
         return false;
       }
-
-      if (!q) return true;
-      return (
-        o.sellerOrderCode.toLowerCase().includes(q) ||
-        o.orderCode.toLowerCase().includes(q) ||
-        o.customerName.toLowerCase().includes(q) ||
-        (o.shipment?.trackingNumber.toLowerCase().includes(q) ?? false)
-      );
+      return true;
     });
-  }, [myOrders, filters.status, filters.q]);
+  }, [myOrders, filters.status]);
 
   return (
     <section>
       <PageHeader
         title="Đơn hàng của shop"
-        subtitle="Danh sách đơn con tách theo người bán, xử lý xuất kho từ Kho sàn Hà Nội."
+        subtitle="Danh sách đơn con tách theo người bán trực tiếp từ MySQL, đồng bộ tự động với quy trình xuất kho sàn."
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/seller/orders?status=" />
-
-      {/* Status Tabs matching DB SellerOrders.Status */}
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc đơn con theo trạng thái">
         {STATUS_TABS.map((tab) => {
           const isActive = filters.status === tab.value;
@@ -100,13 +102,12 @@ export const SellerOrdersPage: React.FC = () => {
         })}
       </div>
 
-      {/* Search Toolbar */}
       <div className="ew-card ew-toolbar" style={{ marginBottom: "16px" }}>
         <div className="ew-toolbar__search">
           <SearchInput
             value={filters.q}
             onChange={(val) => setFilter("q", val)}
-            placeholder="Tìm theo mã đơn con (SO-...), mã đơn tổng, khách hàng hoặc mã vận đơn..."
+            placeholder="Tìm theo mã đơn tổng (ORD-...) hoặc tên khách hàng..."
             ariaLabel="Tìm kiếm đơn hàng của shop"
           />
         </div>
@@ -117,8 +118,20 @@ export const SellerOrdersPage: React.FC = () => {
         )}
       </div>
 
-      {/* Data Table */}
-      {filtered.length === 0 ? (
+      {ordersQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : ordersQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(ordersQuery.error)}
+            onRetry={() => ordersQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<ShoppingBag size={28} />}
@@ -142,7 +155,7 @@ export const SellerOrdersPage: React.FC = () => {
                   <th>Khách hàng</th>
                   <th className="ew-table__cell--center">Số dòng hàng</th>
                   <th className="ew-table__cell--right">Tổng tiền</th>
-                  <th>Hãng vận chuyển</th>
+                  <th>Thanh toán</th>
                   <th>Trạng thái</th>
                   <th className="ew-table__cell--right">Thao tác</th>
                 </tr>
@@ -152,7 +165,7 @@ export const SellerOrdersPage: React.FC = () => {
                   <tr key={ord.sellerOrderId}>
                     <td>
                       <div className="ks-tabular" style={{ fontWeight: 700, color: "var(--color-dark)" }}>
-                        {ord.sellerOrderCode}
+                        #SO-{ord.sellerOrderId}
                       </div>
                       <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
                         Đơn tổng: {ord.orderCode}
@@ -163,30 +176,21 @@ export const SellerOrdersPage: React.FC = () => {
                     </td>
                     <td>
                       <div style={{ fontWeight: 600, color: "var(--color-dark)" }}>{ord.customerName}</div>
-                      <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                        {ord.recipientPhone}
+                      <div style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
+                        {ord.warehouseName ?? "Kho sàn"}
                       </div>
                     </td>
                     <td className="ew-table__cell--center ks-tabular">
-                      {ord.items.length} dòng ({ord.items.reduce((acc, i) => acc + i.quantity, 0)} SP)
+                      {ord.itemCount} dòng
                     </td>
                     <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 700, color: "var(--color-dark)" }}>
                       {formatCurrency(ord.subtotal)}
                     </td>
                     <td>
-                      {ord.shipment ? (
-                        <div>
-                          <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontWeight: 600 }}>
-                            <Truck size={13} color="var(--color-primary)" aria-hidden="true" />
-                            <span>{ord.shipment.carrierCode}</span>
-                          </div>
-                          <div className="ks-tabular" style={{ fontSize: "0.76rem", color: "var(--color-muted)" }}>
-                            {ord.shipment.trackingNumber}
-                          </div>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: "0.82rem", color: "var(--color-muted)" }}>Chưa tạo vận đơn</span>
-                      )}
+                      <div style={{ fontSize: "0.8rem", fontWeight: 600 }}>
+                        {PAYMENT_METHOD_LABELS[ord.paymentMethod] ?? ord.paymentMethod}
+                      </div>
+                      <StatusBadge status={ord.paymentStatus} />
                     </td>
                     <td>
                       <StatusBadge status={ord.status} domain="sellerOrder" />

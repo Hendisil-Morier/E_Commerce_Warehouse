@@ -1,7 +1,9 @@
 using ECommerceWarehouse.Application.DTOs.Identity;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerceWarehouse.WebAPI.Controllers.Identity;
 
@@ -22,6 +24,7 @@ public class AuthController : ControllerBase
     /// <param name="model">Dữ liệu đăng ký</param>
     /// <returns>Thông tin tài khoản và JWT token</returns>
     [HttpPost("register")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthRegisterPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -30,16 +33,9 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Register([FromBody] RegisterRequestDto model)
     {
-        try
-        {
-            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
-            var result = await _authService.RegisterAsync(model, ipAddress);
-            return Ok(new { success = true, data = result, message = "Đăng ký thành công!" });
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(new { success = false, message = ex.Message });
-        }
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+        var result = await _authService.RegisterAsync(model, ipAddress);
+        return Ok(new { success = true, data = result, message = "Đăng ký thành công!" });
     }
 
     /// <summary>
@@ -48,6 +44,7 @@ public class AuthController : ControllerBase
     /// <param name="model">Thông tin đăng nhập</param>
     /// <returns>Thông tin tài khoản và JWT token</returns>
     [HttpPost("login")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthLoginPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -56,26 +53,16 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Login([FromBody] LoginRequestDto model)
     {
-        try
-        {
-            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
-            var result = await _authService.LoginAsync(model, ipAddress);
-            return Ok(new { success = true, data = result, message = "Đăng nhập thành công!" });
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(new { success = false, message = ex.Message });
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(new { success = false, message = ex.Message });
-        }
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+        var result = await _authService.LoginAsync(model, ipAddress);
+        return Ok(new { success = true, data = result, message = "Đăng nhập thành công!" });
     }
 
     /// <summary>
     /// Đổi Refresh Token lấy Access Token và Refresh Token mới (đồng thời tải lại quyền mới nhất từ DB)
     /// </summary>
     [HttpPost("refresh")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthRefreshPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -87,5 +74,21 @@ public class AuthController : ControllerBase
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
         var result = await _authService.RefreshTokenAsync(model, ipAddress, cancellationToken);
         return Ok(new { success = true, data = result, message = "Làm mới phiên đăng nhập thành công!" });
+    }
+
+    /// <summary>
+    /// Đăng xuất tài khoản và thu hồi Refresh Token
+    /// </summary>
+    /// <param name="model">Token cần thu hồi</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    [HttpPost("logout")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Logout(
+        [FromBody] LogoutRequestDto model,
+        CancellationToken cancellationToken)
+    {
+        await _authService.LogoutAsync(model, cancellationToken);
+        return Ok(new { success = true, message = "Đăng xuất thành công!" });
     }
 }

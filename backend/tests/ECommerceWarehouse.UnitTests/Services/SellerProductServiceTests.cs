@@ -70,6 +70,21 @@ public class SellerProductServiceTests
 
         public Task<Category?> GetActiveByIdAsNoTrackingAsync(long categoryId, CancellationToken cancellationToken = default)
             => Task.FromResult(Categories.FirstOrDefault(c => c.CategoryId == categoryId && c.IsActive));
+
+        public Task<IReadOnlyList<Category>> GetAllAsNoTrackingAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<Category>>(Categories.ToList());
+
+        public Task<Category?> GetByIdAsync(long categoryId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Categories.FirstOrDefault(c => c.CategoryId == categoryId));
+
+        public Task<bool> HasActiveProductsAsync(long categoryId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+
+        public Task AddAsync(Category category, CancellationToken cancellationToken = default)
+        {
+            Categories.Add(category);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class InMemoryProductRepository : IProductRepository
@@ -561,7 +576,7 @@ public class SellerProductServiceTests
         }));
         Assert.Equal(ErrorCodes.BusinessRuleViolation, disableEx.Code);
 
-        // Same SKU on self passes and updates price
+        // Same SKU on self passes, updates price and moves Active product back to PendingReview (BUG-M01)
         var updatedVariant = await service.UpdateVariantAsync(variantId, new UpsertVariantRequestDto
         {
             SKU = "SKU-ONLY-ACTIVE",
@@ -572,6 +587,10 @@ public class SellerProductServiceTests
         });
         Assert.Equal("Default V2", updatedVariant.VariantName);
         Assert.Equal(280000m, updatedVariant.Price);
+        Assert.Equal(ProductStatus.PendingReview, productRepo.Products.Single(p => p.ProductId == created.ProductId).ProductStatus);
+
+        // Simulate Admin re-approval before adding another variant
+        productRepo.Products.Single(p => p.ProductId == created.ProductId).ProductStatus = ProductStatus.Active;
 
         // AddVariant with duplicate SKU fails
         var dupSkuEx = await Assert.ThrowsAsync<BusinessException>(() => service.AddVariantAsync(created.ProductId, new UpsertVariantRequestDto

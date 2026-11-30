@@ -1,18 +1,21 @@
 import React, { useMemo, useState } from "react";
-import { CheckCircle2, Eye, FileText, RotateCcw, XCircle } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Eye, RotateCcw, XCircle } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
 import { InspectionDrawer } from "@/components/common/InspectionDrawer";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { useOperationsStore } from "@/services/operationsStore";
-import { useAuthStore } from "@/stores/authStore";
-import type { ReturnRequestRecordDto, ReturnStatus } from "@/types/operations";
+import { operationsApiService } from "@/services/operationsApi.service";
+import type { ReturnRequestApiDto } from "@/services/warehouse.service";
+import type { ReturnStatus } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 const RETURN_TABS: Array<{ value: "ALL" | ReturnStatus; label: string }> = [
@@ -27,54 +30,67 @@ const RETURN_TABS: Array<{ value: "ALL" | ReturnStatus; label: string }> = [
 
 export const SellerReturnsPage: React.FC = () => {
   const toast = useToast();
-  const currentUser = useAuthStore((s) => s.user);
-  const returns = useOperationsStore((s) => s.returns);
-  const approveReturnRequest = useOperationsStore((s) => s.approveReturnRequest);
-  const rejectReturnRequest = useOperationsStore((s) => s.rejectReturnRequest);
+  const queryClient = useQueryClient();
 
   const { filters, setFilter, resetFilters } = useUrlFilters({
     defaults: { status: "ALL", q: "" },
   });
 
+  const returnsQuery = useQuery({
+    queryKey: ["seller", "returns", { search: filters.q.trim() }],
+    queryFn: () =>
+      operationsApiService.getReturns({
+        search: filters.q.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: (id: number) => operationsApiService.approveReturn(id),
+    onSuccess: (updated) => {
+      toast.success(`Đã duyệt yêu cầu trả hàng ${updated.requestCode}.`);
+      setActionModal(null);
+      queryClient.invalidateQueries({ queryKey: ["seller"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
+      operationsApiService.rejectReturn(id, reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã từ chối yêu cầu trả hàng ${updated.requestCode}.`);
+      setActionModal(null);
+      queryClient.invalidateQueries({ queryKey: ["seller"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [actionModal, setActionModal] = useState<{
     type: "APPROVE" | "REJECT";
-    record: ReturnRequestRecordDto;
+    record: ReturnRequestApiDto;
   } | null>(null);
 
-  const myReturns = useMemo(() => returns.filter((r) => r.sellerId === 1), [returns]);
+  const myReturns = useMemo(
+    () => returnsQuery.data?.items ?? [],
+    [returnsQuery.data]
+  );
 
   const filtered = useMemo(() => {
-    const q = filters.q.trim().toLowerCase();
-    return myReturns.filter((r) => {
-      if (filters.status !== "ALL" && r.status !== filters.status) return false;
-      if (!q) return true;
-      return (
-        r.requestCode.toLowerCase().includes(q) ||
-        r.sellerOrderCode.toLowerCase().includes(q) ||
-        r.customerName.toLowerCase().includes(q) ||
-        r.reason.toLowerCase().includes(q)
-      );
-    });
-  }, [myReturns, filters.status, filters.q]);
+    if (filters.status === "ALL") return myReturns;
+    return myReturns.filter((r) => r.status === filters.status);
+  }, [myReturns, filters.status]);
 
   const selected = myReturns.find((r) => r.returnRequestId === selectedId) ?? null;
 
   const handleConfirmModal = async (reason: string) => {
     if (!actionModal) return;
-    const actorId = currentUser?.userId ?? 4;
-    const actorName = currentUser?.fullName ?? "Người bán";
-
-    const res =
-      actionModal.type === "APPROVE"
-        ? approveReturnRequest(actionModal.record.returnRequestId, actorId, actorName)
-        : rejectReturnRequest(actionModal.record.returnRequestId, reason, actorId, actorName);
-
-    if (res.ok) {
-      toast.success(res.message);
-      setActionModal(null);
+    if (actionModal.type === "APPROVE") {
+      await approveMutation.mutateAsync(actionModal.record.returnRequestId);
     } else {
-      toast.error(res.message);
+      await rejectMutation.mutateAsync({ id: actionModal.record.returnRequestId, reason });
     }
   };
 
@@ -82,10 +98,8 @@ export const SellerReturnsPage: React.FC = () => {
     <section>
       <PageHeader
         title="Quản lý trả hàng"
-        subtitle="Xem yêu cầu trả hàng từ khách thuộc các đơn của shop, thực hiện Duyệt hoặc Từ chối (nhập lý do) khi ở trạng thái Requested."
+        subtitle="Xem yêu cầu trả hàng từ khách thuộc các đơn của shop trực tiếp từ MySQL, thực hiện Duyệt hoặc Từ chối khi ở trạng thái Requested."
       />
-
-      <MockDataNotice endpointHint="GET /api/v1/returns · POST /api/v1/returns/{id}/approve | /reject" />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái trả hàng">
         {RETURN_TABS.map((tab) => {
@@ -115,7 +129,7 @@ export const SellerReturnsPage: React.FC = () => {
           <SearchInput
             value={filters.q}
             onChange={(val) => setFilter("q", val)}
-            placeholder="Tìm theo mã RMA, mã đơn con, tên khách hoặc lý do..."
+            placeholder="Tìm theo mã RMA, mã đơn, tên khách hoặc lý do..."
             ariaLabel="Tìm kiếm yêu cầu trả hàng"
           />
         </div>
@@ -126,7 +140,20 @@ export const SellerReturnsPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {returnsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : returnsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(returnsQuery.error)}
+            onRetry={() => returnsQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<RotateCcw size={28} />}
@@ -156,7 +183,7 @@ export const SellerReturnsPage: React.FC = () => {
                         {item.requestCode}
                       </div>
                       <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                        {item.sellerOrderCode}
+                        {item.orderCode} (#SO-{item.sellerOrderId})
                       </div>
                     </td>
                     <td>
@@ -190,13 +217,12 @@ export const SellerReturnsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Inspection Drawer 520px */}
       <InspectionDrawer
         isOpen={Boolean(selected)}
         title={selected ? `Yêu cầu trả hàng ${selected.requestCode}` : ""}
         subtitle={
           selected
-            ? `Đơn con ${selected.sellerOrderCode} · Gửi lúc ${formatDate(selected.createdAt)}`
+            ? `Đơn ${selected.orderCode} · Gửi lúc ${formatDate(selected.createdAt)}`
             : undefined
         }
         headerBadge={
@@ -252,22 +278,6 @@ export const SellerReturnsPage: React.FC = () => {
               ))}
             </div>
 
-            {selected.evidenceFiles.length > 0 && (
-              <div className="ew-drawer__section">
-                <span className="ew-drawer__section-title">
-                  Bằng chứng đính kèm ({selected.evidenceFiles.length})
-                </span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                  {selected.evidenceFiles.map((file) => (
-                    <span key={file} className="ew-chip ks-tabular">
-                      <FileText size={13} color="var(--color-primary)" aria-hidden="true" />
-                      <span>{file}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {selected.rejectReason && (
               <div className="ew-notice ew-notice--danger">
                 <div className="ew-notice__head">Lý do từ chối đã ghi nhận</div>
@@ -276,7 +286,7 @@ export const SellerReturnsPage: React.FC = () => {
             )}
 
             <div className="ew-notice ew-notice--info">
-              Sau khi bạn duyệt (<code>Approved</code>), khách sẽ gửi hàng về <strong>Kho sàn Hà Nội</strong> để Quản lý kho kiểm định tình trạng tại màn <strong>W9</strong> trước khi Admin xử lý hoàn tiền.
+              Sau khi bạn duyệt (<code>Approved</code>), khách sẽ gửi hàng về Kho sàn để Quản lý kho kiểm định tình trạng tại màn <strong>W9</strong> trước khi Admin xử lý hoàn tiền.
             </div>
           </>
         )}
@@ -291,7 +301,7 @@ export const SellerReturnsPage: React.FC = () => {
         }
         description={
           actionModal
-            ? `Phiếu ${actionModal.record.requestCode} (Đơn con ${actionModal.record.sellerOrderCode} — Khách ${actionModal.record.customerName}).`
+            ? `Phiếu ${actionModal.record.requestCode} (Đơn ${actionModal.record.orderCode} — Khách ${actionModal.record.customerName}).`
             : ""
         }
         confirmLabel={actionModal?.type === "APPROVE" ? "Xác nhận duyệt" : "Xác nhận từ chối"}

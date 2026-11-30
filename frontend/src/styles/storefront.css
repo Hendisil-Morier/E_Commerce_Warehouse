@@ -288,8 +288,9 @@
 .ks-catbar-inner {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
   min-height: 44px;
+  overflow: hidden;
 }
 
 .ks-catbar-trigger {
@@ -303,6 +304,7 @@
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color var(--transition-fast);
 }
 
@@ -313,9 +315,17 @@
 .ks-catbar-nav {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
   overflow-x: auto;
   flex: 1;
+  min-width: 0;
+  padding-right: 10px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.ks-catbar-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .ks-catbar-link {
@@ -323,6 +333,7 @@
   font-weight: 500;
   color: var(--color-text);
   white-space: nowrap;
+  flex-shrink: 0;
   padding: 6px 2px;
   border-bottom: 2px solid transparent;
   transition: color var(--transition-fast), border-color var(--transition-fast);
@@ -1539,5 +1550,22 @@
 
   .ks-user-trigger span:last-child {
     display: none;
+  }
+
+  .ks-catbar-inner {
+    gap: 8px;
+  }
+
+  .ks-catbar-trigger {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .ks-catbar-nav {
+    gap: 10px;
+  }
+
+  .ks-catbar-link {
+    font-size: 12.5px;
   }
 }

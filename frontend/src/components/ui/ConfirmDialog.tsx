@@ -17,6 +17,7 @@ export interface ConfirmDialogProps {
   showReason?: boolean;
   reasonLabel?: string;
   reasonPlaceholder?: string;
+  initialReason?: string;
   loading?: boolean;
 }
 
@@ -33,18 +34,19 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   showReason = false,
   reasonLabel = "Lý do thực hiện",
   reasonPlaceholder = "Nhập lý do chi tiết...",
+  initialReason = "",
   loading = false,
 }) => {
   const hasReasonInput = requireReason || showReason;
   const reasonId = useId();
   const [wasOpen, setWasOpen] = useState(open);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialReason);
   const [reasonError, setReasonError] = useState<string | null>(null);
 
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setReason("");
+      setReason(initialReason);
       setReasonError(null);
     }
   }

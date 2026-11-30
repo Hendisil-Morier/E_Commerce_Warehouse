@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BadgeDollarSign,
   CheckCircle2,
@@ -8,20 +9,17 @@ import {
   XCircle,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
 import { InspectionDrawer } from "@/components/common/InspectionDrawer";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
-import { useAuthStore } from "@/stores/authStore";
-import {
-  PAYMENT_METHOD_LABELS,
-  type RefundRecordDto,
-  type RefundStatus,
-} from "@/types/operations";
+import { operationsApiService, type RefundApiDto } from "@/services/operationsApi.service";
+import type { RefundStatus } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 const HIGH_VALUE_THRESHOLD_VND = 5_000_000;
@@ -36,19 +34,55 @@ const REFUND_TABS: Array<{ value: "ALL" | RefundStatus; label: string }> = [
 
 export const AdminRefundsPage: React.FC = () => {
   const toast = useToast();
-  const currentUser = useAuthStore((s) => s.user);
-  const refunds = useOperationsStore((s) => s.refunds);
-  const approveRefund = useOperationsStore((s) => s.approveRefund);
-  const rejectRefund = useOperationsStore((s) => s.rejectRefund);
-  const completeRefund = useOperationsStore((s) => s.completeRefund);
+  const queryClient = useQueryClient();
 
-  // Mặc định lọc Pending theo đặc tả A6
   const [statusFilter, setStatusFilter] = useState<"ALL" | RefundStatus>("Pending");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [actionModal, setActionModal] = useState<{
     type: "APPROVE" | "REJECT" | "COMPLETE";
-    record: RefundRecordDto;
+    record: RefundApiDto;
   } | null>(null);
+
+  const refundsQuery = useQuery({
+    queryKey: ["admin", "refunds"],
+    queryFn: () => operationsApiService.getAdminRefunds({ page: 1, pageSize: 100 }),
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: (id: number) => operationsApiService.approveRefund(id),
+    onSuccess: (updated) => {
+      toast.success(`Đã phê duyệt lệnh hoàn tiền #RF-${updated.refundId}.`);
+      setActionModal(null);
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
+      operationsApiService.rejectRefund(id, reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã từ chối lệnh hoàn tiền #RF-${updated.refundId}.`);
+      setActionModal(null);
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const completeMutation = useMutation({
+    mutationFn: (id: number) => operationsApiService.completeRefund(id),
+    onSuccess: (updated) => {
+      toast.success(`Đã hoàn tất chuyển tiền cho lệnh #RF-${updated.refundId}.`);
+      setActionModal(null);
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const refunds = useMemo(
+    () => refundsQuery.data?.items ?? [],
+    [refundsQuery.data]
+  );
 
   const filtered = useMemo(
     () =>
@@ -62,21 +96,12 @@ export const AdminRefundsPage: React.FC = () => {
 
   const handleConfirmAction = async (reason: string) => {
     if (!actionModal) return;
-    const actorId = currentUser?.userId ?? 1;
-    const actorName = currentUser?.fullName ?? "Quản trị viên";
-
-    const res =
-      actionModal.type === "APPROVE"
-        ? approveRefund(actionModal.record.refundId, actorId, actorName)
-        : actionModal.type === "REJECT"
-          ? rejectRefund(actionModal.record.refundId, reason, actorId, actorName)
-          : completeRefund(actionModal.record.refundId, actorName);
-
-    if (res.ok) {
-      toast.success(res.message);
-      setActionModal(null);
+    if (actionModal.type === "APPROVE") {
+      await approveMutation.mutateAsync(actionModal.record.refundId);
+    } else if (actionModal.type === "REJECT") {
+      await rejectMutation.mutateAsync({ id: actionModal.record.refundId, reason });
     } else {
-      toast.error(res.message);
+      await completeMutation.mutateAsync(actionModal.record.refundId);
     }
   };
 
@@ -84,10 +109,8 @@ export const AdminRefundsPage: React.FC = () => {
     <section>
       <PageHeader
         title="Quản lý hoàn tiền (A6)"
-        subtitle="Đối soát số đã thanh toán, số đã hoàn và hạn mức còn được hoàn (chống REFUND_EXCEEDS_PAID). Xác nhận kép cho giao dịch ≥ 5.000.000₫."
+        subtitle="Đối soát số đã thanh toán, số đã hoàn và hạn mức còn được hoàn trực tiếp từ MySQL (chống REFUND_EXCEEDS_PAID). Xác nhận kép cho giao dịch ≥ 5.000.000₫."
       />
-
-      <MockDataNotice endpointHint="GET /api/v1/admin/refunds?status=Pending · POST .../approve | /reject | /complete" />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái hoàn tiền">
         {REFUND_TABS.map((tab) => {
@@ -112,7 +135,20 @@ export const AdminRefundsPage: React.FC = () => {
         })}
       </div>
 
-      {filtered.length === 0 ? (
+      {refundsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : refundsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(refundsQuery.error)}
+            onRetry={() => refundsQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<BadgeDollarSign size={28} />}
@@ -127,7 +163,6 @@ export const AdminRefundsPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>Mã hoàn tiền / Đơn gốc</th>
-                  <th>Khách hàng &amp; Gian hàng</th>
                   <th>Lý do hoàn tiền</th>
                   <th className="ew-table__cell--right">Số tiền hoàn</th>
                   <th>Ngày yêu cầu</th>
@@ -142,20 +177,14 @@ export const AdminRefundsPage: React.FC = () => {
                     <tr key={rf.refundId}>
                       <td>
                         <div className="ks-tabular" style={{ fontWeight: 800, color: "var(--color-dark)" }}>
-                          {rf.refundCode}
+                          #RF-{rf.refundId}
                         </div>
                         <div className="ks-tabular" style={{ fontSize: "0.76rem", color: "var(--color-muted)" }}>
                           {rf.orderCode}
                           {rf.returnRequestCode ? ` · ${rf.returnRequestCode}` : ""}
                         </div>
                       </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{rf.customerName}</div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                          {rf.shopName}
-                        </div>
-                      </td>
-                      <td style={{ maxWidth: "280px" }}>{rf.reason}</td>
+                      <td style={{ maxWidth: "300px" }}>{rf.reason || "—"}</td>
                       <td className="ew-table__cell--right ks-tabular">
                         <div style={{ fontWeight: 800, color: "var(--color-danger)" }}>
                           {formatCurrency(rf.amount)}
@@ -203,15 +232,10 @@ export const AdminRefundsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Inspection Drawer với Khối đối soát REFUND_EXCEEDS_PAID */}
       <InspectionDrawer
         isOpen={Boolean(selected)}
-        title={selected ? `Đối soát hoàn tiền ${selected.refundCode}` : ""}
-        subtitle={
-          selected
-            ? `Đơn ${selected.orderCode} · ${PAYMENT_METHOD_LABELS[selected.paymentMethod]}`
-            : undefined
-        }
+        title={selected ? `Đối soát hoàn tiền #RF-${selected.refundId}` : ""}
+        subtitle={selected ? `Đơn ${selected.orderCode} · Payment #${selected.paymentId}` : undefined}
         headerBadge={
           selected ? (
             <StatusBadge status={selected.refundStatus} domain="refund" size="md" />
@@ -221,7 +245,7 @@ export const AdminRefundsPage: React.FC = () => {
         footer={
           selected && selected.refundStatus === "Pending" ? (() => {
             const exceedsPaid =
-              selected.amount > selected.paidAmount - selected.previouslyRefundedAmount;
+              selected.amount > selected.paymentAmount - selected.totalRefundedOnPayment;
             return (
               <div className="ew-drawer__actions-grid">
                 <Button
@@ -260,7 +284,7 @@ export const AdminRefundsPage: React.FC = () => {
       >
         {selected && (() => {
           const remainingRefundable =
-            selected.paidAmount - selected.previouslyRefundedAmount;
+            selected.paymentAmount - selected.totalRefundedOnPayment;
           const exceeds = selected.amount > remainingRefundable;
           return (
             <>
@@ -271,13 +295,13 @@ export const AdminRefundsPage: React.FC = () => {
                 <div className="ew-stat-pair ew-stat-pair--3 ks-tabular">
                   <div className="ew-stat-tile">
                     <div className="ew-stat-tile__value" style={{ fontSize: "1rem" }}>
-                      {formatCurrency(selected.paidAmount)}
+                      {formatCurrency(selected.paymentAmount)}
                     </div>
                     <div className="ew-stat-tile__label">Đã thanh toán</div>
                   </div>
                   <div className="ew-stat-tile">
                     <div className="ew-stat-tile__value" style={{ fontSize: "1rem" }}>
-                      {formatCurrency(selected.previouslyRefundedAmount)}
+                      {formatCurrency(selected.totalRefundedOnPayment)}
                     </div>
                     <div className="ew-stat-tile__label">Đã hoàn trước đó</div>
                   </div>
@@ -311,20 +335,16 @@ export const AdminRefundsPage: React.FC = () => {
                 <span className="ew-drawer__section-title">Chi tiết yêu cầu</span>
                 <div className="ew-info-list">
                   <div className="ew-info-row">
-                    <span className="ew-info-key">Khách hàng</span>
-                    <span className="ew-info-val">{selected.customerName}</span>
+                    <span className="ew-info-key">Đơn hàng</span>
+                    <span className="ew-info-val ks-tabular">{selected.orderCode}</span>
                   </div>
                   <div className="ew-info-row">
-                    <span className="ew-info-key">Gian hàng</span>
-                    <span className="ew-info-val">{selected.shopName}</span>
+                    <span className="ew-info-key">Phiếu trả hàng</span>
+                    <span className="ew-info-val ks-tabular">{selected.returnRequestCode ?? "—"}</span>
                   </div>
                   <div className="ew-info-row">
                     <span className="ew-info-key">Lý do hoàn</span>
-                    <span className="ew-info-val">{selected.reason}</span>
-                  </div>
-                  <div className="ew-info-row">
-                    <span className="ew-info-key">Người duyệt (ApprovedBy)</span>
-                    <span className="ew-info-val">{selected.approvedByName ?? "Chưa duyệt"}</span>
+                    <span className="ew-info-val">{selected.reason || "—"}</span>
                   </div>
                   <div className="ew-info-row">
                     <span className="ew-info-key">Ngày hoàn thành (ProcessedAt)</span>
@@ -334,13 +354,6 @@ export const AdminRefundsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-
-              {selected.rejectReason && (
-                <div className="ew-notice ew-notice--danger">
-                  <div className="ew-notice__head">Lý do từ chối</div>
-                  <div>{selected.rejectReason}</div>
-                </div>
-              )}
             </>
           );
         })()}
@@ -357,7 +370,7 @@ export const AdminRefundsPage: React.FC = () => {
         }
         description={
           actionModal
-            ? `Lệnh ${actionModal.record.refundCode} (${actionModal.record.customerName}) — Số tiền ${formatCurrency(actionModal.record.amount)}.`
+            ? `Lệnh #RF-${actionModal.record.refundId} (${actionModal.record.orderCode}) — Số tiền ${formatCurrency(actionModal.record.amount)}.`
             : ""
         }
         confirmLabel={

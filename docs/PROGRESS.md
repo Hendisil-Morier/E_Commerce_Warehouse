@@ -1,6 +1,6 @@
 # Tiến độ dự án E_Commerce_Warehouse
 
-Cập nhật lần cuối: 2026-11-12. Người phụ trách hiện tại: Frontend + Backend (triển khai nối tiếp trên nhánh `feature/namnh-full`).
+Cập nhật lần cuối: 2026-11-29. Người phụ trách hiện tại: Frontend + Backend (triển khai nối tiếp trên nhánh `feature/namnh-full`).
 
 Quy ước: `[x]` đã xong · `[ ]` chưa làm · `[~]` đang làm · `[?]` **chưa chắc, cần xác nhận** (sửa lại thành `[x]` hoặc `[ ]`).
 
@@ -19,8 +19,9 @@ Cách dùng: mỗi lần làm xong một việc, đánh dấu ở mục tương 
 | Khung 3 khu vực Seller/Warehouse/Admin & Bộ UI dùng chung (FE Bước 1–2) | Xong |
 | Luồng Seller hồ sơ & duyệt tài khoản (BE & FE Bước 3: `S0`, `A2`) | Xong |
 | Quản lý Shop, Danh mục, Upload ảnh, Sản phẩm & Duyệt sản phẩm (BE 4a–4c & FE Bước 4: `S2`–`S4`, `A3`) | Xong (đang chờ test thủ công end-to-end) |
-| Giao diện Customer còn lại (FE Bước 4b: `/products`, `/products/:id`, `/shops/:id`, giỏ hàng, đặt hàng...) | Chưa làm |
-| Màn hình nghiệp vụ Warehouse (`W2`–`W9`), Đơn hàng Seller (`S5`–`S9`), Admin còn lại | Chưa làm |
+| Giao diện Customer còn lại (FE Bước 4b: `/products`, `/products/:id`, `/shops/:id`, giỏ hàng, đặt hàng...) | Xong |
+| Màn hình nghiệp vụ Warehouse (`W2`–`W9`), Đơn hàng Seller (`S5`–`S9`), Admin còn lại | Xong |
+| Full System Audit & Bugfix (`BUG-C01..C08`, `BUG-H01..H14`, `BUG-M01..M14`, `BUG-L01..L08`) | Đang hoàn tất (Nhóm L2/L3) |
 
 ---
 
@@ -188,6 +189,7 @@ Mỗi lần làm xong một việc, thêm một dòng ở **trên cùng** (mới
 
 | Ngày | Việc đã làm | Nhánh / PR |
 |---|---|---|
+| 2026-11-29 | **Full System Audit & Bugfix (CRITICAL C01–C08, HIGH H01–H14, MEDIUM M01–M14, LOW L01/L04/L05/L06/L07/L08):** Khắc phục toàn bộ lỗi bảo mật Auth/JWT/Security Headers, race condition `FOR UPDATE`, vòng đời COD/Refund/Return/Order/Warehouse, AI fallback/chống prompt injection, đồng bộ EF Core 42 bảng, nối API thật FE (`AdminCategoriesPage`, `SellerProfilePage`) và `WarehouseStaff` RBAC. Bộ kiểm thử Unit + MySQL 8.0 Integration đạt `381/381` PASS. | `feature/namnh-full` |
 | 2026-11-12 | **FE Bước 4:** Triển khai `S2` (`SellerShopsPage`, `ShopFormModal`), `S3` (`SellerProductsPage`), `S4` (`SellerProductFormPage`, `ProductImagesEditor` hỗ trợ upload file thật & URL/ảnh đại diện/thứ tự, `ProductVariantsEditor` cho xóa dòng ở chế độ tạo mới và lưu trực tiếp + công tắc `isActive` khi sửa), `A3` (`AdminProductsPage`, `AdminProductsTable`, `AdminProductDetailDrawer`, `ProductModerationConfirmDialog`); thêm `catalog.service.ts`, `resolveAssetUrl`; `pnpm build` (`tsc -b && vite build`) thành công (`2330 modules`). (Chưa commit). | `feature/namnh-full` |
 | 2026-11-12 | **BE Bước 4c:** Hoàn thiện Public Catalog (`ProductsController`: `GET /api/v1/products`, `GET /api/v1/products/{id}` đọc tồn khả dụng từ view `vw_VariantAvailability`), `PublicProductQueryValidator`, unit tests `PublicCatalogProductServiceTests` (`124/124` passed), cập nhật `docs/api-conventions.md` và probe thực tế qua WebAPI + MySQL. (Chưa commit). | `feature/namnh-full` |
 | 2026-11-12 | **BE Bước 4b:** Triển khai quản lý sản phẩm, biến thể và kiểm duyệt (`SellerProductsController`, `SellerVariantsController`, `AdminProductsController`, `SellerProductService`, `AdminProductService`, `ProductRepository`, validators) kèm unit tests (`119/119` passed). (Chưa commit). | `feature/namnh-full` |

@@ -1,17 +1,20 @@
 import React, { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, Eye, Plus, RotateCcw, ShieldAlert } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { isSameWarehouseActor, useOperationsStore } from "@/services/operationsStore";
+import { warehouseService } from "@/services/warehouse.service";
 import { useAuthStore } from "@/stores/authStore";
 import { RECEIPT_TYPE_LABELS, type ReceiptStatus } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 const RECEIPT_TABS: Array<{ value: "ALL" | ReceiptStatus; label: string }> = [
@@ -24,24 +27,29 @@ const RECEIPT_TABS: Array<{ value: "ALL" | ReceiptStatus; label: string }> = [
 export const WarehouseReceiptsPage: React.FC = () => {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
-  const receipts = useOperationsStore((s) => s.receipts);
   const { filters, setFilter, resetFilters } = useUrlFilters({
     defaults: { status: "ALL", q: "" },
   });
 
+  const receiptsQuery = useQuery({
+    queryKey: ["warehouse", "receipts", { search: filters.q.trim() }],
+    queryFn: () =>
+      warehouseService.getReceipts({
+        search: filters.q.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
+  const receipts = useMemo(
+    () => receiptsQuery.data?.items ?? [],
+    [receiptsQuery.data]
+  );
+
   const filtered = useMemo(() => {
-    const q = filters.q.trim().toLowerCase();
-    return receipts.filter((r) => {
-      if (filters.status !== "ALL" && r.status !== filters.status) return false;
-      if (!q) return true;
-      return (
-        r.receiptCode.toLowerCase().includes(q) ||
-        (r.senderSellerName?.toLowerCase().includes(q) ?? false) ||
-        r.createdByName.toLowerCase().includes(q) ||
-        r.details.some((d) => d.sku.toLowerCase().includes(q))
-      );
-    });
-  }, [receipts, filters.status, filters.q]);
+    if (filters.status === "ALL") return receipts;
+    return receipts.filter((r) => r.status === filters.status);
+  }, [receipts, filters.status]);
 
   return (
     <section>
@@ -58,8 +66,6 @@ export const WarehouseReceiptsPage: React.FC = () => {
           </Button>
         }
       />
-
-      <MockDataNotice endpointHint="GET /api/v1/receipts · POST /api/v1/receipts/{id}/confirm | /cancel" />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái phiếu nhập">
         {RECEIPT_TABS.map((tab) => {
@@ -89,7 +95,7 @@ export const WarehouseReceiptsPage: React.FC = () => {
           <SearchInput
             value={filters.q}
             onChange={(v) => setFilter("q", v)}
-            placeholder="Tìm theo mã phiếu (PN-...), nguồn Seller, SKU hoặc người tạo..."
+            placeholder="Tìm theo mã phiếu nhập hoặc ghi chú..."
             ariaLabel="Tìm kiếm phiếu nhập kho"
           />
         </div>
@@ -100,7 +106,20 @@ export const WarehouseReceiptsPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {receiptsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : receiptsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(receiptsQuery.error)}
+            onRetry={() => receiptsQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<ArrowDownToLine size={28} />}
@@ -129,16 +148,10 @@ export const WarehouseReceiptsPage: React.FC = () => {
               </thead>
               <tbody>
                 {filtered.map((rec) => {
-                  const totalUnits = rec.details.reduce((s, d) => s + d.quantity, 0);
                   const isOwnDraft =
                     rec.status === "Draft" &&
                     currentUser !== null &&
-                    isSameWarehouseActor(
-                      rec.createdBy,
-                      rec.createdByEmail,
-                      currentUser.userId,
-                      currentUser.email
-                    );
+                    rec.createdBy === currentUser.userId;
 
                   return (
                     <tr key={rec.receiptId}>
@@ -147,7 +160,7 @@ export const WarehouseReceiptsPage: React.FC = () => {
                           {rec.receiptCode}
                         </div>
                         <div style={{ fontSize: "0.76rem", color: "var(--color-muted)" }}>
-                          {RECEIPT_TYPE_LABELS[rec.receiptType]}
+                          {RECEIPT_TYPE_LABELS[rec.receiptType] ?? rec.receiptType}
                         </div>
                       </td>
                       <td>
@@ -157,10 +170,12 @@ export const WarehouseReceiptsPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="ew-table__cell--center ks-tabular">
-                        {rec.details.length} dòng · <strong>{totalUnits} SP</strong>
+                        {rec.totalLines} dòng · <strong>{rec.totalQuantity} SP</strong>
                       </td>
                       <td>
-                        <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>{rec.createdByName}</div>
+                        <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>
+                          {rec.createdByName ?? `User #${rec.createdBy}`}
+                        </div>
                         <div className="ks-tabular" style={{ fontSize: "0.76rem", color: "var(--color-muted)" }}>
                           {formatDate(rec.createdAt)}
                         </div>

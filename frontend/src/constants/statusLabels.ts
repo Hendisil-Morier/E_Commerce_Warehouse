@@ -9,6 +9,8 @@ const SHARED_STATUSES: StatusDictionary = {
   PendingPayment: { label: "Chờ thanh toán", tone: "warning" },
   PendingReview: { label: "Chờ duyệt", tone: "warning" },
   PendingApproval: { label: "Chờ duyệt", tone: "warning" },
+  Counting: { label: "Đang kiểm kê", tone: "info" },
+  Received: { label: "Đã nhận đủ", tone: "success" },
   Confirmed: { label: "Đã xác nhận", tone: "info" },
   Approved: { label: "Đã duyệt", tone: "success" },
   Processing: { label: "Đang xử lý", tone: "info" },

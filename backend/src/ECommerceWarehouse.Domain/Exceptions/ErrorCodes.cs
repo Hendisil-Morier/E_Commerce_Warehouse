@@ -38,5 +38,16 @@ public static class ErrorCodes
     public const string RefundExceedsPaid = "REFUND_EXCEEDS_PAID";
     public const string ReturnNotEligible = "RETURN_NOT_ELIGIBLE";
     public const string InvalidLocation = "INVALID_LOCATION";
+
+    // 5. Quản trị người dùng & Phân quyền (Admin Users & RBAC)
+    public const string AdminCannotLockSelf = "ADMIN_CANNOT_LOCK_SELF";
+    public const string AdminCannotRevokeOwnAdminRole = "ADMIN_CANNOT_REVOKE_OWN_ADMIN_ROLE";
+    public const string InvalidRole = "INVALID_ROLE";
+
+    // 6. Dịch vụ AI
+    public const string AiRateLimited = "AI_RATE_LIMITED";
+    public const string AiServiceUnavailable = "AI_SERVICE_UNAVAILABLE";
+    public const string AiInvalidResponse = "AI_INVALID_RESPONSE";
+    public const string AiFeatureDisabled = "AI_FEATURE_DISABLED";
 }
 

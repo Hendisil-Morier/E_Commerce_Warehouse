@@ -177,6 +177,9 @@ public class GlobalExceptionMiddleware
         StatusCodes.Status403Forbidden => "Không có quyền truy cập",
         StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên",
         StatusCodes.Status409Conflict => "Vi phạm quy tắc nghiệp vụ",
+        StatusCodes.Status429TooManyRequests => "Quá nhiều yêu cầu",
+        StatusCodes.Status502BadGateway => "Phản hồi không hợp lệ từ dịch vụ ngoài",
+        StatusCodes.Status503ServiceUnavailable => "Dịch vụ tạm thời không khả dụng",
         _ => "Lỗi xử lý yêu cầu"
     };
 

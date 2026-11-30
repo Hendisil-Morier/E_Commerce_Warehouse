@@ -4,6 +4,7 @@ using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Infrastructure.Data;
 using ECommerceWarehouse.Infrastructure.Repositories;
 using ECommerceWarehouse.Infrastructure.Services;
+using ECommerceWarehouse.Infrastructure.Services.AI;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,11 +32,46 @@ public static class DependencyInjection
         services.AddSingleton(fileStorageOptions);
         services.AddScoped<IFileStorageService, LocalFileStorageService>();
 
+        var geminiOptions = BuildGeminiOptions(configuration);
+        services.AddSingleton(geminiOptions);
+
+        var vnPayOptions = BuildVnPayOptions(configuration);
+        services.AddSingleton(vnPayOptions);
+        services.AddScoped<IVnPayService, VnPayService>();
+
+        var sePayOptions = BuildSePayOptions(configuration);
+        services.AddSingleton(sePayOptions);
+        services.AddScoped<ISePayService, SePayService>();
+        services.AddSingleton<AiQuotaGuard>();
+        services.AddSingleton<IAppCache, MemoryAppCache>();
+
         services.AddScoped<ISellerRepository, SellerRepository>();
         services.AddScoped<IShopRepository, ShopRepository>();
         services.AddScoped<ICategoryRepository, CategoryRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<ICartRepository, CartRepository>();
+        services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+        services.AddSingleton<ILoginAttemptTracker, InMemoryLoginAttemptTracker>();
+        services.AddScoped<IWarehouseRepository, WarehouseRepository>();
+        services.AddScoped<IInventoryRepository, InventoryRepository>();
+        services.AddScoped<IReceiptRepository, ReceiptRepository>();
+        services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IInventoryIssueRepository, InventoryIssueRepository>();
+        services.AddScoped<IShipmentRepository, ShipmentRepository>();
+        services.AddScoped<IShippingRateRepository, ShippingRateRepository>();
+        services.AddScoped<IReturnRepository, ReturnRepository>();
+        services.AddScoped<IRefundRepository, RefundRepository>();
+        services.AddScoped<IStockCountRepository, StockCountRepository>();
+        services.AddScoped<IStockTransferRepository, StockTransferRepository>();
+        services.AddScoped<IDashboardRepository, DashboardRepository>();
+        services.AddScoped<IReviewRepository, ReviewRepository>();
+        services.AddScoped<IWishlistRepository, WishlistRepository>();
+        services.AddScoped<ISettlementRepository, SettlementRepository>();
+        services.AddScoped<IPromotionRepository, PromotionRepository>();
+        services.AddScoped<IChatRepository, ChatRepository>();
+        services.AddScoped<IAiCatalogQueryRepository, AiCatalogQueryRepository>();
+        services.AddScoped<IWarehouseAnalyticsRepository, WarehouseAnalyticsRepository>();
         services.AddScoped<IUnitOfWork, ECommerceWarehouse.Infrastructure.UnitOfWork.UnitOfWork>();
         services.AddScoped<IAuthService, AuthService>();
         return services;
@@ -71,5 +107,90 @@ public static class DependencyInjection
             MaxImageSizeBytes = maxImageSizeBytes,
             ResolvedRootPath = resolvedRootPath
         };
+    }
+
+    private static GeminiOptions BuildGeminiOptions(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(GeminiOptions.SectionName);
+        var options = new GeminiOptions();
+
+        if (bool.TryParse(section[nameof(GeminiOptions.Enabled)], out var enabled))
+            options.Enabled = enabled;
+
+        var apiKey = section[nameof(GeminiOptions.ApiKey)];
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            options.ApiKey = apiKey.Trim();
+
+        var model = section[nameof(GeminiOptions.Model)];
+        if (!string.IsNullOrWhiteSpace(model))
+            options.Model = model.Trim();
+
+        var fallbackModel = section[nameof(GeminiOptions.FallbackModel)];
+        if (!string.IsNullOrWhiteSpace(fallbackModel))
+            options.FallbackModel = fallbackModel.Trim();
+
+        var baseUrl = section[nameof(GeminiOptions.BaseUrl)];
+        if (!string.IsNullOrWhiteSpace(baseUrl))
+            options.BaseUrl = baseUrl.Trim();
+
+        if (int.TryParse(section[nameof(GeminiOptions.TimeoutSeconds)], out var timeout) && timeout > 0)
+            options.TimeoutSeconds = timeout;
+
+        if (int.TryParse(section[nameof(GeminiOptions.MaxConcurrentRequests)], out var maxConc) && maxConc > 0)
+            options.MaxConcurrentRequests = maxConc;
+
+        if (int.TryParse(section[nameof(GeminiOptions.MaxRequestsPerMinuteGlobal)], out var rpm) && rpm >= 0)
+            options.MaxRequestsPerMinuteGlobal = rpm;
+
+        if (int.TryParse(section[nameof(GeminiOptions.MaxRequestsPerDayGlobal)], out var rpd) && rpd >= 0)
+            options.MaxRequestsPerDayGlobal = rpd;
+
+        return options;
+    }
+
+    private static VnPayOptions BuildVnPayOptions(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(VnPayOptions.SectionName);
+        var options = new VnPayOptions();
+
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.TmnCode)]))
+            options.TmnCode = section[nameof(VnPayOptions.TmnCode)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.HashSecret)]))
+            options.HashSecret = section[nameof(VnPayOptions.HashSecret)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.BaseUrl)]))
+            options.BaseUrl = section[nameof(VnPayOptions.BaseUrl)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.ReturnUrl)]))
+            options.ReturnUrl = section[nameof(VnPayOptions.ReturnUrl)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Version)]))
+            options.Version = section[nameof(VnPayOptions.Version)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Command)]))
+            options.Command = section[nameof(VnPayOptions.Command)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.CurrCode)]))
+            options.CurrCode = section[nameof(VnPayOptions.CurrCode)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Locale)]))
+            options.Locale = section[nameof(VnPayOptions.Locale)]!.Trim();
+
+        return options;
+    }
+
+    private static SePayOptions BuildSePayOptions(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(SePayOptions.SectionName);
+        var options = new SePayOptions();
+
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.BankCode)]))
+            options.BankCode = section[nameof(SePayOptions.BankCode)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.AccountNumber)]))
+            options.AccountNumber = section[nameof(SePayOptions.AccountNumber)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.AccountName)]))
+            options.AccountName = section[nameof(SePayOptions.AccountName)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.WebhookApiKey)]))
+            options.WebhookApiKey = section[nameof(SePayOptions.WebhookApiKey)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.QrBaseUrl)]))
+            options.QrBaseUrl = section[nameof(SePayOptions.QrBaseUrl)]!.Trim();
+        if (!string.IsNullOrWhiteSpace(section[nameof(SePayOptions.QrTemplate)]))
+            options.QrTemplate = section[nameof(SePayOptions.QrTemplate)]!.Trim();
+
+        return options;
     }
 }

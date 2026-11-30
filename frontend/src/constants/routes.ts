@@ -8,9 +8,14 @@ export const ROUTES = {
   PRODUCT_DETAIL: "/products/:id",
   SHOP_DETAIL: "/shops/:id",
   CART: "/cart",
+  CHECKOUT: "/checkout",
+  VNPAY_RETURN: "/payment/vnpay-return",
   ORDERS: "/orders",
+  ORDER_DETAIL: "/orders/:id",
   ACCOUNT: "/account",
   ACCOUNT_ADDRESSES: "/account/addresses",
+  ACCOUNT_WISHLIST: "/account/wishlist",
+  ACCOUNT_MESSAGES: "/account/messages",
   BECOME_SELLER: "/become-seller",
 
   // Seller Area (/seller)
@@ -23,6 +28,9 @@ export const ROUTES = {
   SELLER_ORDER_DETAIL: "/seller/orders/:id",
   SELLER_INVENTORY: "/seller/inventory",
   SELLER_RETURNS: "/seller/returns",
+  SELLER_VOUCHERS: "/seller/vouchers",
+  SELLER_FINANCE: "/seller/finance",
+  SELLER_MESSAGES: "/seller/messages",
   SELLER_PROFILE: "/seller/profile",
 
   // Warehouse Area (/warehouse)
@@ -31,6 +39,8 @@ export const ROUTES = {
   WAREHOUSE_LOCATIONS: "/warehouse/warehouses/:id/locations",
   WAREHOUSE_INVENTORY: "/warehouse/inventory",
   WAREHOUSE_STOCK_MOVEMENTS: "/warehouse/stock-movements",
+  WAREHOUSE_STOCK_TRANSFERS: "/warehouse/stock-transfers",
+  WAREHOUSE_STOCK_COUNTS: "/warehouse/stock-counts",
   WAREHOUSE_RECEIPTS: "/warehouse/receipts",
   WAREHOUSE_RECEIPT_NEW: "/warehouse/receipts/new",
   WAREHOUSE_RECEIPT_DETAIL: "/warehouse/receipts/:id",
@@ -48,6 +58,10 @@ export const ROUTES = {
   ADMIN_ORDERS: "/admin/orders",
   ADMIN_RETURNS: "/admin/returns",
   ADMIN_REFUNDS: "/admin/refunds",
+  ADMIN_SETTLEMENTS: "/admin/settlements",
+  ADMIN_CARRIERS: "/admin/carriers",
+  ADMIN_REVIEWS: "/admin/reviews",
+  ADMIN_PROMOTIONS: "/admin/promotions",
   ADMIN_USERS: "/admin/users",
   ADMIN_CATEGORIES: "/admin/categories",
 } as const;
