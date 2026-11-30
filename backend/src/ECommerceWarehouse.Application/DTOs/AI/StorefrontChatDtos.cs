@@ -5,6 +5,8 @@ public sealed class StorefrontChatRequestDto
     public string Message { get; set; } = string.Empty;
     public List<ChatHistoryTurnDto>? History { get; set; }
     public List<long>? LastRecommendedProductIds { get; set; }
+    public string? SessionId { get; set; }
+    public List<long>? RecentProductIds { get; set; }
 }
 
 public sealed class ChatHistoryTurnDto
@@ -23,6 +25,7 @@ public sealed class ChatProductCardDto
     public string ShopName { get; set; } = string.Empty;
     public bool InStock { get; set; }
     public int AvailableQuantity { get; set; }
+    public string? MatchReason { get; set; }
 }
 
 public sealed class StorefrontChatResponseDto
@@ -32,4 +35,5 @@ public sealed class StorefrontChatResponseDto
     public List<ChatProductCardDto> Products { get; set; } = new();
     public List<string> QuickReplies { get; set; } = new();
     public bool UsedFallback { get; set; }
+    public bool IsPersonalized { get; set; }
 }

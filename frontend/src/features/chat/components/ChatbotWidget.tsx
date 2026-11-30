@@ -64,6 +64,7 @@ export const ChatbotWidget: React.FC = () => {
   const [messages, setMessages] = useState<ChatMessageItem[]>(loadInitialMessages);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [personalizedActive, setPersonalizedActive] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const nextIdRef = useRef<number>(
     messages.reduce((max, item) => Math.max(max, parseNumericIdSuffix(item.id)), 0) + 1
@@ -127,6 +128,10 @@ export const ChatbotWidget: React.FC = () => {
         lastRecommendedProductIds:
           lastRecommendedProductIds.length > 0 ? lastRecommendedProductIds : undefined,
       });
+
+      if (typeof res.isPersonalized === "boolean") {
+        setPersonalizedActive(res.isPersonalized);
+      }
 
       const botMsg: ChatMessageItem = {
         id: allocateId("b"),
@@ -203,7 +208,9 @@ export const ChatbotWidget: React.FC = () => {
                   Trợ lý AI KHO SÀN+
                 </div>
                 <div style={{ fontSize: "0.74rem", opacity: 0.88 }}>
-                  Tư vấn sản phẩm thật · Kiểm tra tồn kho trực tiếp
+                  {personalizedActive
+                    ? "Cá nhân hóa theo sở thích · Tồn kho thực tế"
+                    : "Tư vấn sản phẩm thật · Kiểm tra tồn kho trực tiếp"}
                 </div>
               </div>
             </div>

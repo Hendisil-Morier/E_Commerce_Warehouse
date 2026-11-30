@@ -1,6 +1,7 @@
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.Application.Services.AI;
 using ECommerceWarehouse.Infrastructure.Data;
 using ECommerceWarehouse.Infrastructure.Repositories;
 using ECommerceWarehouse.Infrastructure.Services;
@@ -34,6 +35,10 @@ public static class DependencyInjection
 
         var geminiOptions = BuildGeminiOptions(configuration);
         services.AddSingleton(geminiOptions);
+
+        var recommendationOptions = BuildRecommendationOptions(configuration);
+        services.AddSingleton(recommendationOptions);
+        services.AddSingleton<IRecommendationCacheInvalidator, RecommendationCacheInvalidator>();
 
         var vnPayOptions = BuildVnPayOptions(configuration);
         services.AddSingleton(vnPayOptions);
@@ -71,6 +76,7 @@ public static class DependencyInjection
         services.AddScoped<IPromotionRepository, PromotionRepository>();
         services.AddScoped<IChatRepository, ChatRepository>();
         services.AddScoped<IAiCatalogQueryRepository, AiCatalogQueryRepository>();
+        services.AddScoped<IPersonalizationRepository, PersonalizationRepository>();
         services.AddScoped<IWarehouseAnalyticsRepository, WarehouseAnalyticsRepository>();
         services.AddScoped<IUnitOfWork, ECommerceWarehouse.Infrastructure.UnitOfWork.UnitOfWork>();
         services.AddScoped<IAuthService, AuthService>();
@@ -144,6 +150,51 @@ public static class DependencyInjection
 
         if (int.TryParse(section[nameof(GeminiOptions.MaxRequestsPerDayGlobal)], out var rpd) && rpd >= 0)
             options.MaxRequestsPerDayGlobal = rpd;
+
+        return options;
+    }
+
+    private static RecommendationOptions BuildRecommendationOptions(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(RecommendationOptions.SectionName);
+        var options = new RecommendationOptions();
+
+        if (double.TryParse(section[nameof(RecommendationOptions.AddToCartWeight)], System.Globalization.CultureInfo.InvariantCulture, out var addToCart))
+            options.AddToCartWeight = addToCart;
+        if (double.TryParse(section[nameof(RecommendationOptions.ActiveCartBoostWeight)], System.Globalization.CultureInfo.InvariantCulture, out var activeCart))
+            options.ActiveCartBoostWeight = activeCart;
+        if (double.TryParse(section[nameof(RecommendationOptions.PurchaseWeight)], System.Globalization.CultureInfo.InvariantCulture, out var purchase))
+            options.PurchaseWeight = purchase;
+        if (double.TryParse(section[nameof(RecommendationOptions.WishlistWeight)], System.Globalization.CultureInfo.InvariantCulture, out var wishlist))
+            options.WishlistWeight = wishlist;
+        if (double.TryParse(section[nameof(RecommendationOptions.PositiveReviewWeight)], System.Globalization.CultureInfo.InvariantCulture, out var posRev))
+            options.PositiveReviewWeight = posRev;
+        if (double.TryParse(section[nameof(RecommendationOptions.SearchWeight)], System.Globalization.CultureInfo.InvariantCulture, out var search))
+            options.SearchWeight = search;
+        if (double.TryParse(section[nameof(RecommendationOptions.ProductViewWeight)], System.Globalization.CultureInfo.InvariantCulture, out var view))
+            options.ProductViewWeight = view;
+        if (double.TryParse(section[nameof(RecommendationOptions.NegativeReviewPenalty)], System.Globalization.CultureInfo.InvariantCulture, out var negRev))
+            options.NegativeReviewPenalty = negRev;
+        if (double.TryParse(section[nameof(RecommendationOptions.ProductViewHalfLifeDays)], System.Globalization.CultureInfo.InvariantCulture, out var viewHl) && viewHl > 0)
+            options.ProductViewHalfLifeDays = viewHl;
+        if (double.TryParse(section[nameof(RecommendationOptions.AddToCartHalfLifeDays)], System.Globalization.CultureInfo.InvariantCulture, out var cartHl) && cartHl > 0)
+            options.AddToCartHalfLifeDays = cartHl;
+        if (double.TryParse(section[nameof(RecommendationOptions.WishlistHalfLifeDays)], System.Globalization.CultureInfo.InvariantCulture, out var wishHl) && wishHl > 0)
+            options.WishlistHalfLifeDays = wishHl;
+        if (double.TryParse(section[nameof(RecommendationOptions.PurchaseHalfLifeDays)], System.Globalization.CultureInfo.InvariantCulture, out var purHl) && purHl > 0)
+            options.PurchaseHalfLifeDays = purHl;
+        if (double.TryParse(section[nameof(RecommendationOptions.ReviewHalfLifeDays)], System.Globalization.CultureInfo.InvariantCulture, out var revHl) && revHl > 0)
+            options.ReviewHalfLifeDays = revHl;
+        if (int.TryParse(section[nameof(RecommendationOptions.MaxProductsPerShop)], out var maxShop) && maxShop > 0)
+            options.MaxProductsPerShop = maxShop;
+        if (int.TryParse(section[nameof(RecommendationOptions.MaxProductsPerCategory)], out var maxCat) && maxCat > 0)
+            options.MaxProductsPerCategory = maxCat;
+        if (int.TryParse(section[nameof(RecommendationOptions.ProfileCacheMinutes)], out var profTtl) && profTtl > 0)
+            options.ProfileCacheMinutes = profTtl;
+        if (int.TryParse(section[nameof(RecommendationOptions.RecommendationCacheMinutes)], out var recTtl) && recTtl > 0)
+            options.RecommendationCacheMinutes = recTtl;
+        if (int.TryParse(section[nameof(RecommendationOptions.PopularFallbackCacheMinutes)], out var popTtl) && popTtl > 0)
+            options.PopularFallbackCacheMinutes = popTtl;
 
         return options;
     }

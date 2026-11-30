@@ -67,6 +67,8 @@ export interface StorefrontChatRequest {
   message: string;
   history?: ChatHistoryTurn[];
   lastRecommendedProductIds?: number[];
+  sessionId?: string;
+  recentProductIds?: number[];
 }
 
 export interface ChatProductCardDto {
@@ -78,6 +80,7 @@ export interface ChatProductCardDto {
   shopName: string;
   inStock: boolean;
   availableQuantity: number;
+  matchReason?: string | null;
 }
 
 export interface StorefrontChatResponse {
@@ -86,6 +89,7 @@ export interface StorefrontChatResponse {
   products: ChatProductCardDto[];
   quickReplies: string[];
   usedFallback: boolean;
+  isPersonalized?: boolean;
 }
 
 // --- Pha 5: Related Products (0-Token) ---
@@ -174,4 +178,116 @@ export interface PickingRoute2DDto {
   savedPercent: number;
   stops: PickingRouteStopDto[];
   pathWaypoints: GridPoint2D[];
+}
+
+// --- Personalized AI Recommendation & Customer Intelligence ---
+export type RecommendationSourceType =
+  | "for_you"
+  | "related"
+  | "frequently_bought_together"
+  | "smart_cart"
+  | "chatbot"
+  | "personalized_search"
+  | "recently_viewed"
+  | "popular_fallback";
+
+export type BehaviorEventType =
+  | "ViewProduct"
+  | "Search"
+  | "ClickRecommendation"
+  | "AddToCart"
+  | "AddWishlist"
+  | "RecommendationImpression";
+
+export interface PersonalizedRecommendationItemDto {
+  productId: number;
+  productName: string;
+  shopId: number;
+  shopName: string;
+  categoryId: number;
+  categoryName: string;
+  primaryImageUrl: string | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  inStock: boolean;
+  totalAvailableQuantity: number;
+  averageRating: number;
+  reviewCount: number;
+  hasActiveFlashSale: boolean;
+  flashSalePrice: number | null;
+  matchReason: string;
+  recommendationSource: string;
+  score: number;
+  confidence?: number | null;
+  lift?: number | null;
+}
+
+export interface ForYouRecommendationsResponseDto {
+  isPersonalized: boolean;
+  isColdStart: boolean;
+  strategy: string;
+  topInterestCategories: string[];
+  items: PersonalizedRecommendationItemDto[];
+}
+
+export interface RecentlyViewedResponseDto {
+  items: PersonalizedRecommendationItemDto[];
+}
+
+export interface FrequentlyBoughtTogetherResponseDto {
+  anchorProductId: number;
+  items: PersonalizedRecommendationItemDto[];
+}
+
+export interface SmartCartSuggestionsResponseDto {
+  cartItemCount: number;
+  items: PersonalizedRecommendationItemDto[];
+}
+
+export interface TrackBehaviorEventRequest {
+  sessionId: string;
+  eventType: BehaviorEventType;
+  productId?: number | null;
+  categoryId?: number | null;
+  searchQuery?: string | null;
+  recommendationSource?: RecommendationSourceType | null;
+  metadataJson?: string | null;
+}
+
+export interface TrackBehaviorEventResponse {
+  recorded: boolean;
+  deduplicated: boolean;
+  eventType: string;
+}
+
+export interface MergeGuestSessionRequest {
+  sessionId: string;
+  recentProductIds?: number[];
+}
+
+export interface MergeGuestSessionResponse {
+  mergedEventCount: number;
+}
+
+export interface PersonalizedPromotionItemDto {
+  promotionType: string;
+  referenceId: number;
+  title: string;
+  code: string | null;
+  productId: number | null;
+  productName: string | null;
+  categoryName: string | null;
+  shopName: string | null;
+  originalPrice: number | null;
+  discountedPrice: number | null;
+  minOrderAmount: number | null;
+  endTime: string;
+  imageUrl: string | null;
+  matchReason: string;
+  score: number;
+}
+
+export interface PersonalizedPromotionsResponseDto {
+  isPersonalized: boolean;
+  items: PersonalizedPromotionItemDto[];
 }

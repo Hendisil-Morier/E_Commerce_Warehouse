@@ -13,17 +13,20 @@ public class WishlistService : IWishlistService
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<AddWishlistItemRequestDto> _addValidator;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
 
     public WishlistService(
         IWishlistRepository wishlistRepository,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
-        IValidator<AddWishlistItemRequestDto> addValidator)
+        IValidator<AddWishlistItemRequestDto> addValidator,
+        IRecommendationCacheInvalidator? cacheInvalidator = null)
     {
         _wishlistRepository = wishlistRepository;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _addValidator = addValidator;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public async Task<WishlistDto> GetMyWishlistAsync(CancellationToken cancellationToken = default)
@@ -67,6 +70,7 @@ public class WishlistService : IWishlistService
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(userId);
         return await GetMyWishlistAsync(cancellationToken);
     }
 
@@ -80,6 +84,7 @@ public class WishlistService : IWishlistService
         {
             _wishlistRepository.RemoveItem(item);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            _cacheInvalidator?.InvalidateUser(userId);
         }
 
         return await GetMyWishlistAsync(cancellationToken);

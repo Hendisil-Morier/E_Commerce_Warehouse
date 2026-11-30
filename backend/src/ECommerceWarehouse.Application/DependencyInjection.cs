@@ -50,6 +50,12 @@ public static class DependencyInjection
         services.AddScoped<IStorefrontChatService, StorefrontChatService>();
         services.AddScoped<IProductRecommendationService, ProductRecommendationService>();
         services.AddScoped<IWarehouseIntelligenceService, WarehouseIntelligenceService>();
+
+        // AI Cá nhân hóa & Customer Intelligence
+        services.AddScoped<IUserTasteProfileService, UserTasteProfileService>();
+        services.AddScoped<IPersonalizedRecommendationService, PersonalizedRecommendationService>();
+        services.AddScoped<IBehaviorTrackingService, BehaviorTrackingService>();
+        services.AddScoped<ICustomerIntelligenceService, CustomerIntelligenceService>();
         return services;
     }
 }

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Package, Store } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { ChatProductCardDto } from "@/types/ai";
+import { trackRecommendationClick } from "@/utils/behaviorTracker";
 import { formatPriceRange } from "@/utils/catalogHelpers";
 import { resolveAssetUrl } from "@/utils/formatters";
 
@@ -21,7 +22,10 @@ export const ChatProductCard: React.FC<ChatProductCardProps> = ({
   return (
     <Link
       to={`/products/${product.productId}`}
-      onClick={onNavigate}
+      onClick={() => {
+        trackRecommendationClick(product.productId, "chatbot");
+        onNavigate?.();
+      }}
       style={{
         display: "flex",
         gap: "10px",
@@ -86,6 +90,27 @@ export const ChatProductCard: React.FC<ChatProductCardProps> = ({
         >
           {formatPriceRange(product.minPrice, product.maxPrice)}
         </div>
+
+        {product.matchReason && (
+          <div
+            style={{
+              fontSize: "0.71rem",
+              fontWeight: 600,
+              color: "#047857",
+              background: "#ecfdf5",
+              borderRadius: "6px",
+              padding: "2px 6px",
+              alignSelf: "flex-start",
+              maxWidth: "100%",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={product.matchReason}
+          >
+            {product.matchReason}
+          </div>
+        )}
 
         <div
           style={{

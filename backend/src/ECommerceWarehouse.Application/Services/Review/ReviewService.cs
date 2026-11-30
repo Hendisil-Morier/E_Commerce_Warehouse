@@ -15,17 +15,20 @@ public class ReviewService : IReviewService
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<CreateReviewRequestDto> _createValidator;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
 
     public ReviewService(
         IReviewRepository reviewRepository,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
-        IValidator<CreateReviewRequestDto> createValidator)
+        IValidator<CreateReviewRequestDto> createValidator,
+        IRecommendationCacheInvalidator? cacheInvalidator = null)
     {
         _reviewRepository = reviewRepository;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _createValidator = createValidator;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public Task<ProductReviewsSummaryDto> GetProductReviewsAsync(
@@ -86,6 +89,7 @@ public class ReviewService : IReviewService
 
         await _reviewRepository.AddAsync(review, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(customerId);
 
         return await _reviewRepository.GetDtoByIdAsync(review.ReviewId, cancellationToken)
             ?? throw new NotFoundException("Review", review.ReviewId);

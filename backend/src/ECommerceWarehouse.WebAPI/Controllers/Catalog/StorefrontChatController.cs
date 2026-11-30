@@ -30,8 +30,14 @@ public class StorefrontChatController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<StorefrontChatResponseDto>> Chat(
         [FromBody] StorefrontChatRequestDto request,
+        [FromHeader(Name = "X-Session-Id")] string? headerSessionId,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.SessionId) && !string.IsNullOrWhiteSpace(headerSessionId))
+        {
+            request.SessionId = headerSessionId.Trim();
+        }
+
         var response = await _chatService.HandleChatAsync(request, cancellationToken);
         return Ok(response);
     }

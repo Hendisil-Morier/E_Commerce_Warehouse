@@ -32,8 +32,14 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResult<PublicProductListItemDto>>> GetPublicProducts(
         [FromQuery] PublicProductQueryDto query,
-        CancellationToken cancellationToken)
+        [FromHeader(Name = "X-Session-Id")] string? sessionId = null,
+        CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(query.SessionId) && !string.IsNullOrWhiteSpace(sessionId))
+        {
+            query.SessionId = sessionId.Trim();
+        }
+
         var result = await _catalogProductService.GetPublicProductsAsync(query, cancellationToken);
         return Ok(result);
     }

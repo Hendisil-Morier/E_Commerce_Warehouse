@@ -96,7 +96,7 @@ public sealed class ProductRecommendationService : IProductRecommendationService
             return Array.Empty<RelatedProductItemDto>();
         }
 
-        var anchorTokens = TokenizeProductName(anchor.ProductName);
+        var anchorFeatures = TextFeatureExtractor.ExtractProductFeatures(anchor.ProductName, null);
         var hasCoData = coStats.AnchorOrderCount > 0 && coStats.CoOrderCountsByProductId.Count > 0;
 
         // 3. Chấm điểm từng ứng viên
@@ -104,7 +104,7 @@ public sealed class ProductRecommendationService : IProductRecommendationService
 
         foreach (var candidate in candidatesById.Values)
         {
-            var (contentScore, contentReason) = ComputeContentScore(anchor, anchorTokens, candidate);
+            var (contentScore, contentReason) = ComputeContentScore(anchor, anchorFeatures, candidate);
 
             var coScore = 0.0;
             if (hasCoData && coStats.CoOrderCountsByProductId.TryGetValue(candidate.ProductId, out var coCount) && coCount > 0)
@@ -173,7 +173,7 @@ public sealed class ProductRecommendationService : IProductRecommendationService
 
     private static (double Score, string Reason) ComputeContentScore(
         CatalogProductAnchorProjection anchor,
-        HashSet<string> anchorTokens,
+        ExtractedProductFeatures anchorFeatures,
         CatalogCandidateProjection candidate)
     {
         var score = 0.0;
@@ -181,12 +181,12 @@ public sealed class ProductRecommendationService : IProductRecommendationService
 
         if (candidate.CategoryId == anchor.CategoryId)
         {
-            score += 40.0;
+            score += 36.0;
             primaryReason = "Cùng danh mục";
         }
         else if (anchor.ParentCategoryId.HasValue && candidate.ParentCategoryId == anchor.ParentCategoryId)
         {
-            score += 20.0;
+            score += 18.0;
             primaryReason = "Danh mục liên quan";
         }
 
@@ -196,24 +196,37 @@ public sealed class ProductRecommendationService : IProductRecommendationService
             if (maxP > 0)
             {
                 var diffRatio = (double)Math.Abs(anchor.MinPrice.Value - candidate.MinPrice.Value) / (double)maxP;
-                score += 20.0 * Math.Max(0.0, 1.0 - diffRatio);
+                score += 18.0 * Math.Max(0.0, 1.0 - diffRatio);
             }
         }
 
-        var candidateTokens = TokenizeProductName(candidate.ProductName);
-        if (anchorTokens.Count > 0 && candidateTokens.Count > 0)
+        var candidateFeatures = TextFeatureExtractor.ExtractProductFeatures(
+            candidate.ProductName,
+            candidate.Description,
+            categoryName: candidate.CategoryName);
+
+        var brandJaccard = TextFeatureExtractor.ComputeJaccard(anchorFeatures.Brands, candidateFeatures.Brands);
+        if (brandJaccard > 0)
         {
-            var intersection = anchorTokens.Intersect(candidateTokens, StringComparer.OrdinalIgnoreCase).Count();
-            var union = anchorTokens.Union(candidateTokens, StringComparer.OrdinalIgnoreCase).Count();
-            if (union > 0)
+            score += 12.0 * brandJaccard;
+            if (primaryReason == "Gợi ý tương tự")
             {
-                score += 15.0 * ((double)intersection / union);
+                primaryReason = "Cùng thương hiệu";
             }
         }
+
+        var attrJaccard = TextFeatureExtractor.ComputeJaccard(anchorFeatures.Attributes, candidateFeatures.Attributes);
+        if (attrJaccard > 0)
+        {
+            score += 10.0 * attrJaccard;
+        }
+
+        var nameJaccard = TextFeatureExtractor.ComputeJaccard(anchorFeatures.NameTokens, candidateFeatures.NameTokens);
+        score += 14.0 * nameJaccard;
 
         if (candidate.ShopId == anchor.ShopId)
         {
-            score += 10.0;
+            score += 8.0;
             if (primaryReason == "Gợi ý tương tự")
             {
                 primaryReason = "Cùng gian hàng";

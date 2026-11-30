@@ -18,6 +18,7 @@ public class CartService : ICartService
     private readonly IValidator<AddCartItemRequestDto> _addValidator;
     private readonly IValidator<UpdateCartItemRequestDto> _updateValidator;
     private readonly ILogger<CartService> _logger;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
 
     public CartService(
         ICartRepository cartRepository,
@@ -25,7 +26,8 @@ public class CartService : ICartService
         ICurrentUser currentUser,
         IValidator<AddCartItemRequestDto> addValidator,
         IValidator<UpdateCartItemRequestDto> updateValidator,
-        ILogger<CartService> logger)
+        ILogger<CartService> logger,
+        IRecommendationCacheInvalidator? cacheInvalidator = null)
     {
         _cartRepository = cartRepository;
         _productRepository = productRepository;
@@ -33,6 +35,7 @@ public class CartService : ICartService
         _addValidator = addValidator;
         _updateValidator = updateValidator;
         _logger = logger;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public async Task<CartDto> GetMyCartAsync(CancellationToken cancellationToken = default)
@@ -113,6 +116,7 @@ public class CartService : ICartService
         }
 
         await _cartRepository.SaveChangesHandlingConcurrencyAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(userId);
 
         _logger.LogInformation(
             "User {UserId} {Action} variant {VariantId} in cart with total quantity {Quantity}.",
@@ -146,6 +150,7 @@ public class CartService : ICartService
         cartItem.Cart.UpdatedAt = DateTime.UtcNow;
 
         await _cartRepository.SaveChangesHandlingConcurrencyAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(userId);
 
         _logger.LogInformation(
             "User {UserId} updated cart item {CartItemId} (variant {VariantId}) to quantity {Quantity}.",
@@ -170,6 +175,7 @@ public class CartService : ICartService
         _cartRepository.RemoveCartItem(cartItem);
 
         await _cartRepository.SaveChangesHandlingConcurrencyAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(userId);
 
         _logger.LogInformation(
             "User {UserId} removed cart item {CartItemId} (variant {VariantId}).",

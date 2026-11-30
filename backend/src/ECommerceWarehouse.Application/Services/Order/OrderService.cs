@@ -27,6 +27,7 @@ public class OrderService : IOrderService
     private readonly IValidator<CreatePaymentRequestDto> _paymentValidator;
     private readonly IShippingRateService? _shippingRateService;
     private readonly IPromotionService? _promotionService;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
 
     public OrderService(
         IOrderRepository orderRepository,
@@ -40,7 +41,8 @@ public class OrderService : IOrderService
         IValidator<OrderQueryDto> queryValidator,
         IValidator<CreatePaymentRequestDto> paymentValidator,
         IShippingRateService? shippingRateService = null,
-        IPromotionService? promotionService = null)
+        IPromotionService? promotionService = null,
+        IRecommendationCacheInvalidator? cacheInvalidator = null)
     {
         _orderRepository = orderRepository;
         _refundRepository = refundRepository;
@@ -54,6 +56,7 @@ public class OrderService : IOrderService
         _paymentValidator = paymentValidator;
         _shippingRateService = shippingRateService;
         _promotionService = promotionService;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public async Task<CheckoutPreviewResponseDto> PreviewCheckoutAsync(
@@ -564,6 +567,8 @@ public class OrderService : IOrderService
             throw;
         }
 
+        _cacheInvalidator?.InvalidateUser(customerId);
+
         return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, createdOrderId, cancellationToken)
             ?? throw new NotFoundException("Order", createdOrderId);
     }
@@ -747,6 +752,8 @@ public class OrderService : IOrderService
 
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
+
+        _cacheInvalidator?.InvalidateUser(customerId);
 
         return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, orderId, cancellationToken)
             ?? throw new NotFoundException("Order", orderId);

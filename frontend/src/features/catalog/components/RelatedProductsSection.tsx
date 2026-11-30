@@ -1,9 +1,13 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Package, Sparkles, Store } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { aiService } from "@/services/ai.service";
+import {
+  trackRecommendationClick,
+  trackRecommendationImpression,
+} from "@/utils/behaviorTracker";
 import { formatPriceRange } from "@/utils/catalogHelpers";
 import { resolveAssetUrl } from "@/utils/formatters";
 
@@ -23,6 +27,15 @@ export const RelatedProductsSection: React.FC<RelatedProductsSectionProps> = ({
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
+
+  useEffect(() => {
+    if (data && data.length > 0) {
+      trackRecommendationImpression(
+        "related",
+        data.map((i) => i.productId)
+      );
+    }
+  }, [data]);
 
   if (isError) return null;
   if (!isLoading && (!data || data.length === 0)) return null;
@@ -90,6 +103,7 @@ export const RelatedProductsSection: React.FC<RelatedProductsSectionProps> = ({
               <Link
                 key={item.productId}
                 to={`/products/${item.productId}`}
+                onClick={() => trackRecommendationClick(item.productId, "related")}
                 className="ew-card"
                 style={{
                   textDecoration: "none",

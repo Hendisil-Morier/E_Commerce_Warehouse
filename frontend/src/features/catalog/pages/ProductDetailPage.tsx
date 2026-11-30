@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useAddCartItem } from "@/features/cart/hooks/useCart";
+import { FrequentlyBoughtTogetherSection } from "@/features/catalog/components/FrequentlyBoughtTogetherSection";
 import { ProductReviewsSection } from "@/features/catalog/components/ProductReviewsSection";
 import { RelatedProductsSection } from "@/features/catalog/components/RelatedProductsSection";
 import { usePublicProductDetail } from "@/features/catalog/hooks/usePublicCatalog";
@@ -27,6 +28,7 @@ import {
 } from "@/features/customer/hooks/useWishlist";
 import { useToast } from "@/hooks/useToast";
 import { useAuthStore } from "@/stores/authStore";
+import { trackProductView } from "@/utils/behaviorTracker";
 import { formatPriceRange, resolveStockStatusKey } from "@/utils/catalogHelpers";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, resolveAssetUrl } from "@/utils/formatters";
@@ -59,6 +61,12 @@ export const ProductDetailPage: React.FC = () => {
   const [selectedImageUrl, setSelectedImageUrl] = useState<string>("");
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
+
+  useEffect(() => {
+    if (product?.productId) {
+      trackProductView(product.productId, product.categoryId);
+    }
+  }, [product?.productId, product?.categoryId]);
 
   const activeVariant = useMemo(() => {
     if (!product?.variants?.length) return null;
@@ -548,6 +556,8 @@ export const ProductDetailPage: React.FC = () => {
         </div>
 
         <ProductReviewsSection productId={product.productId} />
+
+        <FrequentlyBoughtTogetherSection productId={product.productId} limit={6} />
 
         <RelatedProductsSection productId={product.productId} limit={8} />
       </div>

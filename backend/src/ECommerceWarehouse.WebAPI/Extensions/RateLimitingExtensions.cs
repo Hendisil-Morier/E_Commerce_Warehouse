@@ -17,6 +17,8 @@ public static class RateLimitingExtensions
     public const string AiSellerPolicy = "ai-seller";
     public const string AiAdminPolicy = "ai-admin";
     public const string AiChatPolicy = "ai-chat";
+    public const string BehaviorTrackingPolicy = "behavior-tracking";
+    public const string RecommendationsPolicy = "recommendations";
     public const string AuthLoginPolicy = "auth-login";
     public const string AuthRegisterPolicy = "auth-register";
     public const string AuthRefreshPolicy = "auth-refresh";
@@ -62,6 +64,30 @@ public static class RateLimitingExtensions
                     factory: _ => new SlidingWindowRateLimiterOptions
                     {
                         PermitLimit = 8,
+                        Window = TimeSpan.FromMinutes(1),
+                        SegmentsPerWindow = 4,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(BehaviorTrackingPolicy, context =>
+                RateLimitPartition.GetSlidingWindowLimiter(
+                    partitionKey: GetPartitionKey(context, "events"),
+                    factory: _ => new SlidingWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
+                        Window = TimeSpan.FromMinutes(1),
+                        SegmentsPerWindow = 4,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(RecommendationsPolicy, context =>
+                RateLimitPartition.GetSlidingWindowLimiter(
+                    partitionKey: GetPartitionKey(context, "recommendations"),
+                    factory: _ => new SlidingWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
                         Window = TimeSpan.FromMinutes(1),
                         SegmentsPerWindow = 4,
                         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
