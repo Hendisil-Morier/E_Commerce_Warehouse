@@ -29,6 +29,12 @@ export interface RegisterSellerRequest {
   description?: string;
 }
 
+export interface UpdateSellerProfileRequest {
+  businessName: string;
+  taxCode?: string | null;
+  description?: string | null;
+}
+
 export interface RejectSellerRequest {
   reason: string;
 }

@@ -25,21 +25,43 @@ internal static class OrderStatusCalculator
             return OrderStatuses.Cancelled;
         }
 
+        var isPaidOrCod = order.Payments.Any(p =>
+            p.PaymentMethod == PaymentMethods.COD ||
+            p.PaymentStatus == PaymentStatuses.Paid ||
+            p.PaymentStatus == PaymentStatuses.PartiallyRefunded ||
+            p.PaymentStatus == PaymentStatuses.Refunded);
+
+        if (order.OrderStatus == OrderStatuses.PendingPayment && !isPaidOrCod)
+        {
+            return OrderStatuses.PendingPayment;
+        }
+
         var active = order.SellerOrders
             .Where(so => so.Status != SellerOrderStatuses.Cancelled)
             .ToList();
 
-        if (active.All(so => so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
+        if (active.All(so =>
+                so.Status == SellerOrderStatuses.Delivered ||
+                so.Status == SellerOrderStatuses.Completed ||
+                so.Status == SellerOrderStatuses.Returned))
         {
             return OrderStatuses.Completed;
         }
 
-        if (active.All(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
+        if (active.All(so =>
+                so.Status == SellerOrderStatuses.Shipped ||
+                so.Status == SellerOrderStatuses.Delivered ||
+                so.Status == SellerOrderStatuses.Completed ||
+                so.Status == SellerOrderStatuses.Returned))
         {
             return OrderStatuses.Shipped;
         }
 
-        if (active.Any(so => so.Status == SellerOrderStatuses.Shipped || so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
+        if (active.Any(so =>
+                so.Status == SellerOrderStatuses.Shipped ||
+                so.Status == SellerOrderStatuses.Delivered ||
+                so.Status == SellerOrderStatuses.Completed ||
+                so.Status == SellerOrderStatuses.Returned))
         {
             return OrderStatuses.PartiallyShipped;
         }
@@ -51,9 +73,6 @@ internal static class OrderStatusCalculator
         {
             return OrderStatuses.Processing;
         }
-
-        var isPaidOrCod = order.Payments.Any(p =>
-            p.PaymentStatus == PaymentStatuses.Paid || p.PaymentMethod == PaymentMethods.COD);
 
         return isPaidOrCod ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment;
     }

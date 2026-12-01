@@ -119,10 +119,10 @@ export const Header: React.FC = () => {
                 </Link>
               )}
 
-            {isAuthenticated && hasRole(user, ROLES.WAREHOUSE_MANAGER) && (
+            {isAuthenticated && hasRole(user, [ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF]) && (
               <Link to={ROUTES.WAREHOUSE} className="ks-topbar-link">
                 <Warehouse size={13} aria-hidden="true" />
-                <span>Quản lý kho</span>
+                <span>{hasRole(user, ROLES.WAREHOUSE_MANAGER) ? "Quản lý kho" : "Vận hành kho"}</span>
               </Link>
             )}
 

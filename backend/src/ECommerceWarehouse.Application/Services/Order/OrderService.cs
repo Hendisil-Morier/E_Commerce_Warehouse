@@ -2,6 +2,8 @@ using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Order;
+using ECommerceWarehouse.Application.DTOs.Promotion;
+using ECommerceWarehouse.Application.DTOs.Shipping;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Order;
 using ECommerceWarehouse.Domain.Entities.Warehouse;
@@ -16,6 +18,7 @@ public class OrderService : IOrderService
 {
     private readonly IOrderRepository _orderRepository;
     private readonly IRefundRepository _refundRepository;
+    private readonly IInventoryIssueRepository _issueRepository;
     private readonly IInventoryLedgerService _inventoryLedgerService;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
@@ -23,6 +26,9 @@ public class OrderService : IOrderService
     private readonly IValidator<CancelOrderRequestDto> _cancelValidator;
     private readonly IValidator<OrderQueryDto> _queryValidator;
     private readonly IValidator<CreatePaymentRequestDto> _paymentValidator;
+    private readonly IShippingRateService? _shippingRateService;
+    private readonly IPromotionService? _promotionService;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
     private readonly ITrackingPositionService _trackingPositionService;
     private readonly ITrackingEventWriter _trackingEventWriter;
     private readonly IConfiguration? _configuration;
@@ -31,6 +37,7 @@ public class OrderService : IOrderService
     public OrderService(
         IOrderRepository orderRepository,
         IRefundRepository refundRepository,
+        IInventoryIssueRepository issueRepository,
         IInventoryLedgerService inventoryLedgerService,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
@@ -38,6 +45,9 @@ public class OrderService : IOrderService
         IValidator<CancelOrderRequestDto> cancelValidator,
         IValidator<OrderQueryDto> queryValidator,
         IValidator<CreatePaymentRequestDto> paymentValidator,
+        IShippingRateService? shippingRateService = null,
+        IPromotionService? promotionService = null,
+        IRecommendationCacheInvalidator? cacheInvalidator = null,
         ITrackingPositionService? trackingPositionService = null,
         ITrackingEventWriter? trackingEventWriter = null,
         IConfiguration? configuration = null,
@@ -45,6 +55,7 @@ public class OrderService : IOrderService
     {
         _orderRepository = orderRepository;
         _refundRepository = refundRepository;
+        _issueRepository = issueRepository;
         _inventoryLedgerService = inventoryLedgerService;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
@@ -52,10 +63,287 @@ public class OrderService : IOrderService
         _cancelValidator = cancelValidator;
         _queryValidator = queryValidator;
         _paymentValidator = paymentValidator;
+        _shippingRateService = shippingRateService;
+        _promotionService = promotionService;
+        _cacheInvalidator = cacheInvalidator;
         _trackingPositionService = trackingPositionService ?? new TrackingPositionService(configuration);
         _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository);
         _configuration = configuration;
         _notificationService = notificationService;
+    }
+
+    public async Task<CheckoutPreviewResponseDto> PreviewCheckoutAsync(
+        CheckoutPreviewRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var customerId = RequireCurrentUserId();
+        var address = await _orderRepository.GetCustomerAddressAsync(customerId, request.AddressId, cancellationToken)
+            ?? throw new NotFoundException("UserAddress", request.AddressId);
+
+        var cartItems = await LoadAndValidateCartItemsAsync(customerId, request.CartItemIds, cancellationToken);
+        var flashDeals = _promotionService != null
+            ? await _promotionService.GetActiveFlashSaleDealsAsync(
+                cartItems.Select(c => c.VariantId).Distinct().ToList(),
+                cancellationToken)
+            : new Dictionary<long, ActiveFlashSaleDeal>();
+
+        var planned = await PlanWarehouseAllocationsAsync(cartItems, address.Province, flashDeals, cancellationToken);
+
+        var subtotal = planned.Sum(p => p.SellerSubtotal);
+        var quotes = new List<ShippingQuoteDto>(planned.Count);
+        decimal totalShippingFee = 0m;
+
+        foreach (var group in planned)
+        {
+            var totalWeightGrams = group.Lines.Sum(l => (l.CartItem.Variant.WeightGrams ?? 500) * l.CartItem.Quantity);
+            var quote = _shippingRateService != null
+                ? await _shippingRateService.CalculateQuoteAsync(
+                    group.SellerId,
+                    group.SellerBusinessName,
+                    group.WarehouseId,
+                    group.WarehouseName,
+                    group.WarehouseProvince,
+                    group.WarehouseAddress,
+                    group.WarehouseLat,
+                    group.WarehouseLng,
+                    address.Province,
+                    totalWeightGrams,
+                    group.SellerSubtotal,
+                    cancellationToken)
+                : new ShippingQuoteDto
+                {
+                    SellerId = group.SellerId,
+                    SellerBusinessName = group.SellerBusinessName,
+                    WarehouseId = group.WarehouseId,
+                    WarehouseName = group.WarehouseName,
+                    WarehouseProvince = group.WarehouseProvince,
+                    ZoneType = VietnamGeoHelper.ResolveZoneType(group.WarehouseProvince, group.WarehouseAddress, address.Province),
+                    ZoneName = "Tiêu chuẩn",
+                    DistanceKm = group.DistanceKm,
+                    TotalWeightGrams = Math.Max(100, totalWeightGrams),
+                    Subtotal = group.SellerSubtotal,
+                    ShippingFee = 0m,
+                    IsFreeShip = true,
+                    EstimatedDaysMin = 1,
+                    EstimatedDaysMax = 3
+                };
+
+            quotes.Add(quote);
+            totalShippingFee += quote.ShippingFee;
+        }
+
+        var voucherEval = _promotionService != null
+            ? await _promotionService.EvaluateCheckoutVouchersAsync(
+                customerId,
+                request.PlatformVoucherCode,
+                request.ShopVoucherCodes,
+                planned.Select(p => (p.SellerId, p.ShopId, p.SellerSubtotal)).ToList(),
+                cancellationToken)
+            : new VoucherEvaluationResult();
+
+        var totalDiscount = Math.Min(subtotal + totalShippingFee, voucherEval.TotalDiscountAmount);
+
+        return new CheckoutPreviewResponseDto
+        {
+            Subtotal = subtotal,
+            TotalShippingFee = totalShippingFee,
+            PlatformDiscountAmount = voucherEval.PlatformDiscountAmount,
+            ShopDiscountAmount = voucherEval.TotalShopDiscountAmount,
+            TotalDiscountAmount = totalDiscount,
+            TotalAmount = subtotal + totalShippingFee - totalDiscount,
+            SellerQuotes = quotes
+        };
+    }
+
+    private sealed record PlannedSellerAllocation(
+        long SellerId,
+        long ShopId,
+        string SellerBusinessName,
+        long WarehouseId,
+        string WarehouseName,
+        string? WarehouseProvince,
+        string? WarehouseAddress,
+        decimal? WarehouseLat,
+        decimal? WarehouseLng,
+        double DistanceKm,
+        decimal SellerSubtotal,
+        List<(Domain.Entities.Customer.CartItem CartItem, decimal EffectiveUnitPrice, ActiveFlashSaleDeal? FlashDeal, List<(Inventory Inv, int Qty)> Bins)> Lines);
+
+    private async Task<List<Domain.Entities.Customer.CartItem>> LoadAndValidateCartItemsAsync(
+        long customerId,
+        List<long>? cartItemIds,
+        CancellationToken cancellationToken)
+    {
+        var cartItems = await _orderRepository.GetCartItemsForCheckoutAsync(customerId, cartItemIds, cancellationToken);
+        if (cartItems.Count == 0)
+        {
+            throw new BusinessException(
+                ErrorCodes.BusinessRuleViolation,
+                "Giỏ hàng trống hoặc không tìm thấy sản phẩm được chọn để đặt hàng.",
+                409);
+        }
+
+        if (cartItemIds is { Count: > 0 })
+        {
+            var foundIds = cartItems.Select(ci => ci.CartItemId).ToHashSet();
+            var missingCartItemId = cartItemIds.Distinct().FirstOrDefault(id => !foundIds.Contains(id));
+            if (missingCartItemId != 0)
+            {
+                throw new NotFoundException("CartItem", missingCartItemId);
+            }
+        }
+
+        foreach (var item in cartItems)
+        {
+            var variant = item.Variant;
+            var product = variant.Product;
+            var shop = product.Shop;
+            var seller = shop.Seller;
+
+            if (!variant.IsActive ||
+                product.ProductStatus != Domain.Enums.ProductStatus.Active ||
+                !shop.IsActive ||
+                seller.Status != SellerStatus.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.ProductNotAvailable,
+                    $"Sản phẩm '{product.ProductName} - {variant.VariantName}' hiện không còn bán.",
+                    409);
+            }
+        }
+
+        return cartItems;
+    }
+
+    private async Task<List<PlannedSellerAllocation>> PlanWarehouseAllocationsAsync(
+        List<Domain.Entities.Customer.CartItem> cartItems,
+        string destinationProvince,
+        Dictionary<long, ActiveFlashSaleDeal> flashDeals,
+        CancellationToken cancellationToken)
+    {
+        var sellerGroups = cartItems
+            .GroupBy(ci => ci.Variant.Product.Shop.SellerId)
+            .ToList();
+
+        var plannedAllocations = new List<PlannedSellerAllocation>();
+
+        foreach (var group in sellerGroups)
+        {
+            var firstShop = group.First().Variant.Product.Shop;
+            var firstSeller = firstShop.Seller;
+            var itemInventories = new Dictionary<long, List<Inventory>>();
+            foreach (var cartItem in group)
+            {
+                var bins = await _orderRepository.GetSellablePlatformInventoriesAsync(cartItem.VariantId, cancellationToken);
+                itemInventories[cartItem.CartItemId] = bins;
+            }
+
+            var candidateWarehouseIds = itemInventories.Values
+                .SelectMany(list => list.Select(i => i.WarehouseId))
+                .Distinct()
+                .ToList();
+
+            var feasibleCandidates = new List<(
+                long WarehouseId,
+                Warehouse? Warehouse,
+                double DistanceKm,
+                int TotalAvailableInWh,
+                List<(Domain.Entities.Customer.CartItem CartItem, decimal EffectiveUnitPrice, ActiveFlashSaleDeal? FlashDeal, List<(Inventory Inv, int Qty)> Bins)> Lines)>();
+
+            foreach (var whId in candidateWarehouseIds)
+            {
+                var tempLines = new List<(Domain.Entities.Customer.CartItem, decimal, ActiveFlashSaleDeal?, List<(Inventory, int)>)>();
+                var allSatisfied = true;
+                Warehouse? whEntity = null;
+                int totalAvail = 0;
+
+                foreach (var cartItem in group)
+                {
+                    var binsInWh = itemInventories[cartItem.CartItemId]
+                        .Where(i => i.WarehouseId == whId)
+                        .OrderByDescending(i => i.QuantityOnHand - i.QuantityReserved)
+                        .ToList();
+
+                    whEntity ??= binsInWh.Select(b => b.Location?.Warehouse).FirstOrDefault(w => w != null);
+                    totalAvail += binsInWh.Sum(b => Math.Max(0, b.QuantityOnHand - b.QuantityReserved));
+
+                    var remaining = cartItem.Quantity;
+                    var picked = new List<(Inventory, int)>();
+
+                    foreach (var bin in binsInWh)
+                    {
+                        if (remaining <= 0) break;
+                        var avail = bin.QuantityOnHand - bin.QuantityReserved;
+                        if (avail <= 0) continue;
+
+                        var take = Math.Min(remaining, avail);
+                        picked.Add((bin, take));
+                        remaining -= take;
+                    }
+
+                    if (remaining > 0)
+                    {
+                        allSatisfied = false;
+                        break;
+                    }
+
+                    ActiveFlashSaleDeal? appliedDeal = null;
+                    var effectivePrice = cartItem.Variant.Price;
+                    if (flashDeals.TryGetValue(cartItem.VariantId, out var deal) &&
+                        cartItem.Quantity <= deal.MaxPerCustomer &&
+                        deal.SoldQuantity + cartItem.Quantity <= deal.QuantityLimit &&
+                        deal.SalePrice < effectivePrice)
+                    {
+                        appliedDeal = deal;
+                        effectivePrice = deal.SalePrice;
+                    }
+
+                    tempLines.Add((cartItem, effectivePrice, appliedDeal, picked));
+                }
+
+                if (allSatisfied)
+                {
+                    var distKm = VietnamGeoHelper.EstimateDistanceKm(
+                        whEntity?.Latitude,
+                        whEntity?.Longitude,
+                        whEntity?.Province,
+                        whEntity?.Address,
+                        destinationProvince);
+                    feasibleCandidates.Add((whId, whEntity, distKm, totalAvail, tempLines));
+                }
+            }
+
+            if (feasibleCandidates.Count == 0)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InsufficientStock,
+                    "Một hoặc nhiều sản phẩm trong đơn không đủ tồn kho khả dụng tại kho sàn.",
+                    409);
+            }
+
+            var best = feasibleCandidates
+                .OrderBy(c => c.DistanceKm)
+                .ThenByDescending(c => c.TotalAvailableInWh)
+                .ThenBy(c => c.WarehouseId)
+                .First();
+
+            var sellerSubtotal = best.Lines.Sum(l => l.EffectiveUnitPrice * l.CartItem.Quantity);
+            plannedAllocations.Add(new PlannedSellerAllocation(
+                SellerId: group.Key,
+                ShopId: firstShop.ShopId,
+                SellerBusinessName: firstSeller.BusinessName,
+                WarehouseId: best.WarehouseId,
+                WarehouseName: best.Warehouse?.WarehouseName ?? $"Kho #{best.WarehouseId}",
+                WarehouseProvince: best.Warehouse?.Province,
+                WarehouseAddress: best.Warehouse?.Address,
+                WarehouseLat: best.Warehouse?.Latitude,
+                WarehouseLng: best.Warehouse?.Longitude,
+                DistanceKm: best.DistanceKm,
+                SellerSubtotal: sellerSubtotal,
+                Lines: best.Lines));
+        }
+
+        return plannedAllocations;
     }
 
     public async Task<OrderDetailDto> CheckoutAsync(
@@ -96,266 +384,236 @@ public class OrderService : IOrderService
             ?? throw new NotFoundException("UserAddress", request.AddressId);
 
         // 3. Đọc dòng giỏ hàng và kiểm tra sản phẩm/shop/seller từ DB
-        var cartItems = await _orderRepository.GetCartItemsForCheckoutAsync(customerId, request.CartItemIds, cancellationToken);
-        if (cartItems.Count == 0)
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                "Giỏ hàng trống hoặc không tìm thấy sản phẩm được chọn để đặt hàng.",
-                409);
-        }
+        var cartItems = await LoadAndValidateCartItemsAsync(customerId, request.CartItemIds, cancellationToken);
 
-        foreach (var item in cartItems)
-        {
-            var variant = item.Variant;
-            var product = variant.Product;
-            var shop = product.Shop;
-            var seller = shop.Seller;
+        var flashDeals = _promotionService != null
+            ? await _promotionService.GetActiveFlashSaleDealsAsync(
+                cartItems.Select(c => c.VariantId).Distinct().ToList(),
+                cancellationToken)
+            : new Dictionary<long, ActiveFlashSaleDeal>();
 
-            if (!variant.IsActive ||
-                product.ProductStatus != Domain.Enums.ProductStatus.Active ||
-                !shop.IsActive ||
-                seller.Status != SellerStatus.Approved)
-            {
-                throw new BusinessException(
-                    ErrorCodes.ProductNotAvailable,
-                    $"Sản phẩm '{product.ProductName} - {variant.VariantName}' hiện không còn bán.",
-                    409);
-            }
-        }
+        // 4. Phân bổ kho sàn (Platform) thông minh gần địa chỉ khách nhất cho từng SellerOrder
+        var plannedAllocations = await PlanWarehouseAllocationsAsync(cartItems, address.Province, flashDeals, cancellationToken);
 
-        // 4. Phân bổ kho sàn (Platform) cho từng SellerOrder TRƯỚC khi giữ chỗ
-        var sellerGroups = cartItems
-            .GroupBy(ci => ci.Variant.Product.Shop.SellerId)
-            .ToList();
-
-        var plannedAllocations = new List<(
-            long SellerId,
-            long WarehouseId,
-            decimal SellerSubtotal,
-            List<(Domain.Entities.Customer.CartItem CartItem, List<(Inventory Inv, int Qty)> Bins)> Lines)>();
-
-        foreach (var group in sellerGroups)
-        {
-            // Lấy tất cả kho Platform có tồn bán được cho các item trong nhóm seller này
-            var itemInventories = new Dictionary<long, List<Inventory>>();
-            foreach (var cartItem in group)
-            {
-                var bins = await _orderRepository.GetSellablePlatformInventoriesAsync(cartItem.VariantId, cancellationToken);
-                itemInventories[cartItem.CartItemId] = bins;
-            }
-
-            // Chọn 1 kho Platform có thể đáp ứng đủ tồn cho toàn bộ dòng hàng của SellerOrder này
-            var candidateWarehouseIds = itemInventories.Values
-                .SelectMany(list => list.Select(i => i.WarehouseId))
-                .Distinct()
-                .ToList();
-
-            long? chosenWarehouseId = null;
-            var chosenLineBins = new List<(Domain.Entities.Customer.CartItem CartItem, List<(Inventory Inv, int Qty)> Bins)>();
-
-            foreach (var whId in candidateWarehouseIds)
-            {
-                var tempLines = new List<(Domain.Entities.Customer.CartItem, List<(Inventory, int)>)>();
-                var allSatisfied = true;
-
-                foreach (var cartItem in group)
-                {
-                    var binsInWh = itemInventories[cartItem.CartItemId]
-                        .Where(i => i.WarehouseId == whId)
-                        .OrderByDescending(i => i.QuantityOnHand - i.QuantityReserved)
-                        .ToList();
-
-                    var remaining = cartItem.Quantity;
-                    var picked = new List<(Inventory, int)>();
-
-                    foreach (var bin in binsInWh)
-                    {
-                        if (remaining <= 0) break;
-                        var avail = bin.QuantityOnHand - bin.QuantityReserved;
-                        if (avail <= 0) continue;
-
-                        var take = Math.Min(remaining, avail);
-                        picked.Add((bin, take));
-                        remaining -= take;
-                    }
-
-                    if (remaining > 0)
-                    {
-                        allSatisfied = false;
-                        break;
-                    }
-
-                    tempLines.Add((cartItem, picked));
-                }
-
-                if (allSatisfied)
-                {
-                    chosenWarehouseId = whId;
-                    chosenLineBins = tempLines;
-                    break;
-                }
-            }
-
-            if (!chosenWarehouseId.HasValue)
-            {
-                throw new BusinessException(
-                    ErrorCodes.InsufficientStock,
-                    "Một hoặc nhiều sản phẩm trong đơn không đủ tồn kho khả dụng tại kho sàn.",
-                    409);
-            }
-
-            var sellerSubtotal = group.Sum(ci => ci.Variant.Price * ci.Quantity);
-            plannedAllocations.Add((group.Key, chosenWarehouseId.Value, sellerSubtotal, chosenLineBins));
-        }
-
-        // 5. Tạo Order, SellerOrders, OrderItems, giữ chỗ nguyên tử & ghi sổ cái trong 1 Transaction
+        // 5. Tính phí vận chuyển thực tế theo tuyến & khối lượng + đánh giá Voucher (tối đa 1 mã Sàn + 1 mã/Shop)
         var isCod = request.PaymentMethod == PaymentMethods.COD;
         var now = DateTime.UtcNow;
         var orderSubtotal = plannedAllocations.Sum(g => g.SellerSubtotal);
-        const decimal shippingFee = 0m;
-        const decimal discountAmount = 0m;
-
-        var order = new Order
+        decimal shippingFee = 0m;
+        if (_shippingRateService != null)
         {
-            CustomerId = customerId,
-            OrderCode = GenerateOrderCode(),
-            IdempotencyKey = normalizedKey,
-            RecipientName = address.RecipientName,
-            RecipientPhone = address.PhoneNumber,
-            ShippingProvince = address.Province,
-            ShippingDistrict = address.District,
-            ShippingWard = address.Ward,
-            ShippingStreetAddress = address.StreetAddress,
-            ShippingLatitude = address.Latitude,
-            ShippingLongitude = address.Longitude,
-            Subtotal = orderSubtotal,
-            ShippingFee = shippingFee,
-            DiscountAmount = discountAmount,
-            TotalAmount = orderSubtotal + shippingFee - discountAmount,
-            OrderStatus = isCod ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment,
-            ExpiresAt = isCod ? null : now.AddMinutes(15),
-            Note = request.Note?.Trim(),
-            CreatedAt = now
-        };
-
-        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
-        {
-            var itemToBinsMap = new List<(OrderItem Item, List<(Inventory Inv, int Qty)> Bins)>();
-
             foreach (var group in plannedAllocations)
             {
-                var sellerOrder = new SellerOrder
+                var totalWeightGrams = group.Lines.Sum(l => (l.CartItem.Variant.WeightGrams ?? 500) * l.CartItem.Quantity);
+                var quote = await _shippingRateService.CalculateQuoteAsync(
+                    group.SellerId,
+                    group.SellerBusinessName,
+                    group.WarehouseId,
+                    group.WarehouseName,
+                    group.WarehouseProvince,
+                    group.WarehouseAddress,
+                    group.WarehouseLat,
+                    group.WarehouseLng,
+                    address.Province,
+                    totalWeightGrams,
+                    group.SellerSubtotal,
+                    cancellationToken);
+                shippingFee += quote.ShippingFee;
+            }
+        }
+
+        var voucherEval = _promotionService != null
+            ? await _promotionService.EvaluateCheckoutVouchersAsync(
+                customerId,
+                request.PlatformVoucherCode,
+                request.ShopVoucherCodes,
+                plannedAllocations.Select(p => (p.SellerId, p.ShopId, p.SellerSubtotal)).ToList(),
+                cancellationToken)
+            : new VoucherEvaluationResult();
+
+        var discountAmount = Math.Min(orderSubtotal + shippingFee, voucherEval.TotalDiscountAmount);
+        long createdOrderId = 0;
+
+        try
+        {
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                var order = new Order
                 {
-                    SellerId = group.SellerId,
-                    WarehouseId = group.WarehouseId,
-                    Subtotal = group.SellerSubtotal,
-                    Status = SellerOrderStatuses.Pending,
+                    CustomerId = customerId,
+                    OrderCode = GenerateOrderCode(),
+                    IdempotencyKey = normalizedKey,
+                    RecipientName = address.RecipientName,
+                    RecipientPhone = address.PhoneNumber,
+                    ShippingProvince = address.Province,
+                    ShippingDistrict = address.District,
+                    ShippingWard = address.Ward,
+                    ShippingStreetAddress = address.StreetAddress,
+                    ShippingLatitude = address.Latitude,
+                    ShippingLongitude = address.Longitude,
+                    Subtotal = orderSubtotal,
+                    ShippingFee = shippingFee,
+                    DiscountAmount = discountAmount,
+                    TotalAmount = orderSubtotal + shippingFee - discountAmount,
+                    OrderStatus = isCod ? OrderStatuses.Confirmed : OrderStatuses.PendingPayment,
+                    ExpiresAt = isCod ? null : now.AddMinutes(15),
+                    Note = request.Note?.Trim(),
                     CreatedAt = now
                 };
 
-                foreach (var (cartItem, bins) in group.Lines)
+                var itemToBinsMap = new List<(OrderItem Item, ActiveFlashSaleDeal? FlashDeal, List<(Inventory Inv, int Qty)> Bins)>();
+                var sellerOrderBySellerId = new Dictionary<long, SellerOrder>();
+
+                foreach (var group in plannedAllocations)
                 {
-                    var orderItem = new OrderItem
+                    var shopDiscount = voucherEval.ShopVouchersBySellerId.TryGetValue(group.SellerId, out var sv)
+                        ? sv.DiscountAmount
+                        : 0m;
+
+                    var sellerOrder = new SellerOrder
                     {
-                        VariantId = cartItem.VariantId,
-                        ProductNameSnapshot = cartItem.Variant.Product.ProductName,
-                        SKUSnapshot = cartItem.Variant.SKU,
-                        UnitPrice = cartItem.Variant.Price,
-                        Quantity = cartItem.Quantity
-                    };
-                    sellerOrder.Items.Add(orderItem);
-                    itemToBinsMap.Add((orderItem, bins));
-                }
-
-                order.SellerOrders.Add(sellerOrder);
-            }
-
-            await _orderRepository.AddOrderAsync(order, ct);
-            await _unitOfWork.SaveChangesAsync(ct);
-
-            // Giữ chỗ nguyên tử & ghi StockMovements cho từng OrderItem
-            foreach (var (orderItem, bins) in itemToBinsMap)
-            {
-                foreach (var (bin, qty) in bins)
-                {
-                    await _inventoryLedgerService.ReserveStockAtomicAsync(
-                        bin.InventoryId,
-                        qty,
-                        orderItem.OrderItemId,
-                        customerId,
-                        $"Giữ chỗ cho đơn hàng {order.OrderCode}",
-                        ct);
-
-                    await _orderRepository.AddStockReservationAsync(new StockReservation
-                    {
-                        OrderItemId = orderItem.OrderItemId,
-                        WarehouseId = bin.WarehouseId,
-                        LocationId = bin.LocationId,
-                        VariantId = bin.VariantId,
-                        Quantity = qty,
-                        Status = ReservationStatuses.Active,
-                        ExpiresAt = order.ExpiresAt,
+                        SellerId = group.SellerId,
+                        WarehouseId = group.WarehouseId,
+                        Subtotal = group.SellerSubtotal,
+                        ShopDiscountAmount = shopDiscount,
+                        Status = SellerOrderStatuses.Pending,
                         CreatedAt = now
-                    }, ct);
+                    };
+
+                    foreach (var (cartItem, effectivePrice, flashDeal, bins) in group.Lines)
+                    {
+                        var orderItem = new OrderItem
+                        {
+                            VariantId = cartItem.VariantId,
+                            ProductNameSnapshot = cartItem.Variant.Product.ProductName,
+                            SKUSnapshot = cartItem.Variant.SKU,
+                            UnitPrice = effectivePrice,
+                            Quantity = cartItem.Quantity
+                        };
+                        sellerOrder.Items.Add(orderItem);
+                        itemToBinsMap.Add((orderItem, flashDeal, bins));
+                    }
+
+                    order.SellerOrders.Add(sellerOrder);
+                    sellerOrderBySellerId[group.SellerId] = sellerOrder;
                 }
-            }
 
-            // Tạo Payment (COD xác nhận ngay ở bước đặt hàng; Online ở trạng thái Pending)
-            await _orderRepository.AddPaymentAsync(new Payment
-            {
-                OrderId = order.OrderId,
-                PaymentMethod = request.PaymentMethod,
-                Amount = order.TotalAmount,
-                PaymentStatus = isCod ? PaymentStatuses.Paid : PaymentStatuses.Pending,
-                PaidAt = isCod ? now : null,
-                CreatedAt = now
-            }, ct);
+                await _orderRepository.AddOrderAsync(order, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
 
-            await _trackingEventWriter.WriteOrderStatusEventAsync(
-                order.OrderId,
-                null,
-                null,
-                order.OrderStatus,
-                $"Khách hàng đặt đơn ({request.PaymentMethod})",
-                customerId,
-                now,
-                ct);
+                // Khấu trừ nguyên tử Flash Sale & Voucher trong cùng Transaction
+                if (_promotionService != null)
+                {
+                    foreach (var (orderItem, flashDeal, _) in itemToBinsMap)
+                    {
+                        if (flashDeal != null)
+                        {
+                            await _promotionService.ConsumeFlashSaleItemAsync(flashDeal.FlashSaleItemId, orderItem.Quantity, ct);
+                        }
+                    }
 
-            if (_notificationService != null && isCod)
-            {
-                await _notificationService.CreateForUserAsync(
+                    var sellerOrderIds = sellerOrderBySellerId.ToDictionary(k => k.Key, v => v.Value.SellerOrderId);
+                    await _promotionService.ConsumeCheckoutVouchersAsync(customerId, order.OrderId, sellerOrderIds, voucherEval, ct);
+                }
+
+                // Giữ chỗ nguyên tử & ghi StockMovements cho từng OrderItem
+                foreach (var (orderItem, _, bins) in itemToBinsMap)
+                {
+                    foreach (var (bin, qty) in bins)
+                    {
+                        await _inventoryLedgerService.ReserveStockAtomicAsync(
+                            bin.InventoryId,
+                            qty,
+                            orderItem.OrderItemId,
+                            customerId,
+                            $"Giữ chỗ cho đơn hàng {order.OrderCode}",
+                            ct);
+
+                        await _orderRepository.AddStockReservationAsync(new StockReservation
+                        {
+                            OrderItemId = orderItem.OrderItemId,
+                            WarehouseId = bin.WarehouseId,
+                            LocationId = bin.LocationId,
+                            VariantId = bin.VariantId,
+                            Quantity = qty,
+                            Status = ReservationStatuses.Active,
+                            ExpiresAt = order.ExpiresAt,
+                            CreatedAt = now
+                        }, ct);
+                    }
+                }
+
+                // Tạo Payment ở trạng thái Pending (COD chỉ chuyển sang Paid khi giao hàng thành công)
+                await _orderRepository.AddPaymentAsync(new Payment
+                {
+                    OrderId = order.OrderId,
+                    PaymentMethod = request.PaymentMethod,
+                    Amount = order.TotalAmount,
+                    PaymentStatus = PaymentStatuses.Pending,
+                    PaidAt = null,
+                    CreatedAt = now
+                }, ct);
+
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    order.OrderId,
+                    null,
+                    null,
+                    order.OrderStatus,
+                    $"Khách hàng đặt đơn ({request.PaymentMethod})",
                     customerId,
-                    NotificationTypes.OrderConfirmed,
-                    $"Đơn hàng {order.OrderCode} đã được xác nhận",
-                    "Đơn hàng của bạn đã được tiếp nhận và đang chờ người bán xác nhận.",
-                    $"/orders/{order.OrderId}",
-                    sendCustomerEmailIfImportant: true,
+                    now,
                     ct);
 
-                var sellerUserIds = cartItems
-                    .Select(c => c.Variant?.Product?.Shop?.Seller?.UserId)
-                    .Where(uid => uid.HasValue)
-                    .Select(uid => uid!.Value)
-                    .Distinct();
-                foreach (var sellerUserId in sellerUserIds)
+                if (_notificationService != null && isCod)
                 {
                     await _notificationService.CreateForUserAsync(
-                        sellerUserId,
-                        NotificationTypes.SellerNewOrder,
-                        $"Đơn hàng mới {order.OrderCode}",
-                        "Bạn có đơn hàng mới từ khách hàng, vui lòng kiểm tra và xác nhận.",
-                        "/seller/orders",
-                        cancellationToken: ct);
+                        customerId,
+                        NotificationTypes.OrderConfirmed,
+                        $"Đơn hàng {order.OrderCode} đã được xác nhận",
+                        "Đơn hàng của bạn đã được tiếp nhận và đang chờ người bán xác nhận.",
+                        $"/orders/{order.OrderId}",
+                        sendCustomerEmailIfImportant: true,
+                        ct);
+
+                    var sellerUserIds = cartItems
+                        .Select(c => c.Variant?.Product?.Shop?.Seller?.UserId)
+                        .Where(uid => uid.HasValue)
+                        .Select(uid => uid!.Value)
+                        .Distinct();
+                    foreach (var sellerUserId in sellerUserIds)
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            sellerUserId,
+                            NotificationTypes.SellerNewOrder,
+                            $"Đơn hàng mới {order.OrderCode}",
+                            "Bạn có đơn hàng mới từ khách hàng, vui lòng kiểm tra và xác nhận.",
+                            "/seller/orders",
+                            cancellationToken: ct);
+                    }
                 }
+
+                _orderRepository.RemoveCartItems(cartItems);
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                createdOrderId = order.OrderId;
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (IsIdempotencyDuplicateException(ex))
+        {
+            var winnerOrder = await _orderRepository.GetByIdempotencyKeyAsync(customerId, normalizedKey, cancellationToken);
+            if (winnerOrder != null)
+            {
+                return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, winnerOrder.OrderId, cancellationToken)
+                    ?? throw new NotFoundException("Order", winnerOrder.OrderId);
             }
 
-            _orderRepository.RemoveCartItems(cartItems);
-            await _unitOfWork.SaveChangesAsync(ct);
-        }, cancellationToken);
+            throw;
+        }
 
-        return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, order.OrderId, cancellationToken)
-            ?? throw new NotFoundException("Order", order.OrderId);
+        _cacheInvalidator?.InvalidateUser(customerId);
+
+        return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, createdOrderId, cancellationToken)
+            ?? throw new NotFoundException("Order", createdOrderId);
     }
 
     public async Task<PagedResult<OrderListItemDto>> GetMyOrdersAsync(
@@ -395,10 +653,8 @@ public class OrderService : IOrderService
         long orderId,
         CancellationToken cancellationToken = default)
     {
-        var detail = await _orderRepository.GetAdminOrderDetailAsync(orderId, cancellationToken)
+        return await _orderRepository.GetAdminOrderDetailAsync(orderId, cancellationToken)
             ?? throw new NotFoundException("Order", orderId);
-        _trackingPositionService.PopulateOrderTracking(detail);
-        return detail;
     }
 
     public async Task<OrderDetailDto> CancelMyOrderAsync(
@@ -408,34 +664,33 @@ public class OrderService : IOrderService
     {
         await _cancelValidator.ValidateAndThrowAsync(request, cancellationToken);
         var customerId = RequireCurrentUserId();
-
-        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
-        if (order == null || order.CustomerId != customerId)
-        {
-            throw new NotFoundException("Order", orderId);
-        }
-
-        if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Đơn hàng đang ở trạng thái '{order.OrderStatus}', không thể hủy thêm lần nữa.",
-                409);
-        }
-
-        if (order.SellerOrders.Any(so => SellerOrderStatuses.NonCancellable.Contains(so.Status) && so.Status != SellerOrderStatuses.Cancelled))
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                "Không thể hủy đơn hàng khi có đơn con đã bàn giao vận chuyển.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
         var reason = request.Reason.Trim();
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, ct);
+            if (order == null || order.CustomerId != customerId)
+            {
+                throw new NotFoundException("Order", orderId);
+            }
+
+            if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Đơn hàng đang ở trạng thái '{order.OrderStatus}', không thể hủy thêm lần nữa.",
+                    409);
+            }
+
+            if (order.SellerOrders.Any(so => SellerOrderStatuses.NonCancellable.Contains(so.Status) && so.Status != SellerOrderStatuses.Cancelled))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Không thể hủy đơn hàng khi có đơn con đã bàn giao vận chuyển.",
+                    409);
+            }
+
             var orderItemIds = order.SellerOrders.SelectMany(so => so.Items).Select(i => i.OrderItemId).ToList();
             var activeReservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(orderItemIds, ct);
 
@@ -458,11 +713,27 @@ public class OrderService : IOrderService
                 .Where(s => s.Status != SellerOrderStatuses.Cancelled)
                 .ToList();
 
-            var issuesToCancel = await _orderRepository.GetUnDispatchedIssuesBySellerOrderIdsAsync(
-                newlyCancelledSellerOrders.Select(s => s.SellerOrderId).ToList(), ct);
-            foreach (var issue in issuesToCancel)
+            var cancellingSellerOrderIds = newlyCancelledSellerOrders.Select(s => s.SellerOrderId).ToList();
+            if (cancellingSellerOrderIds.Count > 0)
             {
-                issue.Status = IssueStatuses.Cancelled;
+                var linkedIssues = await _issueRepository.GetBySellerOrderIdsAsync(cancellingSellerOrderIds, ct);
+                if (linkedIssues.Any(i => i.Status == IssueStatuses.Dispatched))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.InvalidStatusTransition,
+                        "Không thể hủy đơn hàng vì có phiếu xuất kho đã hoàn tất xuất hàng.",
+                        409);
+                }
+
+                foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
+                {
+                    linkedIssue.Status = IssueStatuses.Cancelled;
+                    var cancelNote = $"Tự động hủy do khách hủy đơn {order.OrderCode}: {reason}";
+                    var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
+                        ? cancelNote
+                        : $"{linkedIssue.Note} | {cancelNote}";
+                    linkedIssue.Note = combined.Length <= 500 ? combined : combined[..500];
+                }
             }
 
             foreach (var so in newlyCancelledSellerOrders)
@@ -485,7 +756,9 @@ public class OrderService : IOrderService
                     ct);
             }
 
-            var paidPayment = order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+            var paidPayment = order.Payments.FirstOrDefault(p =>
+                p.PaymentMethod != PaymentMethods.COD &&
+                (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
             if (paidPayment != null)
             {
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
@@ -558,8 +831,10 @@ public class OrderService : IOrderService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, order.OrderId, cancellationToken)
-            ?? throw new NotFoundException("Order", order.OrderId);
+        _cacheInvalidator?.InvalidateUser(customerId);
+
+        return await _orderRepository.GetOrderDetailForCustomerAsync(customerId, orderId, cancellationToken)
+            ?? throw new NotFoundException("Order", orderId);
     }
 
     public async Task<PaymentDto> CreateCodPaymentAsync(
@@ -569,100 +844,215 @@ public class OrderService : IOrderService
     {
         await _paymentValidator.ValidateAndThrowAsync(request, cancellationToken);
         var customerId = RequireCurrentUserId();
-
-        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
-        if (order == null || order.CustomerId != customerId)
-        {
-            throw new NotFoundException("Order", orderId);
-        }
-
-        if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể thanh toán đơn hàng đang ở trạng thái '{order.OrderStatus}'.",
-                409);
-        }
-
-        if (order.Payments.Any(p => p.PaymentStatus == PaymentStatuses.Paid))
-        {
-            throw new BusinessException(
-                ErrorCodes.PaymentAlreadyProcessed,
-                "Đơn hàng này đã được thanh toán.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
         var isCod = request.PaymentMethod == PaymentMethods.COD;
 
-        var payment = new Payment
-        {
-            OrderId = order.OrderId,
-            PaymentMethod = request.PaymentMethod,
-            Amount = order.TotalAmount,
-            PaymentStatus = isCod ? PaymentStatuses.Paid : PaymentStatuses.Pending,
-            PaidAt = isCod ? now : null,
-            CreatedAt = now
-        };
+        Payment resultPayment = null!;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, ct);
+            if (order == null || order.CustomerId != customerId)
+            {
+                throw new NotFoundException("Order", orderId);
+            }
+
+            if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể thanh toán đơn hàng đang ở trạng thái '{order.OrderStatus}'.",
+                    409);
+            }
+
+            if (order.OrderStatus == OrderStatuses.PendingPayment &&
+                order.ExpiresAt.HasValue &&
+                order.ExpiresAt.Value <= now)
+            {
+                throw BusinessException.OrderExpired("Đơn hàng đã quá hạn thanh toán, vui lòng đặt đơn mới.");
+            }
+
+            if (order.Payments.Any(p => p.PaymentStatus == PaymentStatuses.Paid))
+            {
+                throw new BusinessException(
+                    ErrorCodes.PaymentAlreadyProcessed,
+                    "Đơn hàng này đã được thanh toán.",
+                    409);
+            }
+
+            if (isCod && order.Payments.Any(p => p.PaymentMethod == PaymentMethods.COD && p.PaymentStatus == PaymentStatuses.Pending))
+            {
+                throw new BusinessException(
+                    ErrorCodes.PaymentAlreadyProcessed,
+                    "Đơn hàng này đã được xác nhận thanh toán COD.",
+                    409);
+            }
+
+            // Với phương thức Online: nếu đã có Payment Pending cùng phương thức -> trả lại idempotent, không spam bản ghi mới
+            if (!isCod)
+            {
+                var existingSameMethodPending = order.Payments
+                    .OrderByDescending(p => p.CreatedAt)
+                    .FirstOrDefault(p => p.PaymentMethod == request.PaymentMethod && p.PaymentStatus == PaymentStatuses.Pending);
+                if (existingSameMethodPending != null)
+                {
+                    resultPayment = existingSameMethodPending;
+                    return;
+                }
+            }
+
+            // Đánh dấu Failed các bản ghi Pending cũ khác phương thức (nếu có) để mỗi đơn chỉ có tối đa 1 Payment Pending
+            foreach (var stalePending in order.Payments.Where(p => p.PaymentStatus == PaymentStatuses.Pending))
+            {
+                stalePending.PaymentStatus = PaymentStatuses.Failed;
+                stalePending.UpdatedAt = now;
+            }
+
+            var payment = new Payment
+            {
+                OrderId = order.OrderId,
+                PaymentMethod = request.PaymentMethod,
+                Amount = order.TotalAmount,
+                PaymentStatus = PaymentStatuses.Pending,
+                PaidAt = null,
+                CreatedAt = now
+            };
+
             await _orderRepository.AddPaymentAsync(payment, ct);
             if (isCod && order.OrderStatus == OrderStatuses.PendingPayment)
             {
                 order.OrderStatus = OrderStatuses.Confirmed;
                 order.ExpiresAt = null;
                 order.UpdatedAt = now;
-                await _trackingEventWriter.WriteOrderStatusEventAsync(
-                    order.OrderId,
-                    null,
-                    OrderStatuses.PendingPayment,
-                    OrderStatuses.Confirmed,
-                    "Xác nhận thanh toán COD",
-                    customerId,
-                    now,
-                    ct);
-
-                if (_notificationService != null)
+                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
                 {
-                    await _notificationService.CreateForUserAsync(
-                        customerId,
-                        NotificationTypes.OrderConfirmed,
-                        $"Đơn hàng {order.OrderCode} đã được xác nhận",
-                        "Đơn hàng của bạn đã được xác nhận và đang chờ người bán chuẩn bị.",
-                        $"/orders/{order.OrderId}",
-                        sendCustomerEmailIfImportant: true,
-                        ct);
-
-                    foreach (var so in order.SellerOrders)
-                    {
-                        if (so.Seller != null)
-                        {
-                            await _notificationService.CreateForUserAsync(
-                                so.Seller.UserId,
-                                NotificationTypes.SellerNewOrder,
-                                $"Đơn hàng mới {order.OrderCode}",
-                                "Khách hàng đã hoàn tất thanh toán cho đơn hàng mới.",
-                                $"/seller/orders/{so.SellerOrderId}",
-                                cancellationToken: ct);
-                        }
-                    }
-                }
+                    OrderId = order.OrderId,
+                    FromStatus = OrderStatuses.PendingPayment,
+                    ToStatus = OrderStatuses.Confirmed,
+                    Reason = "Xác nhận thanh toán COD",
+                    ChangedBy = customerId,
+                    CreatedAt = now
+                }, ct);
             }
             await _unitOfWork.SaveChangesAsync(ct);
+            resultPayment = payment;
         }, cancellationToken);
 
-        return new PaymentDto
+        return MapPaymentDto(resultPayment);
+    }
+
+    public async Task<PaymentDto> ProcessPaymentCallbackAsync(
+        string provider,
+        PaymentCallbackRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(provider))
         {
-            PaymentId = payment.PaymentId,
-            OrderId = payment.OrderId,
-            PaymentMethod = payment.PaymentMethod,
-            Amount = payment.Amount,
-            PaymentStatus = payment.PaymentStatus,
-            TransactionCode = payment.TransactionCode,
-            PaidAt = payment.PaidAt,
-            CreatedAt = payment.CreatedAt
-        };
+            throw new BusinessException(ErrorCodes.ValidationError, "Thiếu tên cổng thanh toán (provider).", 400);
+        }
+
+        if (request.OrderId <= 0 || string.IsNullOrWhiteSpace(request.TransactionCode) || request.TransactionCode.Length > 100)
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Dữ liệu callback thanh toán không hợp lệ.", 400);
+        }
+
+        var userId = RequireCurrentUserId();
+        var isAdmin = _currentUser.IsInRole(RoleNames.Admin);
+        var now = DateTime.UtcNow;
+        var txCode = request.TransactionCode.Trim();
+        var normalizedProvider = provider.Trim();
+
+        Payment resultPayment = null!;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(request.OrderId, ct);
+            if (order == null || (!isAdmin && order.CustomerId != userId))
+            {
+                throw new NotFoundException("Order", request.OrderId);
+            }
+
+            if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể xử lý callback thanh toán cho đơn ở trạng thái '{order.OrderStatus}'.",
+                    409);
+            }
+
+            // Idempotent: nếu đơn đã được thanh toán (Paid) trước đó và callback báo thành công -> trả lại bản ghi đã Paid
+            var alreadyPaid = order.Payments
+                .OrderByDescending(p => p.PaidAt ?? p.CreatedAt)
+                .FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+            if (alreadyPaid != null && request.Success)
+            {
+                resultPayment = alreadyPaid;
+                return;
+            }
+
+            if (order.OrderStatus == OrderStatuses.PendingPayment &&
+                order.ExpiresAt.HasValue &&
+                order.ExpiresAt.Value <= now)
+            {
+                throw BusinessException.OrderExpired("Đơn hàng đã quá hạn thanh toán.");
+            }
+
+            var targetPayment = request.PaymentId.HasValue
+                ? order.Payments.FirstOrDefault(p => p.PaymentId == request.PaymentId.Value)
+                : order.Payments
+                    .OrderByDescending(p => p.CreatedAt)
+                    .FirstOrDefault(p => p.PaymentMethod != PaymentMethods.COD && p.PaymentStatus == PaymentStatuses.Pending);
+
+            if (targetPayment == null || targetPayment.PaymentMethod == PaymentMethods.COD)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Không tìm thấy giao dịch thanh toán trực tuyến đang chờ xử lý cho đơn hàng này.",
+                    409);
+            }
+
+            if (targetPayment.PaymentStatus == PaymentStatuses.Paid)
+            {
+                resultPayment = targetPayment;
+                return;
+            }
+
+            if (request.Success)
+            {
+                targetPayment.PaymentStatus = PaymentStatuses.Paid;
+                targetPayment.TransactionCode = txCode;
+                targetPayment.PaidAt = now;
+                targetPayment.UpdatedAt = now;
+
+                if (order.OrderStatus == OrderStatuses.PendingPayment)
+                {
+                    order.OrderStatus = OrderStatuses.Confirmed;
+                    order.ExpiresAt = null;
+                    order.UpdatedAt = now;
+
+                    await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+                    {
+                        OrderId = order.OrderId,
+                        FromStatus = OrderStatuses.PendingPayment,
+                        ToStatus = OrderStatuses.Confirmed,
+                        Reason = $"Thanh toán trực tuyến thành công qua {normalizedProvider} (Mã GD: {txCode})",
+                        ChangedBy = userId,
+                        CreatedAt = now
+                    }, ct);
+                }
+            }
+            else
+            {
+                targetPayment.PaymentStatus = PaymentStatuses.Failed;
+                targetPayment.TransactionCode = txCode;
+                targetPayment.UpdatedAt = now;
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            resultPayment = targetPayment;
+        }, cancellationToken);
+
+        return MapPaymentDto(resultPayment);
     }
 
     public async Task<int> ExpireOverdueOrdersAsync(CancellationToken cancellationToken = default)
@@ -672,10 +1062,22 @@ public class OrderService : IOrderService
         if (expiredOrders.Count == 0) return 0;
 
         var count = 0;
-        foreach (var order in expiredOrders)
+        foreach (var candidate in expiredOrders)
         {
+            var expiredInTx = false;
             await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
+                // Khóa dòng Order trong transaction và kiểm tra lại trạng thái mới nhất (chống race với Pay/Cancel)
+                var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(candidate.OrderId, ct);
+                if (order == null ||
+                    order.OrderStatus != OrderStatuses.PendingPayment ||
+                    !order.ExpiresAt.HasValue ||
+                    order.ExpiresAt.Value > now ||
+                    order.Payments.Any(p => p.PaymentStatus == PaymentStatuses.Paid))
+                {
+                    return;
+                }
+
                 var itemIds = order.SellerOrders.SelectMany(so => so.Items).Select(i => i.OrderItemId).ToList();
                 var reservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(itemIds, ct);
 
@@ -702,6 +1104,12 @@ public class OrderService : IOrderService
                     so.UpdatedAt = now;
                 }
 
+                foreach (var pendingPayment in order.Payments.Where(p => p.PaymentStatus == PaymentStatuses.Pending))
+                {
+                    pendingPayment.PaymentStatus = PaymentStatuses.Failed;
+                    pendingPayment.UpdatedAt = now;
+                }
+
                 var prevStatus = order.OrderStatus;
                 order.OrderStatus = OrderStatuses.Expired;
                 order.UpdatedAt = now;
@@ -717,9 +1125,10 @@ public class OrderService : IOrderService
                     ct);
 
                 await _unitOfWork.SaveChangesAsync(ct);
+                expiredInTx = true;
             }, cancellationToken);
 
-            count++;
+            if (expiredInTx) count++;
         }
 
         return count;
@@ -750,29 +1159,28 @@ public class OrderService : IOrderService
     {
         await _cancelValidator.ValidateAndThrowAsync(request, cancellationToken);
         var customerId = RequireCurrentUserId();
-
-        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
-        if (order == null || order.CustomerId != customerId)
-        {
-            throw new NotFoundException("Order", orderId);
-        }
-
-        var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
-            ?? throw new NotFoundException("SellerOrder", sellerOrderId);
-
-        if (SellerOrderStatuses.NonCancellable.Contains(sellerOrder.Status))
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy gói hàng đang ở trạng thái '{sellerOrder.Status}'.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
         var reason = request.Reason.Trim();
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, ct);
+            if (order == null || order.CustomerId != customerId)
+            {
+                throw new NotFoundException("Order", orderId);
+            }
+
+            var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
+                ?? throw new NotFoundException("SellerOrder", sellerOrderId);
+
+            if (SellerOrderStatuses.NonCancellable.Contains(sellerOrder.Status))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy gói hàng đang ở trạng thái '{sellerOrder.Status}'.",
+                    409);
+            }
+
             var itemIds = sellerOrder.Items.Select(i => i.OrderItemId).ToList();
             var activeReservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(itemIds, ct);
 
@@ -791,11 +1199,23 @@ public class OrderService : IOrderService
                 reservation.ResolvedAt = now;
             }
 
-            var issuesToCancel = await _orderRepository.GetUnDispatchedIssuesBySellerOrderIdsAsync(
-                new[] { sellerOrder.SellerOrderId }, ct);
-            foreach (var issue in issuesToCancel)
+            var linkedIssues = await _issueRepository.GetBySellerOrderIdsAsync([sellerOrder.SellerOrderId], ct);
+            if (linkedIssues.Any(i => i.Status == IssueStatuses.Dispatched))
             {
-                issue.Status = IssueStatuses.Cancelled;
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Không thể hủy gói hàng vì phiếu xuất kho đã hoàn tất xuất hàng.",
+                    409);
+            }
+
+            foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
+            {
+                linkedIssue.Status = IssueStatuses.Cancelled;
+                var cancelNote = $"Tự động hủy do khách hủy gói hàng #{sellerOrder.SellerOrderId}: {reason}";
+                var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
+                    ? cancelNote
+                    : $"{linkedIssue.Note} | {cancelNote}";
+                linkedIssue.Note = combined.Length <= 500 ? combined : combined[..500];
             }
 
             var prevSoStatus = sellerOrder.Status;
@@ -815,7 +1235,9 @@ public class OrderService : IOrderService
                 now,
                 ct);
 
-            var paidPayment = order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+            var paidPayment = order.Payments.FirstOrDefault(p =>
+                p.PaymentMethod != PaymentMethods.COD &&
+                (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
             if (paidPayment != null)
             {
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
@@ -886,7 +1308,9 @@ public class OrderService : IOrderService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await GetMyOrderByIdAsync(order.OrderId, cancellationToken);
+        _cacheInvalidator?.InvalidateUser(customerId);
+
+        return await GetMyOrderByIdAsync(orderId, cancellationToken);
     }
 
     public async Task<OrderDetailDto> ConfirmReceivedAsync(
@@ -895,27 +1319,27 @@ public class OrderService : IOrderService
         CancellationToken cancellationToken = default)
     {
         var customerId = RequireCurrentUserId();
-
-        var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, cancellationToken);
-        if (order == null || order.CustomerId != customerId)
-        {
-            throw new NotFoundException("Order", orderId);
-        }
-
-        var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
-            ?? throw new NotFoundException("SellerOrder", sellerOrderId);
-
-        if (sellerOrder.Status != SellerOrderStatuses.Delivered)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xác nhận đã nhận hàng khi kiện hàng đang ở trạng thái 'Delivered' (hiện tại: '{sellerOrder.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var order = await _orderRepository.GetOrderWithDetailsForUpdateAsync(orderId, ct);
+            if (order == null || order.CustomerId != customerId)
+            {
+                throw new NotFoundException("Order", orderId);
+            }
+
+            var sellerOrder = order.SellerOrders.FirstOrDefault(so => so.SellerOrderId == sellerOrderId)
+                ?? throw new NotFoundException("SellerOrder", sellerOrderId);
+
+            if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xác nhận đã nhận hàng khi kiện hàng đang ở trạng thái 'Delivered' (hiện tại: '{sellerOrder.Status}').",
+                    409);
+            }
+
             sellerOrder.Status = SellerOrderStatuses.Completed;
             sellerOrder.UpdatedAt = now;
 
@@ -950,7 +1374,7 @@ public class OrderService : IOrderService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await GetMyOrderByIdAsync(order.OrderId, cancellationToken);
+        return await GetMyOrderByIdAsync(orderId, cancellationToken);
     }
 
     public async Task<int> AutoCompleteDeliveredOrdersAsync(CancellationToken cancellationToken = default)
@@ -1167,6 +1591,31 @@ public class OrderService : IOrderService
         OrderStatuses.PartiallyShipped => "Đơn hàng đang được giao từng phần",
         _ => $"Cập nhật trạng thái: {status}"
     };
+
+    private static PaymentDto MapPaymentDto(Payment payment) => new()
+    {
+        PaymentId = payment.PaymentId,
+        OrderId = payment.OrderId,
+        PaymentMethod = payment.PaymentMethod,
+        Amount = payment.Amount,
+        PaymentStatus = payment.PaymentStatus,
+        TransactionCode = payment.TransactionCode,
+        PaidAt = payment.PaidAt,
+        CreatedAt = payment.CreatedAt
+    };
+
+    private static bool IsIdempotencyDuplicateException(Exception ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current.Message.Contains("UQ_Orders_Customer_Idempotency", StringComparison.OrdinalIgnoreCase) ||
+                current.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private long RequireCurrentUserId()
     {

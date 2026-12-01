@@ -1,5 +1,6 @@
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Order;
+using ECommerceWarehouse.Application.DTOs.Shipping;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
 using Microsoft.AspNetCore.Authorization;
@@ -17,6 +18,22 @@ public class OrdersController : ControllerBase
     public OrdersController(IOrderService orderService)
     {
         _orderService = orderService;
+    }
+
+    /// <summary>
+    /// Xem trước phí vận chuyển, kho tối ưu gần khách nhất và giảm giá voucher trước khi đặt hàng
+    /// </summary>
+    [HttpPost("checkout-preview")]
+    [ProducesResponseType(typeof(CheckoutPreviewResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<CheckoutPreviewResponseDto>> PreviewCheckout(
+        [FromBody] CheckoutPreviewRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _orderService.PreviewCheckoutAsync(request, cancellationToken);
+        return Ok(result);
     }
 
     /// <summary>

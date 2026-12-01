@@ -1,5 +1,6 @@
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
+using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Review;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Review;
@@ -14,17 +15,20 @@ public class ReviewService : IReviewService
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<CreateReviewRequestDto> _createValidator;
+    private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
 
     public ReviewService(
         IReviewRepository reviewRepository,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
-        IValidator<CreateReviewRequestDto> createValidator)
+        IValidator<CreateReviewRequestDto> createValidator,
+        IRecommendationCacheInvalidator? cacheInvalidator = null)
     {
         _reviewRepository = reviewRepository;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _createValidator = createValidator;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public Task<ProductReviewsSummaryDto> GetProductReviewsAsync(
@@ -32,6 +36,11 @@ public class ReviewService : IReviewService
         ReviewQueryDto query,
         CancellationToken cancellationToken = default)
         => _reviewRepository.GetProductReviewsAsync(productId, query, cancellationToken);
+
+    public Task<PagedResult<AdminReviewDto>> GetAdminReviewsAsync(
+        AdminReviewQueryDto query,
+        CancellationToken cancellationToken = default)
+        => _reviewRepository.GetAdminReviewsAsync(query, cancellationToken);
 
     public async Task<ReviewDto> CreateReviewAsync(
         CreateReviewRequestDto request,
@@ -46,8 +55,7 @@ public class ReviewService : IReviewService
             throw new NotFoundException("OrderItem", request.OrderItemId);
         }
 
-        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered &&
-            orderItem.SellerOrder.Order.OrderStatus != OrderStatuses.Completed)
+        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered)
         {
             throw new BusinessException(
                 ErrorCodes.BusinessRuleViolation,
@@ -70,11 +78,18 @@ public class ReviewService : IReviewService
             Rating = request.Rating,
             Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim(),
             IsVisible = true,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            Images = (request.ImageUrls ?? [])
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .Take(5)
+                .Select((url, idx) => new ReviewImage { ImageUrl = url, DisplayOrder = idx })
+                .ToList()
         };
 
         await _reviewRepository.AddAsync(review, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _cacheInvalidator?.InvalidateUser(customerId);
 
         return await _reviewRepository.GetDtoByIdAsync(review.ReviewId, cancellationToken)
             ?? throw new NotFoundException("Review", review.ReviewId);

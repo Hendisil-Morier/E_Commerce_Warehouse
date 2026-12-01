@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import type { AdminUserListItem, RoleItem } from "@/types/adminUser";
@@ -22,16 +22,14 @@ export const AssignRolesModal: React.FC<AssignRolesModalProps> = ({
   onClose,
   onSubmit,
 }) => {
-  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const [prevUser, setPrevUser] = useState<AdminUserListItem | null>(user);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>(user?.roles || []);
   const isSelf = user != null && currentUserId === user.userId;
 
-  useEffect(() => {
-    if (user) {
-      setSelectedRoles(user.roles || []);
-    } else {
-      setSelectedRoles([]);
-    }
-  }, [user]);
+  if (user !== prevUser) {
+    setPrevUser(user);
+    setSelectedRoles(user?.roles || []);
+  }
 
   const handleToggleRole = (roleName: string) => {
     if (isSelf && roleName === "Admin") {

@@ -179,6 +179,9 @@ public class PublicProductQueryDto : PaginationQuery
     public decimal? MaxPrice { get; set; }
     public bool? InStockOnly { get; set; }
     public string? Q { get; set; }
+    public string? RecentProductIds { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SessionId { get; set; }
 }
 
 public class PublicProductListItemDto

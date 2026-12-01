@@ -169,9 +169,19 @@ public class ProductRepository : IProductRepository
         if (!string.IsNullOrWhiteSpace(query.Q))
         {
             var keyword = query.Q.Trim();
-            productsQuery = productsQuery.Where(p =>
-                p.ProductName.Contains(keyword) ||
-                p.Variants.Any(v => v.IsActive && v.SKU.Contains(keyword)));
+            var fullTextQuery = TryBuildFullTextBooleanQuery(keyword);
+            if (fullTextQuery != null)
+            {
+                productsQuery = productsQuery.Where(p =>
+                    EF.Functions.Match(p.ProductName, fullTextQuery, MySqlMatchSearchMode.Boolean) > 0 ||
+                    p.Variants.Any(v => v.IsActive && v.SKU.StartsWith(keyword)));
+            }
+            else
+            {
+                productsQuery = productsQuery.Where(p =>
+                    p.ProductName.Contains(keyword) ||
+                    p.Variants.Any(v => v.IsActive && v.SKU.Contains(keyword)));
+            }
         }
 
         if (query.InStockOnly == true)
@@ -390,6 +400,31 @@ public class ProductRepository : IProductRepository
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Chuyển từ khóa người dùng thành chuỗi truy vấn MySQL FULLTEXT Boolean Mode an toàn
+    /// (+token1* +token2*). Trả về null để fallback sang Contains khi có token ngắn &lt; 3 ký tự
+    /// (ngưỡng innodb_ft_min_token_size mặc định) nhằm không mất kết quả từ ngắn tiếng Việt như "áo", "ốp".
+    /// </summary>
+    public static string? TryBuildFullTextBooleanQuery(string? keyword)
+    {
+        if (string.IsNullOrWhiteSpace(keyword))
+        {
+            return null;
+        }
+
+        var tokens = System.Text.RegularExpressions.Regex
+            .Split(keyword.Trim(), @"[\s+\-@<>()~*""]+")
+            .Where(t => t.Length > 0)
+            .ToArray();
+
+        if (tokens.Length == 0 || tokens.Any(t => t.Length < 3))
+        {
+            return null;
+        }
+
+        return string.Join(' ', tokens.Select(t => $"+{t}*"));
     }
 
     private static IQueryable<Product> ApplyPublicSorting(IQueryable<Product> query, PaginationQuery pagination)

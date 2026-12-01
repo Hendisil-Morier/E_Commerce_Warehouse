@@ -49,5 +49,11 @@ public static class ErrorCodes
     public const string AdminCannotLockSelf = "ADMIN_CANNOT_LOCK_SELF";
     public const string AdminCannotRevokeOwnAdminRole = "ADMIN_CANNOT_REVOKE_OWN_ADMIN_ROLE";
     public const string InvalidRole = "INVALID_ROLE";
+
+    // 6. Dịch vụ AI
+    public const string AiRateLimited = "AI_RATE_LIMITED";
+    public const string AiServiceUnavailable = "AI_SERVICE_UNAVAILABLE";
+    public const string AiInvalidResponse = "AI_INVALID_RESPONSE";
+    public const string AiFeatureDisabled = "AI_FEATURE_DISABLED";
 }
 

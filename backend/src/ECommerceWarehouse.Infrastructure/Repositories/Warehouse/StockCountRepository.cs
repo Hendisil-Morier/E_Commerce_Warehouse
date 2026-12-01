@@ -103,6 +103,21 @@ public class StockCountRepository : IStockCountRepository
             .Include(x => x.Details)
             .FirstOrDefaultAsync(x => x.StockCountId == stockCountId, cancellationToken);
 
+    public async Task<StockCount?> GetByIdWithDetailsForUpdateAsync(long stockCountId, CancellationToken cancellationToken = default)
+    {
+        var count = await _context.StockCounts
+            .FromSqlInterpolated($"SELECT * FROM StockCounts WHERE StockCountId = {stockCountId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (count == null) return null;
+
+        await _context.Entry(count)
+            .Collection(c => c.Details)
+            .LoadAsync(cancellationToken);
+
+        return count;
+    }
+
     public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default)
         => _context.Warehouses.AnyAsync(w => w.WarehouseId == warehouseId && w.IsActive, cancellationToken);
 

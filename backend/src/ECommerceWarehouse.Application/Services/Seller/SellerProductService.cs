@@ -187,6 +187,14 @@ public class SellerProductService : ISellerProductService
             ?? throw new NotFoundException("Category", request.CategoryId);
 
         var utcNow = DateTime.UtcNow;
+        var newName = request.ProductName.Trim();
+        var newDescription = CatalogValidationExtensions.NormalizeOptionalText(request.Description);
+        var requiresReReview = product.ProductStatus == ProductStatus.Active && (
+            product.ShopId != shop.ShopId ||
+            product.CategoryId != category.CategoryId ||
+            !string.Equals(product.ProductName, newName, StringComparison.Ordinal) ||
+            !string.Equals(product.Description, newDescription, StringComparison.Ordinal) ||
+            request.Images != null);
 
         if (product.ShopId != shop.ShopId)
         {
@@ -200,8 +208,13 @@ public class SellerProductService : ISellerProductService
             product.CategoryId = category.CategoryId;
         }
 
-        product.ProductName = request.ProductName.Trim();
-        product.Description = CatalogValidationExtensions.NormalizeOptionalText(request.Description);
+        product.ProductName = newName;
+        product.Description = newDescription;
+        if (requiresReReview)
+        {
+            product.ProductStatus = ProductStatus.PendingReview;
+            product.RejectReason = null;
+        }
         product.UpdatedAt = utcNow;
 
         if (request.Images != null)
@@ -324,6 +337,12 @@ public class SellerProductService : ISellerProductService
         var variant = BuildProductVariant(request, sku, barcode, utcNow);
         variant.ProductId = product.ProductId;
 
+        if (product.ProductStatus == ProductStatus.Active)
+        {
+            product.ProductStatus = ProductStatus.PendingReview;
+            product.RejectReason = null;
+        }
+
         product.UpdatedAt = utcNow;
         await _productRepository.AddVariantAsync(variant, cancellationToken);
         _productRepository.Update(product);
@@ -360,14 +379,25 @@ public class SellerProductService : ISellerProductService
 
         var (sku, barcode) = await ValidateUniqueSkuAndBarcodeAsync(request, excludeVariantId: variantId, cancellationToken);
         var utcNow = DateTime.UtcNow;
+        var newVariantName = request.VariantName.Trim();
+        var requiresReReview = variant.Product.ProductStatus == ProductStatus.Active && (
+            !string.Equals(variant.SKU, sku, StringComparison.Ordinal) ||
+            !string.Equals(variant.Barcode, barcode, StringComparison.Ordinal) ||
+            !string.Equals(variant.VariantName, newVariantName, StringComparison.Ordinal) ||
+            variant.Price != request.Price);
 
         variant.SKU = sku;
         variant.Barcode = barcode;
-        variant.VariantName = request.VariantName.Trim();
+        variant.VariantName = newVariantName;
         variant.Price = request.Price;
         variant.WeightGrams = request.WeightGrams;
         variant.IsActive = request.IsActive;
         variant.UpdatedAt = utcNow;
+        if (requiresReReview)
+        {
+            variant.Product.ProductStatus = ProductStatus.PendingReview;
+            variant.Product.RejectReason = null;
+        }
         variant.Product.UpdatedAt = utcNow;
 
         _productRepository.UpdateVariant(variant);

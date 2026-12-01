@@ -28,4 +28,11 @@ public class SellerDashboardController : ControllerBase
         var result = await _dashboardService.GetSellerDashboardAsync(lowStockThreshold, cancellationToken);
         return Ok(result);
     }
+
+    [HttpGet("analytics")]
+    [ProducesResponseType(typeof(TimeSeriesAnalyticsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAnalytics(
+        [FromQuery] int days = 30,
+        CancellationToken cancellationToken = default)
+        => Ok(await _dashboardService.GetSellerAnalyticsAsync(days, cancellationToken));
 }

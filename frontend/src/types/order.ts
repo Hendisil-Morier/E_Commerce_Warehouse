@@ -13,6 +13,8 @@ export interface CheckoutRequest {
   paymentMethod: PaymentMethod;
   note?: string | null;
   cartItemIds?: number[] | null;
+  platformVoucherCode?: string | null;
+  shopVoucherCodes?: Record<number, string> | null;
 }
 
 export interface CancelOrderRequest {
@@ -51,7 +53,6 @@ export interface SellerOrderStatusCountsDto {
   cancelled: number;
   returns: number;
 }
-
 export interface OrderItemDto {
   orderItemId: number;
   variantId: number;

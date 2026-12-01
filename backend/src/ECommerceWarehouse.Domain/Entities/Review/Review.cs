@@ -15,4 +15,5 @@ public class Review
 
     public User Customer { get; set; } = null!;
     public OrderItem OrderItem { get; set; } = null!;
+    public ICollection<ReviewImage> Images { get; set; } = new List<ReviewImage>();
 }

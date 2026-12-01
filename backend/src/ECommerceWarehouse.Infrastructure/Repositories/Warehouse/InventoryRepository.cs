@@ -28,6 +28,11 @@ public class InventoryRepository : IInventoryRepository
         => await _context.Inventories
             .FirstOrDefaultAsync(i => i.InventoryId == inventoryId, cancellationToken);
 
+    public async Task<WarehouseLocation?> GetLocationByIdAsync(long locationId, CancellationToken cancellationToken = default)
+        => await _context.WarehouseLocations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(l => l.LocationId == locationId, cancellationToken);
+
     public async Task AddInventoryAsync(Inventory inventory, CancellationToken cancellationToken = default)
         => await _context.Inventories.AddAsync(inventory, cancellationToken);
 
@@ -123,6 +128,18 @@ public class InventoryRepository : IInventoryRepository
 
         return await projected.ToPagedResultAsync(query, cancellationToken);
     }
+
+    public async Task<bool> IsVariantPubliclyAvailableAsync(long variantId, CancellationToken cancellationToken = default)
+        => await _context.ProductVariants
+            .AsNoTracking()
+            .AnyAsync(v =>
+                v.VariantId == variantId &&
+                v.IsActive &&
+                v.Product.ProductStatus == Domain.Enums.ProductStatus.Active &&
+                v.Product.Shop.IsActive &&
+                v.Product.Shop.Seller.Status == Domain.Enums.SellerStatus.Approved &&
+                v.Product.Category.IsActive,
+                cancellationToken);
 
     public async Task<VariantAvailabilityDto> GetVariantAvailabilityAsync(
         long variantId,
@@ -236,6 +253,7 @@ public class InventoryRepository : IInventoryRepository
     {
         return await _context.StockReconciliations
             .AsNoTracking()
+            .Where(r => r.OnHand_Diff != 0 || r.ReservedLedger_Diff != 0 || r.ReservedReservation_Diff != 0)
             .Select(r => new StockReconciliationItemDto
             {
                 InventoryId = r.InventoryId,

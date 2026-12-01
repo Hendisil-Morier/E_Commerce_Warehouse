@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
+import { SmartCartSuggestionsSection } from "@/features/cart/components/SmartCartSuggestionsSection";
 import {
   useMyCart,
   useRemoveCartItem,
@@ -445,6 +446,16 @@ export const CartPage: React.FC = () => {
               </div>
             </aside>
           </div>
+        )}
+
+        {cart && cart.shops.length > 0 && (
+          <SmartCartSuggestionsSection
+            cartSignature={cart.shops
+              .flatMap((s) => s.items.map((i) => `${i.productId}:${i.quantity}`))
+              .sort()
+              .join("|")}
+            limit={8}
+          />
         )}
       </div>
 

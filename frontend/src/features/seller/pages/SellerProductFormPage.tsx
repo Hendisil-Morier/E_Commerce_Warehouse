@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowLeft, Save, Send, Store } from "lucide-react";
-import { useForm } from "react-hook-form";
+import { ArrowLeft, RotateCcw, Save, Send, Sparkles, Store } from "lucide-react";
+import { useForm, useWatch } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { z } from "zod";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -14,6 +14,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
 import { ROUTES } from "@/constants/routes";
+import {
+  AiProductAssistModal,
+  type AiProductAssistApplyPayload,
+} from "@/features/seller/components/AiProductAssistModal";
 import { ProductImagesEditor } from "@/features/seller/components/ProductImagesEditor";
 import { ProductVariantsEditor } from "@/features/seller/components/ProductVariantsEditor";
 import {
@@ -25,9 +29,10 @@ import {
   useUpdateProductMutation,
 } from "@/features/seller/hooks/useSellerCatalog";
 import { useToast } from "@/hooks/useToast";
+import { catalogService } from "@/services/catalog.service";
 import type { ProductImageInput, UpsertVariantRequest } from "@/types/catalog";
 import { flattenCategoryTree } from "@/utils/catalogHelpers";
-import { getFieldErrors } from "@/utils/errorHandler";
+import { getErrorMessage, getFieldErrors } from "@/utils/errorHandler";
 
 const productSchema = z.object({
   shopId: z.string().min(1, "Vui lòng chọn gian hàng."),
@@ -63,17 +68,27 @@ export const SellerProductFormPage: React.FC = () => {
   const [draftVariants, setDraftVariants] = useState<UpsertVariantRequest[]>([
     { sku: "", barcode: "", variantName: "", price: 0, weightGrams: null, isActive: true },
   ]);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [previousDescription, setPreviousDescription] = useState<string | null>(null);
 
   const {
     register,
+    control,
     handleSubmit,
     reset,
     setError,
+    setValue,
     formState: { errors, isDirty },
   } = useForm<ProductFormValues>({
     resolver: zodResolver(productSchema),
     defaultValues: { shopId: "", categoryId: "", productName: "", description: "" },
   });
+
+  const watchedValues = useWatch({ control });
+  const watchedShopId = Number(watchedValues.shopId || 0);
+  const watchedCategoryId = Number(watchedValues.categoryId || 0);
+  const watchedProductName = (watchedValues.productName ?? "").trim();
+  const watchedDescription = watchedValues.description ?? "";
 
   const detail = detailQuery.data;
   const isLocked = isEdit && detail?.productStatus === "PendingReview";
@@ -212,6 +227,69 @@ export const SellerProductFormPage: React.FC = () => {
   const isMutating =
     createProduct.isPending || updateProduct.isPending || submitProduct.isPending;
 
+  const canUseAiAssist =
+    !isLocked &&
+    !isMutating &&
+    watchedShopId > 0 &&
+    watchedCategoryId > 0 &&
+    watchedProductName.length >= 3;
+
+  const existingVariantNames = useMemo(() => {
+    if (isEdit && detail) {
+      return detail.variants.map((v) => v.variantName);
+    }
+    return draftVariants
+      .map((v) => v.variantName.trim())
+      .filter((name) => name.length > 0);
+  }, [detail, draftVariants, isEdit]);
+
+  const handleApplyAiAssist = async (payload: AiProductAssistApplyPayload) => {
+    if (payload.descriptionMode !== "skip" && payload.description) {
+      const currentDesc = watchedDescription;
+      setPreviousDescription(currentDesc);
+
+      const nextDesc =
+        payload.descriptionMode === "append" && currentDesc.trim().length > 0
+          ? `${currentDesc.trim()}\n\n${payload.description}`.slice(0, 5000)
+          : payload.description.slice(0, 5000);
+
+      setValue("description", nextDesc, { shouldDirty: true, shouldValidate: true });
+    }
+
+    if (payload.variants.length > 0) {
+      if (!isEdit) {
+        setDraftVariants((prev) => {
+          const nonEmpty = prev.filter(
+            (v) => v.sku.trim() || v.variantName.trim() || v.price > 0
+          );
+          return [...nonEmpty, ...payload.variants];
+        });
+      } else if (parsedId) {
+        let added = 0;
+        for (const variant of payload.variants) {
+          try {
+            await catalogService.createProductVariant(parsedId, variant);
+            added++;
+          } catch (err) {
+            toast.error(`Không thể thêm biến thể "${variant.variantName}": ${getErrorMessage(err)}`);
+          }
+        }
+        if (added > 0) {
+          await detailQuery.refetch();
+        }
+      }
+    }
+
+    toast.success("Đã áp dụng gợi ý từ trợ lý AI vào biểu mẫu.");
+  };
+
+  const handleUndoAiDescription = () => {
+    if (previousDescription === null) return;
+    setValue("description", previousDescription, { shouldDirty: true, shouldValidate: true });
+    setPreviousDescription(null);
+    toast.info("Đã hoàn tác mô tả trước khi áp dụng AI.");
+  };
+
   if (isEdit && detailQuery.isLoading) {
     return (
       <div className="ew-card" style={{ padding: "24px" }}>
@@ -307,7 +385,50 @@ export const SellerProductFormPage: React.FC = () => {
       )}
 
       <section className="ew-card" style={{ padding: "22px" }}>
-        <h2 className="ew-section-heading">1. Thông tin chung</h2>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+            marginBottom: "14px",
+          }}
+        >
+          <h2 className="ew-section-heading" style={{ marginBottom: 0 }}>
+            1. Thông tin chung
+          </h2>
+          {!isLocked && (
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {previousDescription !== null && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leftIcon={<RotateCcw size={14} />}
+                  onClick={handleUndoAiDescription}
+                >
+                  Hoàn tác mô tả AI
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                leftIcon={<Sparkles size={15} />}
+                disabled={!canUseAiAssist}
+                title={
+                  canUseAiAssist
+                    ? "Mở trợ lý AI tạo mô tả và gợi ý biến thể"
+                    : "Chọn Gian hàng, Danh mục và nhập Tên sản phẩm (>= 3 ký tự) để bật AI"
+                }
+                onClick={() => setAiModalOpen(true)}
+              >
+                AI viết mô tả &amp; gợi ý biến thể
+              </Button>
+            </div>
+          )}
+        </div>
         <div className="ew-form-grid-2">
           <FormField
             label="Gian hàng (Shop)"
@@ -402,6 +523,20 @@ export const SellerProductFormPage: React.FC = () => {
           />
         )}
       </section>
+
+      {aiModalOpen && (
+        <AiProductAssistModal
+          open={aiModalOpen}
+          onClose={() => setAiModalOpen(false)}
+          shopId={watchedShopId}
+          categoryId={watchedCategoryId}
+          productName={watchedProductName}
+          hasExistingDescription={watchedDescription.trim().length > 0}
+          existingVariantNames={existingVariantNames}
+          isEditMode={isEdit}
+          onApply={handleApplyAiAssist}
+        />
+      )}
     </div>
   );
 };

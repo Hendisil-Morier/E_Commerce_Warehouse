@@ -57,6 +57,7 @@ public class SellerOrderConfiguration : IEntityTypeConfiguration<SellerOrder>
         builder.HasKey(x => x.SellerOrderId);
         builder.HasIndex(x => new { x.OrderId, x.SellerId }).IsUnique();
         builder.Property(x => x.Subtotal).HasPrecision(18, 2);
+        builder.Property(x => x.ShopDiscountAmount).HasPrecision(18, 2).HasDefaultValue(0m);
         builder.Property(x => x.Status).HasMaxLength(30).HasDefaultValue("Pending");
         builder.Property(x => x.CancelReason).HasMaxLength(500);
         builder.Property(x => x.CancelledAt).HasColumnType("datetime(3)");
@@ -257,6 +258,11 @@ public class ShipmentTrackingEventConfiguration : IEntityTypeConfiguration<Shipm
                .WithMany(s => s.TrackingEvents)
                .HasForeignKey(x => x.ShipmentId)
                .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(x => x.CreatedByUser)
+               .WithMany()
+               .HasForeignKey(x => x.CreatedByUserId)
+               .OnDelete(DeleteBehavior.Restrict);
     }
 }
 

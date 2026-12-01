@@ -100,7 +100,10 @@ public class ReceiveStockTransferRequestValidator : AbstractValidator<ReceiveSto
 {
     public ReceiveStockTransferRequestValidator()
     {
-        RuleFor(x => x.Items).NotEmpty().WithMessage("Danh sách nhận điều chuyển không được trống.");
+        RuleFor(x => x.Items)
+            .NotEmpty().WithMessage("Danh sách nhận điều chuyển không được trống.")
+            .Must(items => items == null || items.Select(i => i.TransferDetailId).Distinct().Count() == items.Count)
+            .WithMessage("Danh sách nhận điều chuyển không được chứa dòng chi tiết trùng lặp.");
         RuleForEach(x => x.Items).ChildRules(item =>
         {
             item.RuleFor(i => i.TransferDetailId).GreaterThan(0);

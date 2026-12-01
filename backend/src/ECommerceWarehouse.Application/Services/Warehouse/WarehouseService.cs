@@ -53,12 +53,16 @@ public class WarehouseService : IWarehouseService
             }
         }
 
+        var resolvedGeo = VietnamGeoHelper.ResolveProvince(request.Province) ?? VietnamGeoHelper.ResolveProvince(request.Address);
         var warehouse = new Warehouse
         {
             WarehouseName = request.WarehouseName.Trim(),
             WarehouseType = request.WarehouseType,
             OwnerSellerId = request.WarehouseType == WarehouseTypes.Seller ? request.OwnerSellerId : null,
             Address = request.Address.Trim(),
+            Province = !string.IsNullOrWhiteSpace(request.Province) ? request.Province.Trim() : resolvedGeo?.CanonicalName,
+            Latitude = request.Latitude ?? (resolvedGeo != null ? (decimal)resolvedGeo.Latitude : null),
+            Longitude = request.Longitude ?? (resolvedGeo != null ? (decimal)resolvedGeo.Longitude : null),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -73,6 +77,9 @@ public class WarehouseService : IWarehouseService
             WarehouseType = warehouse.WarehouseType,
             OwnerSellerId = warehouse.OwnerSellerId,
             Address = warehouse.Address,
+            Province = warehouse.Province,
+            Latitude = warehouse.Latitude,
+            Longitude = warehouse.Longitude,
             IsActive = warehouse.IsActive,
             LocationCount = 0,
             CreatedAt = warehouse.CreatedAt,
@@ -184,6 +191,14 @@ public class WarehouseService : IWarehouseService
     {
         var warehouse = await _warehouseRepository.GetByIdAsync(warehouseId, cancellationToken)
             ?? throw new NotFoundException("Warehouse", warehouseId);
+
+        if (!isActive && await _warehouseRepository.WarehouseHasStockOrActiveReservationsAsync(warehouseId, cancellationToken))
+        {
+            throw new BusinessException(
+                ErrorCodes.BusinessRuleViolation,
+                "Không thể tắt kho khi vẫn còn hàng tồn kho hoặc đơn hàng đang giữ chỗ.",
+                409);
+        }
 
         warehouse.IsActive = isActive;
         warehouse.UpdatedAt = DateTime.UtcNow;

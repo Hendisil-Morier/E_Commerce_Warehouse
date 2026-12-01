@@ -13,6 +13,7 @@ import {
   usePublicProducts,
 } from "@/features/catalog/hooks/usePublicCatalog";
 import type { PublicProductQuery } from "@/types/catalog";
+import { trackSearchQuery } from "@/utils/behaviorTracker";
 
 function parsePositiveNumber(value: string | null): number | "" {
   if (!value) return "";
@@ -57,6 +58,13 @@ export const PublicProductsPage: React.FC = () => {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [localQ, searchParams, setSearchParams, urlQ]);
+
+  useEffect(() => {
+    const trimmed = urlQ.trim();
+    if (trimmed.length >= 2) {
+      trackSearchQuery(trimmed);
+    }
+  }, [urlQ]);
 
   const isPriceRangeInvalid =
     minPrice !== "" && maxPrice !== "" && maxPrice < minPrice;
@@ -307,6 +315,7 @@ export const PublicProductsPage: React.FC = () => {
                 value={sort}
                 onChange={(e) => updateParams({ sort: e.target.value })}
               >
+                <option value="personalized">Phù hợp với bạn (AI)</option>
                 <option value="-createdAt">Mới nhất</option>
                 <option value="price">Giá thấp đến cao</option>
                 <option value="-price">Giá cao đến thấp</option>

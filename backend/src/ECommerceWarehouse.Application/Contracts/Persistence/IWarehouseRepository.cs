@@ -8,6 +8,7 @@ public interface IWarehouseRepository
 {
     Task<PagedResult<WarehouseDto>> GetPagedAsync(WarehouseQueryDto query, CancellationToken cancellationToken = default);
     Task<Warehouse?> GetByIdAsync(long warehouseId, CancellationToken cancellationToken = default);
+    Task<bool> WarehouseHasStockOrActiveReservationsAsync(long warehouseId, CancellationToken cancellationToken = default);
     Task<bool> SellerExistsAsync(long sellerId, CancellationToken cancellationToken = default);
     Task AddWarehouseAsync(Warehouse warehouse, CancellationToken cancellationToken = default);
     Task<List<WarehouseLocationDto>> GetLocationsAsync(long warehouseId, CancellationToken cancellationToken = default);

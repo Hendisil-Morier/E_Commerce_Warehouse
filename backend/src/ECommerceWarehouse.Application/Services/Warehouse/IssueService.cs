@@ -63,52 +63,61 @@ public class IssueService : IIssueService
     public async Task<IssueDto> ApproveAsync(long issueId, CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status != IssueStatuses.Draft)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt phiếu xuất ở trạng thái Draft (hiện tại: '{issue.Status}').",
+                    409);
+            }
+
+            EnsureLinkedOrderNotCancelled(issue);
+
+            if (issue.CreatedBy == userId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.SelfApprovalNotAllowed,
+                    "Người tạo phiếu xuất không được tự duyệt chính phiếu đó.",
+                    409);
+            }
+
+            issue.Status = IssueStatuses.Approved;
+            issue.ApprovedBy = userId;
+            issue.ApprovedAt = DateTime.UtcNow;
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
             ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status != IssueStatuses.Draft)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt phiếu xuất ở trạng thái Draft (hiện tại: '{issue.Status}').",
-                409);
-        }
-
-        if (issue.CreatedBy == userId)
-        {
-            throw new BusinessException(
-                ErrorCodes.SelfApprovalNotAllowed,
-                "Người tạo phiếu xuất không được tự duyệt chính phiếu đó.",
-                409);
-        }
-
-        issue.Status = IssueStatuses.Approved;
-        issue.ApprovedBy = userId;
-        issue.ApprovedAt = DateTime.UtcNow;
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
     }
 
     public async Task<IssueDto> StartPickingAsync(long issueId, CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status != IssueStatuses.Approved)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể bắt đầu soạn hàng từ trạng thái Approved (hiện tại: '{issue.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status != IssueStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể bắt đầu soạn hàng từ trạng thái Approved (hiện tại: '{issue.Status}').",
+                    409);
+            }
+
+            EnsureLinkedOrderNotCancelled(issue);
+
             issue.Status = IssueStatuses.Picking;
 
             if (issue.SellerOrder != null && issue.SellerOrder.Status == SellerOrderStatuses.Confirmed)
@@ -141,8 +150,8 @@ public class IssueService : IIssueService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
+            ?? throw new NotFoundException("InventoryIssue", issueId);
     }
 
     public async Task<IssueDto> ScanLineAsync(
@@ -154,73 +163,81 @@ public class IssueService : IIssueService
         await _scanValidator.ValidateAndThrowAsync(request, cancellationToken);
         RequireCurrentUserId();
 
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status != IssueStatuses.Picking)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ được quét mã lấy hàng khi phiếu xuất đang ở trạng thái Picking (hiện tại: '{issue.Status}').",
+                    409);
+            }
+
+            EnsureLinkedOrderNotCancelled(issue);
+
+            var line = issue.Details.FirstOrDefault(d => d.IssueDetailId == lineId)
+                ?? throw new NotFoundException("IssueDetail", lineId);
+
+            var code = request.Code.Trim();
+            var matchesSku = string.Equals(line.Variant.SKU, code, StringComparison.OrdinalIgnoreCase);
+            var matchesBarcode = !string.IsNullOrWhiteSpace(line.Variant.Barcode) &&
+                                 string.Equals(line.Variant.Barcode, code, StringComparison.OrdinalIgnoreCase);
+
+            if (!matchesSku && !matchesBarcode)
+            {
+                throw new BusinessException(
+                    ErrorCodes.ValidationError,
+                    $"Mã quét '{code}' không khớp với SKU ({line.Variant.SKU}) hoặc Barcode của dòng hàng.",
+                    400);
+            }
+
+            if (line.PickedQuantity + request.Quantity > line.Quantity)
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    $"Số lượng quét vượt quá yêu cầu (đã lấy: {line.PickedQuantity}, cần: {line.Quantity}).",
+                    409);
+            }
+
+            line.PickedQuantity += request.Quantity;
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
             ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status != IssueStatuses.Picking)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ được quét mã lấy hàng khi phiếu xuất đang ở trạng thái Picking (hiện tại: '{issue.Status}').",
-                409);
-        }
-
-        var line = issue.Details.FirstOrDefault(d => d.IssueDetailId == lineId)
-            ?? throw new NotFoundException("IssueDetail", lineId);
-
-        var code = request.Code.Trim();
-        var matchesSku = string.Equals(line.Variant.SKU, code, StringComparison.OrdinalIgnoreCase);
-        var matchesBarcode = !string.IsNullOrWhiteSpace(line.Variant.Barcode) &&
-                             string.Equals(line.Variant.Barcode, code, StringComparison.OrdinalIgnoreCase);
-
-        if (!matchesSku && !matchesBarcode)
-        {
-            throw new BusinessException(
-                ErrorCodes.ValidationError,
-                $"Mã quét '{code}' không khớp với SKU ({line.Variant.SKU}) hoặc Barcode của dòng hàng.",
-                400);
-        }
-
-        if (line.PickedQuantity + request.Quantity > line.Quantity)
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                $"Số lượng quét vượt quá yêu cầu (đã lấy: {line.PickedQuantity}, cần: {line.Quantity}).",
-                409);
-        }
-
-        line.PickedQuantity += request.Quantity;
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
     }
 
     public async Task<IssueDto> PackAsync(long issueId, CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status != IssueStatuses.Picking)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể đóng gói khi phiếu đang ở trạng thái Picking (hiện tại: '{issue.Status}').",
-                409);
-        }
-
-        if (issue.Details.Any(d => d.PickedQuantity < d.Quantity))
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                "Chưa lấy đủ số lượng cho tất cả các dòng hàng, không thể đóng gói.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status != IssueStatuses.Picking)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể đóng gói khi phiếu đang ở trạng thái Picking (hiện tại: '{issue.Status}').",
+                    409);
+            }
+
+            EnsureLinkedOrderNotCancelled(issue);
+
+            if (issue.Details.Any(d => d.PickedQuantity < d.Quantity))
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    "Chưa lấy đủ số lượng cho tất cả các dòng hàng, không thể đóng gói.",
+                    409);
+            }
+
             issue.Status = IssueStatuses.Packed;
 
             if (issue.SellerOrder != null &&
@@ -256,35 +273,50 @@ public class IssueService : IIssueService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
+            ?? throw new NotFoundException("InventoryIssue", issueId);
     }
 
     public async Task<IssueDto> DispatchAsync(long issueId, CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status != IssueStatuses.Packed)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xuất kho khi phiếu đang ở trạng thái Packed (hiện tại: '{issue.Status}').",
-                409);
-        }
-
-        if (IssueTypes.RequireApproval.Contains(issue.IssueType) && !issue.ApprovedBy.HasValue)
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                $"Phiếu xuất loại '{issue.IssueType}' bắt buộc phải có người duyệt trước khi xuất kho.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status != IssueStatuses.Packed)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xuất kho khi phiếu đang ở trạng thái Packed (hiện tại: '{issue.Status}').",
+                    409);
+            }
+
+            EnsureLinkedOrderNotCancelled(issue);
+
+            if (IssueTypes.RequireApproval.Contains(issue.IssueType) && !issue.ApprovedBy.HasValue)
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    $"Phiếu xuất loại '{issue.IssueType}' bắt buộc phải có người duyệt trước khi xuất kho.",
+                    409);
+            }
+
+            foreach (var detail in issue.Details)
+            {
+                if (detail.ReservationId.HasValue &&
+                    (detail.Reservation == null || detail.Reservation.Status != ReservationStatuses.Active))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        $"Giữ chỗ tồn kho #{detail.ReservationId.Value} không còn ở trạng thái Active (hiện tại: '{detail.Reservation?.Status ?? "null"}'), không thể xuất kho.",
+                        409);
+                }
+            }
+
             foreach (var detail in issue.Details)
             {
                 await _inventoryLedgerService.DispatchReservedStockAsync(
@@ -369,8 +401,8 @@ public class IssueService : IIssueService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
+            ?? throw new NotFoundException("InventoryIssue", issueId);
     }
 
     public async Task<IssueDto> CancelAsync(
@@ -385,21 +417,21 @@ public class IssueService : IIssueService
             throw new BusinessException(ErrorCodes.ValidationError, "Lý do hủy phiếu xuất không được để trống.", 400);
         }
 
-        var issue = await _issueRepository.GetByIdWithDetailsAsync(issueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issueId);
-
-        if (issue.Status is IssueStatuses.Dispatched or IssueStatuses.Cancelled)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy phiếu xuất ở trạng thái '{issue.Status}'.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var issue = await _issueRepository.GetByIdWithDetailsForUpdateAsync(issueId, ct)
+                ?? throw new NotFoundException("InventoryIssue", issueId);
+
+            if (issue.Status is IssueStatuses.Dispatched or IssueStatuses.Cancelled)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy phiếu xuất ở trạng thái '{issue.Status}'.",
+                    409);
+            }
+
             foreach (var detail in issue.Details)
             {
                 if (detail.Reservation != null && detail.Reservation.Status == ReservationStatuses.Active)
@@ -464,8 +496,22 @@ public class IssueService : IIssueService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _issueRepository.GetDtoByIdAsync(issue.IssueId, cancellationToken)
-            ?? throw new NotFoundException("InventoryIssue", issue.IssueId);
+        return await _issueRepository.GetDtoByIdAsync(issueId, cancellationToken)
+            ?? throw new NotFoundException("InventoryIssue", issueId);
+    }
+
+    private static void EnsureLinkedOrderNotCancelled(Domain.Entities.Warehouse.InventoryIssue issue)
+    {
+        if (issue.SellerOrder == null) return;
+
+        if (issue.SellerOrder.Status == SellerOrderStatuses.Cancelled ||
+            issue.SellerOrder.Order?.OrderStatus is OrderStatuses.Cancelled or OrderStatuses.Expired)
+        {
+            throw new BusinessException(
+                ErrorCodes.InvalidStatusTransition,
+                $"Đơn hàng liên kết với phiếu xuất '{issue.IssueCode}' đã bị hủy, không thể tiếp tục xử lý.",
+                409);
+        }
     }
 
     private long RequireCurrentUserId()

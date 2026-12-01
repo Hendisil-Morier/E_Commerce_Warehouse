@@ -16,3 +16,12 @@ public class PaymentDto
     public DateTime? PaidAt { get; set; }
     public DateTime CreatedAt { get; set; }
 }
+
+public class PaymentCallbackRequestDto
+{
+    public long OrderId { get; set; }
+    public long? PaymentId { get; set; }
+    public string TransactionCode { get; set; } = null!;
+    public bool Success { get; set; } = true;
+    public string? FailureReason { get; set; }
+}

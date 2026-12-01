@@ -99,6 +99,38 @@ public class InventoryIssueRepository : IInventoryIssueRepository
                 .ThenInclude(d => d.Reservation)
             .FirstOrDefaultAsync(i => i.IssueId == issueId, cancellationToken);
 
+    public async Task<InventoryIssue?> GetByIdWithDetailsForUpdateAsync(
+        long issueId,
+        CancellationToken cancellationToken = default)
+    {
+        var issue = await _context.InventoryIssues
+            .FromSqlInterpolated($"SELECT * FROM InventoryIssues WHERE IssueId = {issueId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (issue == null) return null;
+
+        await _context.Entry(issue)
+            .Collection(i => i.Details)
+            .Query()
+            .Include(d => d.Variant)
+            .Include(d => d.Reservation)
+            .LoadAsync(cancellationToken);
+
+        if (issue.SellerOrderId.HasValue)
+        {
+            await _context.Entry(issue)
+                .Reference(i => i.SellerOrder)
+                .Query()
+                .Include(so => so!.Order)
+                    .ThenInclude(o => o.SellerOrders)
+                .Include(so => so!.Order)
+                    .ThenInclude(o => o.Payments)
+                .LoadAsync(cancellationToken);
+        }
+
+        return issue;
+    }
+
     public async Task<IssueDto?> GetDtoByIdAsync(
         long issueId,
         CancellationToken cancellationToken = default)
@@ -163,6 +195,16 @@ public class InventoryIssueRepository : IInventoryIssueRepository
         => await _context.InventoryIssues
             .AsNoTracking()
             .AnyAsync(i => i.SellerOrderId == sellerOrderId && i.Status != "Cancelled", cancellationToken);
+
+    public async Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(
+        IReadOnlyCollection<long> sellerOrderIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (sellerOrderIds.Count == 0) return [];
+        return await _context.InventoryIssues
+            .Where(i => i.SellerOrderId.HasValue && sellerOrderIds.Contains(i.SellerOrderId.Value))
+            .ToListAsync(cancellationToken);
+    }
 
     public async Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default)
         => await _context.InventoryIssues.AddAsync(issue, cancellationToken);

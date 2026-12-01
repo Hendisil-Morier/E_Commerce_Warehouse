@@ -133,6 +133,12 @@ public class SellerService : ISellerService
         var seller = await _sellerRepository.GetByUserIdWithUserAsync(userId, cancellationToken)
             ?? throw new NotFoundException("Hồ sơ người bán không tồn tại.");
 
+        if (seller.Status != SellerStatus.Approved)
+        {
+            throw BusinessException.SellerNotApproved(
+                $"Hồ sơ người bán hiện đang ở trạng thái '{seller.Status}', chỉ người bán đã được duyệt (Approved) mới có thể cập nhật hồ sơ.");
+        }
+
         seller.BusinessName = request.BusinessName.Trim();
         seller.TaxCode = NormalizeOptionalText(request.TaxCode);
         seller.Description = NormalizeOptionalText(request.Description);

@@ -1,17 +1,20 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Eye, Lock, RotateCcw, ShoppingBag, Store, Truck } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
 import { InspectionDrawer } from "@/components/common/InspectionDrawer";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusTimeline } from "@/components/common/StatusTimeline";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { useOperationsStore } from "@/services/operationsStore";
-import { PAYMENT_METHOD_LABELS, type OrderStatus } from "@/types/operations";
+import { operationsApiService } from "@/services/operationsApi.service";
+import { PAYMENT_METHOD_LABELS, type OrderStatus, type PaymentMethod } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 const ORDER_STATUS_OPTIONS: Array<{ value: "ALL" | OrderStatus; label: string }> = [
@@ -27,44 +30,39 @@ const ORDER_STATUS_OPTIONS: Array<{ value: "ALL" | OrderStatus; label: string }>
 ];
 
 export const AdminOrdersPage: React.FC = () => {
-  const masterOrders = useOperationsStore((s) => s.masterOrders);
-  const sellerOrders = useOperationsStore((s) => s.sellerOrders);
-
   const [statusFilter, setStatusFilter] = useState<"ALL" | OrderStatus>("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return masterOrders.filter((o) => {
-      if (statusFilter !== "ALL" && o.orderStatus !== statusFilter) return false;
-      if (fromDate && o.createdAt.slice(0, 10) < fromDate) return false;
-      if (toDate && o.createdAt.slice(0, 10) > toDate) return false;
-      if (!q) return true;
-      return (
-        o.orderCode.toLowerCase().includes(q) ||
-        o.customerName.toLowerCase().includes(q) ||
-        o.recipientPhone.includes(q)
-      );
-    });
-  }, [masterOrders, statusFilter, fromDate, toDate, query]);
+  const ordersQuery = useQuery({
+    queryKey: ["admin", "orders", { statusFilter, fromDate, toDate, search: query.trim() }],
+    queryFn: () =>
+      operationsApiService.getAdminOrders({
+        status: statusFilter !== "ALL" ? statusFilter : undefined,
+        search: query.trim() || undefined,
+        from: fromDate ? `${fromDate}T00:00:00Z` : undefined,
+        to: toDate ? `${toDate}T23:59:59Z` : undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
 
-  const selected = masterOrders.find((o) => o.orderId === selectedId) ?? null;
-  const selectedSubOrders = useMemo(
-    () =>
-      selected
-        ? sellerOrders.filter((so) => selected.sellerOrderIds.includes(so.sellerOrderId))
-        : [],
-    [selected, sellerOrders]
-  );
+  const detailQuery = useQuery({
+    queryKey: ["admin", "order-detail", selectedId],
+    queryFn: () => operationsApiService.getAdminOrderById(selectedId!),
+    enabled: selectedId !== null && selectedId > 0,
+  });
+
+  const orders = ordersQuery.data?.items ?? [];
+  const selected = detailQuery.data ?? null;
 
   return (
     <section>
       <PageHeader
         title="Đơn hàng toàn sàn (A4)"
-        subtitle="Tra cứu toàn bộ đơn tổng (Orders) → các đơn con theo từng shop (SellerOrders) → dòng hàng, thanh toán và vận đơn để đối soát khiếu nại."
+        subtitle="Tra cứu toàn bộ đơn tổng (Orders) → các đơn con theo từng shop (SellerOrders) → dòng hàng, thanh toán và vận đơn trực tiếp từ MySQL."
         badge={
           <span className="ew-chip">
             <Lock size={12} aria-hidden="true" />
@@ -73,14 +71,12 @@ export const AdminOrdersPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/admin/orders · GET /api/v1/admin/orders/{id}" />
-
       <div className="ew-card ew-toolbar" style={{ marginBottom: "16px", flexWrap: "wrap" }}>
         <div className="ew-toolbar__search">
           <SearchInput
             value={query}
             onChange={setQuery}
-            placeholder="Tìm mã đơn tổng (ORD-...), tên khách hàng hoặc SĐT..."
+            placeholder="Tìm mã đơn tổng (ORD-...), tên người nhận hoặc SĐT..."
             ariaLabel="Tìm đơn hàng toàn sàn"
           />
         </div>
@@ -126,7 +122,20 @@ export const AdminOrdersPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {ordersQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : ordersQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(ordersQuery.error)}
+            onRetry={() => ordersQuery.refetch()}
+          />
+        </div>
+      ) : orders.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<ShoppingBag size={28} />}
@@ -141,8 +150,7 @@ export const AdminOrdersPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>Mã đơn tổng / Ngày đặt</th>
-                  <th>Khách hàng</th>
-                  <th className="ew-table__cell--center">Số đơn con</th>
+                  <th className="ew-table__cell--center">Số đơn con / SP</th>
                   <th className="ew-table__cell--right">Tổng tiền (TotalAmount)</th>
                   <th>Thanh toán</th>
                   <th>Trạng thái đơn</th>
@@ -150,7 +158,7 @@ export const AdminOrdersPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((ord) => (
+                {orders.map((ord) => (
                   <tr key={ord.orderId}>
                     <td>
                       <div className="ks-tabular" style={{ fontWeight: 800, color: "var(--color-dark)" }}>
@@ -160,21 +168,15 @@ export const AdminOrdersPage: React.FC = () => {
                         {formatDate(ord.createdAt)}
                       </div>
                     </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{ord.customerName}</div>
-                      <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                        {ord.recipientPhone} · {ord.shippingProvince}
-                      </div>
-                    </td>
                     <td className="ew-table__cell--center ks-tabular">
-                      {ord.sellerOrderIds.length} shop
+                      {ord.sellerOrderCount} shop · {ord.totalItemCount} SP
                     </td>
                     <td className="ew-table__cell--right ks-tabular" style={{ fontWeight: 800, color: "var(--color-dark)" }}>
                       {formatCurrency(ord.totalAmount)}
                     </td>
                     <td>
                       <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                        {PAYMENT_METHOD_LABELS[ord.paymentMethod]}
+                        {PAYMENT_METHOD_LABELS[ord.paymentMethod as PaymentMethod] ?? ord.paymentMethod}
                       </div>
                       <div style={{ marginTop: "3px" }}>
                         <StatusBadge status={ord.paymentStatus} />
@@ -201,20 +203,26 @@ export const AdminOrdersPage: React.FC = () => {
         </div>
       )}
 
-      {/* Drawer đa tầng: Đơn tổng → Đơn con → Dòng hàng + Thanh toán + Vận đơn + Timeline */}
       <InspectionDrawer
-        isOpen={Boolean(selected)}
-        title={selected ? `Đơn tổng ${selected.orderCode}` : ""}
-        subtitle={selected ? `${selected.customerName} · Đặt lúc ${formatDate(selected.createdAt)}` : undefined}
+        isOpen={selectedId !== null}
+        title={selected ? `Đơn tổng ${selected.orderCode}` : `Đơn hàng #${selectedId ?? ""}`}
+        subtitle={selected ? `${selected.recipientName} (${selected.recipientPhone}) · ${formatDate(selected.createdAt)}` : undefined}
         headerBadge={
           selected ? <StatusBadge status={selected.orderStatus} domain="order" size="md" /> : undefined
         }
         onClose={() => setSelectedId(null)}
       >
-        {selected && (
+        {detailQuery.isLoading ? (
+          <Skeleton lines={6} height={22} />
+        ) : detailQuery.isError ? (
+          <ErrorState
+            message={getErrorMessage(detailQuery.error)}
+            onRetry={() => detailQuery.refetch()}
+          />
+        ) : selected ? (
           <>
             <div className="ew-drawer__section">
-              <span className="ew-drawer__section-title">Tổng hợp tài chính (Orders · Công thức chuẩn DB)</span>
+              <span className="ew-drawer__section-title">Tổng hợp tài chính (Orders)</span>
               <div className="ew-info-list ks-tabular">
                 <div className="ew-info-row">
                   <span className="ew-info-key">Tiền hàng (Subtotal)</span>
@@ -234,21 +242,26 @@ export const AdminOrdersPage: React.FC = () => {
                     {formatCurrency(selected.totalAmount)}
                   </strong>
                 </div>
-                <div className="ew-info-row">
-                  <span className="ew-info-key">Thanh toán</span>
-                  <span className="ew-info-val">
-                    {PAYMENT_METHOD_LABELS[selected.paymentMethod]}
-                    {selected.transactionCode ? ` (${selected.transactionCode})` : ""}
-                  </span>
-                </div>
+                {selected.payments[0] && (
+                  <div className="ew-info-row">
+                    <span className="ew-info-key">Thanh toán</span>
+                    <span className="ew-info-val">
+                      {PAYMENT_METHOD_LABELS[selected.payments[0].paymentMethod as PaymentMethod] ??
+                        selected.payments[0].paymentMethod}
+                      {selected.payments[0].transactionCode
+                        ? ` (${selected.payments[0].transactionCode})`
+                        : ""}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="ew-drawer__section">
               <span className="ew-drawer__section-title">
-                Đơn con tách theo Seller ({selectedSubOrders.length})
+                Đơn con tách theo Seller ({selected.sellerOrders.length})
               </span>
-              {selectedSubOrders.map((so) => (
+              {selected.sellerOrders.map((so) => (
                 <div
                   key={so.sellerOrderId}
                   className="ew-card"
@@ -257,8 +270,8 @@ export const AdminOrdersPage: React.FC = () => {
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
                       <Store size={14} color="var(--color-primary)" aria-hidden="true" />
-                      <span className="ks-tabular">{so.sellerOrderCode}</span>
-                      <span>· {so.shopName}</span>
+                      <span className="ks-tabular">#SO-{so.sellerOrderId}</span>
+                      <span>· {so.sellerBusinessName}</span>
                     </div>
                     <StatusBadge status={so.status} domain="sellerOrder" />
                   </div>
@@ -267,10 +280,10 @@ export const AdminOrdersPage: React.FC = () => {
                     <div key={it.orderItemId} className="ew-line-item" style={{ padding: "8px 10px" }}>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: "0.84rem" }}>
-                          {it.productNameSnapshot}
+                          {it.productName}
                         </div>
                         <div className="ks-tabular" style={{ fontSize: "0.74rem", color: "var(--color-muted)" }}>
-                          SKU: {it.skuSnapshot} · x{it.quantity}
+                          SKU: {it.sku} · x{it.quantity}
                         </div>
                       </div>
                       <strong className="ks-tabular" style={{ fontSize: "0.84rem" }}>
@@ -282,7 +295,8 @@ export const AdminOrdersPage: React.FC = () => {
                   {so.shipment && (
                     <div className="ew-notice ew-notice--info" style={{ padding: "8px 10px", fontSize: "0.78rem" }}>
                       <Truck size={13} style={{ display: "inline", marginRight: "5px" }} aria-hidden="true" />
-                      <strong>{so.shipment.carrierName}</strong> · {so.shipment.trackingNumber} ({so.shipment.shippingStatus})
+                      <strong>{so.shipment.carrierName ?? so.shipment.carrierCode}</strong> ·{" "}
+                      {so.shipment.trackingNumber} ({so.shipment.shippingStatus})
                     </div>
                   )}
                 </div>
@@ -291,10 +305,18 @@ export const AdminOrdersPage: React.FC = () => {
 
             <div className="ew-drawer__section">
               <span className="ew-drawer__section-title">Lịch sử trạng thái đơn tổng</span>
-              <StatusTimeline items={selected.statusHistory} domain="order" />
+              <StatusTimeline
+                items={selected.statusHistories.map((h) => ({
+                  id: h.historyId,
+                  status: h.toStatus,
+                  changedAt: h.createdAt,
+                  reason: h.reason,
+                }))}
+                domain="order"
+              />
             </div>
           </>
-        )}
+        ) : null}
       </InspectionDrawer>
     </section>
   );

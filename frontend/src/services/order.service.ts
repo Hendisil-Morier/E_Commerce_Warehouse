@@ -13,7 +13,50 @@ import type {
   PaymentDto,
 } from "@/types/order";
 
+export interface ShippingQuoteApiDto {
+  sellerId: number;
+  sellerBusinessName: string;
+  warehouseId: number;
+  warehouseName: string;
+  warehouseProvince: string | null;
+  zoneType: string;
+  zoneName: string;
+  distanceKm: number;
+  totalWeightGrams: number;
+  subtotal: number;
+  shippingFee: number;
+  isFreeShip: boolean;
+  estimatedDaysMin: number;
+  estimatedDaysMax: number;
+}
+
+export interface CheckoutPreviewRequestPayload {
+  addressId: number;
+  cartItemIds?: number[];
+  platformVoucherCode?: string;
+  shopVoucherCodes?: Record<number, string>;
+}
+
+export interface CheckoutPreviewResponseDto {
+  subtotal: number;
+  totalShippingFee: number;
+  platformDiscountAmount: number;
+  shopDiscountAmount: number;
+  totalDiscountAmount: number;
+  totalAmount: number;
+  sellerQuotes: ShippingQuoteApiDto[];
+}
+
 export const orderService = {
+  async previewCheckout(
+    payload: CheckoutPreviewRequestPayload
+  ): Promise<CheckoutPreviewResponseDto> {
+    const response = await axiosClient.post<CheckoutPreviewResponseDto>(
+      "/api/v1/orders/checkout-preview",
+      payload
+    );
+    return response.data;
+  },
   async checkout(
     payload: CheckoutRequest,
     idempotencyKey?: string
@@ -105,4 +148,41 @@ export const orderService = {
     );
     return response.data;
   },
+
+  async createVnPayUrl(orderId: number): Promise<{
+    orderId: number;
+    orderCode: string;
+    amount: number;
+    paymentUrl: string;
+  }> {
+    const response = await axiosClient.post<{
+      orderId: number;
+      orderCode: string;
+      amount: number;
+      paymentUrl: string;
+    }>(`/api/v1/payments/vnpay/create-url/${orderId}`);
+    return response.data;
+  },
+
+  async getSePayQr(orderId: number): Promise<SePayQrInfoDto> {
+    const response = await axiosClient.get<SePayQrInfoDto>(
+      `/api/v1/payments/sepay/qr/${orderId}`
+    );
+    return response.data;
+  },
 };
+
+export interface SePayQrInfoDto {
+  orderId: number;
+  orderCode: string;
+  amount: number;
+  bankCode: string;
+  accountNumber: string;
+  accountName: string;
+  transferContent: string;
+  qrImageUrl: string;
+  paymentStatus: string;
+  orderStatus: string;
+  isPaid: boolean;
+  expiresAt?: string | null;
+}

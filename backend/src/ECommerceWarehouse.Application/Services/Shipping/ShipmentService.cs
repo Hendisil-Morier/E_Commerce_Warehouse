@@ -63,12 +63,12 @@ public class ShipmentService : IShipmentService
         var name = request.CarrierName?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(name))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "MÃ£ vÃ  tÃªn Ä‘Æ¡n vá»‹ váº­n chuyá»ƒn khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Mã và tên đơn vị vận chuyển không được để trống.", 400);
         }
 
         if (await _shipmentRepository.CarrierCodeExistsAsync(code, null, cancellationToken))
         {
-            throw new BusinessException(ErrorCodes.BusinessRuleViolation, $"MÃ£ Ä‘Æ¡n vá»‹ váº­n chuyá»ƒn '{code}' Ä‘Ã£ tá»“n táº¡i.", 409);
+            throw new BusinessException(ErrorCodes.BusinessRuleViolation, $"Mã đơn vị vận chuyển '{code}' đã tồn tại.", 409);
         }
 
         var carrier = new Domain.Entities.Review.Carrier
@@ -95,7 +95,7 @@ public class ShipmentService : IShipmentService
         var name = request.CarrierName?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(name))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "MÃ£ vÃ  tÃªn Ä‘Æ¡n vá»‹ váº­n chuyá»ƒn khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Mã và tên đơn vị vận chuyển không được để trống.", 400);
         }
 
         var carrier = await _shipmentRepository.GetCarrierByIdForUpdateAsync(carrierId, cancellationToken)
@@ -103,7 +103,7 @@ public class ShipmentService : IShipmentService
 
         if (await _shipmentRepository.CarrierCodeExistsAsync(code, carrierId, cancellationToken))
         {
-            throw new BusinessException(ErrorCodes.BusinessRuleViolation, $"MÃ£ Ä‘Æ¡n vá»‹ váº­n chuyá»ƒn '{code}' Ä‘Ã£ tá»“n táº¡i.", 409);
+            throw new BusinessException(ErrorCodes.BusinessRuleViolation, $"Mã đơn vị vận chuyển '{code}' đã tồn tại.", 409);
         }
 
         carrier.CarrierCode = code;
@@ -161,7 +161,17 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"Chá»‰ cÃ³ thá»ƒ táº¡o váº­n Ä‘Æ¡n khi Ä‘Æ¡n con á»Ÿ tráº¡ng thÃ¡i ReadyToShip hoáº·c Shipped (hiá»‡n táº¡i: '{sellerOrder.Status}').",
+                $"Chỉ có thể tạo vận đơn khi đơn con ở trạng thái ReadyToShip hoặc Shipped (hiện tại: '{sellerOrder.Status}').",
+                409);
+        }
+
+        if (sellerOrder.Shipments.Any(s =>
+            s.ShippingStatus != ShippingStatuses.Failed &&
+            s.ShippingStatus != ShippingStatuses.Returned))
+        {
+            throw new BusinessException(
+                ErrorCodes.BusinessRuleViolation,
+                $"Đơn con #{sellerOrder.SellerOrderId} đã có vận đơn đang hoạt động, không thể tạo trùng vận đơn mới.",
                 409);
         }
 
@@ -172,7 +182,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.BusinessRuleViolation,
-                $"HÃ£ng váº­n chuyá»ƒn '{carrier.CarrierName}' hiá»‡n Ä‘ang ngá»«ng hoáº¡t Ä‘á»™ng.",
+                $"Hãng vận chuyển '{carrier.CarrierName}' hiện đang ngừng hoạt động.",
                 409);
         }
 
@@ -181,7 +191,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.ConcurrencyConflict,
-                $"MÃ£ váº­n Ä‘Æ¡n '{trackingNumber}' Ä‘Ã£ tá»“n táº¡i á»Ÿ hÃ£ng {carrier.CarrierName}.",
+                $"Mã vận đơn '{trackingNumber}' đã tồn tại ở hãng {carrier.CarrierName}.",
                 409);
         }
 
@@ -212,8 +222,8 @@ public class ShipmentService : IShipmentService
                 new()
                 {
                     Milestone = "Preparing",
-                    Title = "ÄÆ¡n hÃ ng Ä‘Ã£ Ä‘Æ°á»£c táº¡o váº­n Ä‘Æ¡n vÃ  Ä‘ang chuáº©n bá»‹ bÃ n giao",
-                    Description = $"ÄVVC: {carrier.CarrierName} Â· MÃ£ váº­n Ä‘Æ¡n: {trackingNumber}",
+                    Title = "Đơn hàng đã được tạo vận đơn và đang chuẩn bị bàn giao",
+                    Description = $"ĐVVC: {carrier.CarrierName} · Mã vận đơn: {trackingNumber}",
                     LocationName = sellerOrder.Warehouse?.WarehouseName,
                     Latitude = sellerOrder.Warehouse?.Latitude,
                     Longitude = sellerOrder.Warehouse?.Longitude,
@@ -260,7 +270,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"KhÃ´ng thá»ƒ chuyá»ƒn tráº¡ng thÃ¡i váº­n Ä‘Æ¡n tá»« '{current}' sang '{next}'.",
+                $"Không thể chuyển trạng thái vận đơn từ '{current}' sang '{next}'.",
                 409);
         }
 
@@ -282,8 +292,8 @@ public class ShipmentService : IShipmentService
                 await _trackingEventWriter.WriteShipmentEventAsync(
                     shipment.ShipmentId,
                     "PickedUp",
-                    "ÄÆ¡n vá»‹ váº­n chuyá»ƒn Ä‘Ã£ láº¥y hÃ ng thÃ nh cÃ´ng",
-                    $"BÆ°u tÃ¡ {shipment.Carrier?.CarrierName ?? "Ä‘á»‘i tÃ¡c"} Ä‘Ã£ nháº­n kiá»‡n hÃ ng {shipment.TrackingNumber}",
+                    "Đơn vị vận chuyển đã lấy hàng thành công",
+                    $"Bưu tá {shipment.Carrier?.CarrierName ?? "đối tác"} đã nhận kiện hàng {shipment.TrackingNumber}",
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
@@ -304,8 +314,8 @@ public class ShipmentService : IShipmentService
                 await _trackingEventWriter.WriteShipmentEventAsync(
                     shipment.ShipmentId,
                     "OutForDelivery",
-                    "ÄÆ¡n hÃ ng Ä‘ang trÃªn Ä‘Æ°á»ng giao tá»›i báº¡n",
-                    $"Kiá»‡n hÃ ng {shipment.TrackingNumber} Ä‘ang Ä‘Æ°á»£c váº­n chuyá»ƒn",
+                    "Đơn hàng đang trên đường giao tới bạn",
+                    $"Kiện hàng {shipment.TrackingNumber} đang được vận chuyển",
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
@@ -326,8 +336,8 @@ public class ShipmentService : IShipmentService
                 await _trackingEventWriter.WriteShipmentEventAsync(
                     shipment.ShipmentId,
                     "Delivered",
-                    "Giao hÃ ng thÃ nh cÃ´ng",
-                    $"Kiá»‡n hÃ ng {shipment.TrackingNumber} Ä‘Ã£ giao tá»›i ngÆ°á»i nháº­n",
+                    "Giao hàng thành công",
+                    $"Kiện hàng {shipment.TrackingNumber} đã giao tới người nhận",
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
@@ -335,12 +345,23 @@ public class ShipmentService : IShipmentService
                 shipment.SellerOrder.Status = SellerOrderStatuses.Delivered;
                 shipment.SellerOrder.UpdatedAt = now;
 
+                if (shipment.SellerOrder.Order.Payments != null)
+                {
+                    foreach (var codPayment in shipment.SellerOrder.Order.Payments
+                        .Where(p => p.PaymentMethod == PaymentMethods.COD && p.PaymentStatus == PaymentStatuses.Pending))
+                    {
+                        codPayment.PaymentStatus = PaymentStatuses.Paid;
+                        codPayment.PaidAt = now;
+                        codPayment.UpdatedAt = now;
+                    }
+                }
+
                 await _trackingEventWriter.WriteOrderStatusEventAsync(
                     shipment.SellerOrder.OrderId,
                     shipment.SellerOrder.SellerOrderId,
                     prevSo,
                     SellerOrderStatuses.Delivered,
-                    $"Giao hÃ ng thÃ nh cÃ´ng ({shipment.TrackingNumber})",
+                    $"Giao hàng thành công ({shipment.TrackingNumber})",
                     userId,
                     now,
                     ct);
@@ -357,7 +378,7 @@ public class ShipmentService : IShipmentService
                         null,
                         prevOrder,
                         nextOrderStatus,
-                        "Äá»“ng bá»™ khi váº­n Ä‘Æ¡n giao thÃ nh cÃ´ng",
+                        "Đồng bộ khi vận đơn giao thành công",
                         userId,
                         now,
                         ct);
@@ -370,8 +391,8 @@ public class ShipmentService : IShipmentService
                 await _trackingEventWriter.WriteShipmentEventAsync(
                     shipment.ShipmentId,
                     "Failed",
-                    "Giao hÃ ng khÃ´ng thÃ nh cÃ´ng",
-                    shipment.FailedReason ?? "KhÃ´ng liÃªn há»‡ Ä‘Æ°á»£c ngÆ°á»i nháº­n",
+                    "Giao hàng không thành công",
+                    shipment.FailedReason ?? "Không liên hệ được người nhận",
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
@@ -384,7 +405,7 @@ public class ShipmentService : IShipmentService
                     shipment.SellerOrder.SellerOrderId,
                     prevSo,
                     SellerOrderStatuses.DeliveryFailed,
-                    shipment.FailedReason ?? "Giao hÃ ng tháº¥t báº¡i",
+                    shipment.FailedReason ?? "Giao hàng thất bại",
                     userId,
                     now,
                     ct);
@@ -394,8 +415,8 @@ public class ShipmentService : IShipmentService
                 await _trackingEventWriter.WriteShipmentEventAsync(
                     shipment.ShipmentId,
                     "Returned",
-                    "ÄÆ¡n hÃ ng Ä‘ang Ä‘Æ°á»£c hoÃ n vá» kho",
-                    $"Kiá»‡n hÃ ng {shipment.TrackingNumber} Ä‘Ã£ hoÃ n vá» kho xá»­ lÃ½",
+                    "Đơn hàng đang được hoàn về kho",
+                    $"Kiện hàng {shipment.TrackingNumber} đã hoàn về kho xử lý",
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
@@ -403,28 +424,33 @@ public class ShipmentService : IShipmentService
                 {
                     var returnLocationId = await _shipmentRepository.GetReturnLocationIdAsync(
                         shipment.SellerOrder.WarehouseId.Value, ct);
-                    if (returnLocationId.HasValue)
+                    if (!returnLocationId.HasValue)
                     {
-                        var receipt = new Domain.Entities.Warehouse.InventoryReceipt
+                        throw new BusinessException(
+                            ErrorCodes.InvalidLocation,
+                            $"Kho #{shipment.SellerOrder.WarehouseId.Value} chưa có vị trí khu hàng hoàn (Returns) đang hoạt động để lập phiếu nhập hoàn.",
+                            409);
+                    }
+
+                    var receipt = new Domain.Entities.Warehouse.InventoryReceipt
+                    {
+                        WarehouseId = shipment.SellerOrder.WarehouseId.Value,
+                        ReceiptCode = $"PNK-RET-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
+                        ReceiptType = ReceiptTypes.CustomerReturn,
+                        Status = ReceiptStatuses.Draft,
+                        SenderSellerId = shipment.SellerOrder.SellerId,
+                        CreatedBy = userId,
+                        CreatedAt = now,
+                        Note = $"Nhập hoàn từ vận đơn {shipment.TrackingNumber} giao thất bại",
+                        Details = shipment.SellerOrder.Items.Select(item => new Domain.Entities.Warehouse.ReceiptDetail
                         {
                             WarehouseId = shipment.SellerOrder.WarehouseId.Value,
-                            ReceiptCode = $"PNK-RET-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
-                            ReceiptType = ReceiptTypes.CustomerReturn,
-                            Status = ReceiptStatuses.Draft,
-                            SenderSellerId = shipment.SellerOrder.SellerId,
-                            CreatedBy = userId,
-                            CreatedAt = now,
-                            Note = $"Nháº­p hoÃ n tá»« váº­n Ä‘Æ¡n {shipment.TrackingNumber} giao tháº¥t báº¡i",
-                            Details = shipment.SellerOrder.Items.Select(item => new Domain.Entities.Warehouse.ReceiptDetail
-                            {
-                                WarehouseId = shipment.SellerOrder.WarehouseId.Value,
-                                LocationId = returnLocationId.Value,
-                                VariantId = item.VariantId,
-                                Quantity = item.Quantity
-                            }).ToList()
-                        };
-                        await _shipmentRepository.AddReturnReceiptAsync(receipt, ct);
-                    }
+                            LocationId = returnLocationId.Value,
+                            VariantId = item.VariantId,
+                            Quantity = item.Quantity
+                        }).ToList()
+                    };
+                    await _shipmentRepository.AddReturnReceiptAsync(receipt, ct);
                 }
 
                 var prevSo = shipment.SellerOrder.Status;
@@ -436,7 +462,7 @@ public class ShipmentService : IShipmentService
                     shipment.SellerOrder.SellerOrderId,
                     prevSo,
                     SellerOrderStatuses.Returned,
-                    $"HÃ ng hoÃ n ({shipment.TrackingNumber}) Ä‘Ã£ vá» kho chá» kiá»ƒm tra nháº­p kho",
+                    $"Hàng hoàn ({shipment.TrackingNumber}) đã về kho chờ kiểm tra nhập kho",
                     userId,
                     now,
                     ct);
@@ -453,22 +479,22 @@ public class ShipmentService : IShipmentService
                         null,
                         prevOrder,
                         nextOrderStatus,
-                        "Äá»“ng bá»™ khi váº­n Ä‘Æ¡n hoÃ n vá» kho",
+                        "Đồng bộ khi vận đơn hoàn về kho",
                         userId,
                         now,
                         ct);
                 }
-            }
 
-            if (_notificationService != null)
-            {
-                await _notificationService.CreateForRolesAsync(
-                    [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
-                    NotificationTypes.WarehouseReturnToInspect,
-                    $"Hàng hoàn {shipment.TrackingNumber} cần kiểm tra",
-                    $"Vận đơn {shipment.TrackingNumber} đã hoàn về kho, vui lòng kiểm tra phiếu nhập hoàn.",
-                    "/warehouse/returns",
-                    ct);
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                        NotificationTypes.WarehouseReturnToInspect,
+                        $"Hàng hoàn {shipment.TrackingNumber} cần kiểm tra",
+                        $"Vận đơn {shipment.TrackingNumber} đã hoàn về kho, vui lòng kiểm tra phiếu nhập hoàn.",
+                        "/warehouse/returns",
+                        ct);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -489,7 +515,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.ValidationError,
-                "Vui lÃ²ng nháº­p lÃ½ do giao hÃ ng tháº¥t báº¡i.",
+                "Vui lòng nhập lý do giao hàng thất bại.",
                 400);
         }
 
@@ -501,7 +527,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"Chá»‰ cÃ³ thá»ƒ Ä‘Ã¡nh dáº¥u giao tháº¥t báº¡i khi váº­n Ä‘Æ¡n Ä‘ang á»Ÿ tráº¡ng thÃ¡i PickedUp hoáº·c InTransit (hiá»‡n táº¡i: '{shipment.ShippingStatus}').",
+                $"Chỉ có thể đánh dấu giao thất bại khi vận đơn đang ở trạng thái PickedUp hoặc InTransit (hiện tại: '{shipment.ShippingStatus}').",
                 409);
         }
 
@@ -516,7 +542,7 @@ public class ShipmentService : IShipmentService
             await _trackingEventWriter.WriteShipmentEventAsync(
                 shipment.ShipmentId,
                 "Failed",
-                $"Giao hÃ ng khÃ´ng thÃ nh cÃ´ng (Láº§n {shipment.DeliveryAttempts})",
+                $"Giao hàng không thành công (Lần {shipment.DeliveryAttempts})",
                 reason,
                 createdByUserId: userId,
                 eventTime: now,
@@ -567,7 +593,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"Chá»‰ cÃ³ thá»ƒ giao láº¡i khi váº­n Ä‘Æ¡n Ä‘ang á»Ÿ tráº¡ng thÃ¡i Failed (hiá»‡n táº¡i: '{shipment.ShippingStatus}').",
+                $"Chỉ có thể giao lại khi vận đơn đang ở trạng thái Failed (hiện tại: '{shipment.ShippingStatus}').",
                 409);
         }
 
@@ -579,7 +605,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"Váº­n Ä‘Æ¡n Ä‘Ã£ giao tháº¥t báº¡i {shipment.DeliveryAttempts}/{maxAttempts} láº§n, vui lÃ²ng chuyá»ƒn sang hoÃ n hÃ ng (/return).",
+                $"Vận đơn đã giao thất bại {shipment.DeliveryAttempts}/{maxAttempts} lần, vui lòng chuyển sang hoàn hàng (/return).",
                 409);
         }
 
@@ -592,8 +618,8 @@ public class ShipmentService : IShipmentService
             await _trackingEventWriter.WriteShipmentEventAsync(
                 shipment.ShipmentId,
                 "OutForDelivery",
-                $"Äang giao láº¡i (Láº§n {shipment.DeliveryAttempts + 1})",
-                $"BÆ°u tÃ¡ Ä‘ang giao láº¡i kiá»‡n hÃ ng {shipment.TrackingNumber}",
+                $"Đang giao lại (Lần {shipment.DeliveryAttempts + 1})",
+                $"Bưu tá đang giao lại kiện hàng {shipment.TrackingNumber}",
                 createdByUserId: userId,
                 eventTime: now,
                 cancellationToken: ct);
@@ -607,7 +633,7 @@ public class ShipmentService : IShipmentService
                 shipment.SellerOrder.SellerOrderId,
                 prevSo,
                 SellerOrderStatuses.Shipped,
-                $"Äang giao láº¡i váº­n Ä‘Æ¡n {shipment.TrackingNumber} (láº§n {shipment.DeliveryAttempts + 1})",
+                $"Đang giao lại vận đơn {shipment.TrackingNumber} (lần {shipment.DeliveryAttempts + 1})",
                 userId,
                 now,
                 ct);
@@ -644,12 +670,12 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"Chá»‰ cÃ³ thá»ƒ hoÃ n hÃ ng khi váº­n Ä‘Æ¡n Ä‘ang á»Ÿ tráº¡ng thÃ¡i Failed hoáº·c InTransit (hiá»‡n táº¡i: '{shipment.ShippingStatus}').",
+                $"Chỉ có thể hoàn hàng khi vận đơn đang ở trạng thái Failed hoặc InTransit (hiện tại: '{shipment.ShippingStatus}').",
                 409);
         }
 
         var reason = string.IsNullOrWhiteSpace(request?.Reason)
-            ? $"HoÃ n hÃ ng tá»« váº­n Ä‘Æ¡n {shipment.TrackingNumber}"
+            ? $"Hoàn hàng từ vận đơn {shipment.TrackingNumber}"
             : request.Reason.Trim();
 
         var now = DateTime.UtcNow;
@@ -661,7 +687,7 @@ public class ShipmentService : IShipmentService
             await _trackingEventWriter.WriteShipmentEventAsync(
                 shipment.ShipmentId,
                 "Returned",
-                "ÄÆ¡n hÃ ng Ä‘ang Ä‘Æ°á»£c hoÃ n vá» kho",
+                "Đơn hàng đang được hoàn về kho",
                 reason,
                 createdByUserId: userId,
                 eventTime: now,
@@ -671,28 +697,33 @@ public class ShipmentService : IShipmentService
             {
                 var returnLocationId = await _shipmentRepository.GetReturnLocationIdAsync(
                     shipment.SellerOrder.WarehouseId.Value, ct);
-                if (returnLocationId.HasValue)
+                if (!returnLocationId.HasValue)
                 {
-                    var receipt = new Domain.Entities.Warehouse.InventoryReceipt
+                    throw new BusinessException(
+                        ErrorCodes.InvalidLocation,
+                        $"Kho #{shipment.SellerOrder.WarehouseId.Value} chưa có vị trí khu hàng hoàn (Returns) đang hoạt động để lập phiếu nhập hoàn.",
+                        409);
+                }
+
+                var receipt = new Domain.Entities.Warehouse.InventoryReceipt
+                {
+                    WarehouseId = shipment.SellerOrder.WarehouseId.Value,
+                    ReceiptCode = $"PNK-RET-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
+                    ReceiptType = ReceiptTypes.CustomerReturn,
+                    Status = ReceiptStatuses.Draft,
+                    SenderSellerId = shipment.SellerOrder.SellerId,
+                    CreatedBy = userId,
+                    CreatedAt = now,
+                    Note = reason,
+                    Details = shipment.SellerOrder.Items.Select(item => new Domain.Entities.Warehouse.ReceiptDetail
                     {
                         WarehouseId = shipment.SellerOrder.WarehouseId.Value,
-                        ReceiptCode = $"PNK-RET-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
-                        ReceiptType = ReceiptTypes.CustomerReturn,
-                        Status = ReceiptStatuses.Draft,
-                        SenderSellerId = shipment.SellerOrder.SellerId,
-                        CreatedBy = userId,
-                        CreatedAt = now,
-                        Note = reason,
-                        Details = shipment.SellerOrder.Items.Select(item => new Domain.Entities.Warehouse.ReceiptDetail
-                        {
-                            WarehouseId = shipment.SellerOrder.WarehouseId.Value,
-                            LocationId = returnLocationId.Value,
-                            VariantId = item.VariantId,
-                            Quantity = item.Quantity
-                        }).ToList()
-                    };
-                    await _shipmentRepository.AddReturnReceiptAsync(receipt, ct);
-                }
+                        LocationId = returnLocationId.Value,
+                        VariantId = item.VariantId,
+                        Quantity = item.Quantity
+                    }).ToList()
+                };
+                await _shipmentRepository.AddReturnReceiptAsync(receipt, ct);
             }
 
             var prevSo = shipment.SellerOrder.Status;
@@ -721,7 +752,7 @@ public class ShipmentService : IShipmentService
                     null,
                     prevOrder,
                     nextOrderStatus,
-                    "Äá»“ng bá»™ khi váº­n Ä‘Æ¡n hoÃ n vá» kho",
+                    "Đồng bộ khi vận đơn hoàn về kho",
                     userId,
                     now,
                     ct);
@@ -754,17 +785,17 @@ public class ShipmentService : IShipmentService
         var title = request.Title?.Trim();
         if (string.IsNullOrWhiteSpace(title))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "TiÃªu Ä‘á» cháº·ng váº­n chuyá»ƒn khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Tiêu đề chặng vận chuyển không được để trống.", 400);
         }
 
         if (request.Latitude.HasValue && (request.Latitude.Value < -90m || request.Latitude.Value > 90m))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "VÄ© Ä‘á»™ (Latitude) pháº£i náº±m trong khoáº£ng tá»« -90 Ä‘áº¿n 90.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Vĩ độ (Latitude) phải nằm trong khoảng từ -90 đến 90.", 400);
         }
 
         if (request.Longitude.HasValue && (request.Longitude.Value < -180m || request.Longitude.Value > 180m))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "Kinh Ä‘á»™ (Longitude) pháº£i náº±m trong khoáº£ng tá»« -180 Ä‘áº¿n 180.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Kinh độ (Longitude) phải nằm trong khoảng từ -180 đến 180.", 400);
         }
 
         var shipment = await _shipmentRepository.GetByIdWithOrderAsync(shipmentId, cancellationToken)
@@ -774,7 +805,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"KhÃ´ng thá»ƒ thÃªm cháº·ng hÃ nh trÃ¬nh khi váº­n Ä‘Æ¡n Ä‘Ã£ á»Ÿ tráº¡ng thÃ¡i '{shipment.ShippingStatus}'.",
+                $"Không thể thêm chặng hành trình khi vận đơn đã ở trạng thái '{shipment.ShippingStatus}'.",
                 409);
         }
 
@@ -786,7 +817,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.ValidationError,
-                "Thá»i gian sá»± kiá»‡n má»›i khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»± kiá»‡n trÆ°á»›c Ä‘Ã³.",
+                "Thời gian sự kiện mới không được nhỏ hơn sự kiện trước đó.",
                 400);
         }
 
@@ -795,7 +826,7 @@ public class ShipmentService : IShipmentService
         {
             throw new BusinessException(
                 ErrorCodes.InvalidStatusTransition,
-                $"KhÃ´ng thá»ƒ chuyá»ƒn cháº·ng hÃ nh trÃ¬nh tá»« '{currentMilestone}' sang '{milestone}'.",
+                $"Không thể chuyển chặng hành trình từ '{currentMilestone}' sang '{milestone}'.",
                 409);
         }
 
@@ -842,7 +873,7 @@ public class ShipmentService : IShipmentService
         var trimmed = trackingNumber?.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "MÃ£ váº­n Ä‘Æ¡n khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Mã vận đơn không được để trống.", 400);
         }
 
         return await _shipmentRepository.GetByTrackingForCustomerAsync(customerId, trimmed, cancellationToken)

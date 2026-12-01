@@ -1,45 +1,71 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Grid2x2, MapPin, Plus, Warehouse } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
-import { STORAGE_TYPE_META } from "@/types/operations";
+import { warehouseService } from "@/services/warehouse.service";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 export const WarehousesPage: React.FC = () => {
   const navigate = useNavigate();
   const toast = useToast();
+  const queryClient = useQueryClient();
 
-  const warehouses = useOperationsStore((s) => s.warehouses);
-  const locations = useOperationsStore((s) => s.locations);
-  const inventory = useOperationsStore((s) => s.inventory);
-  const addWarehouse = useOperationsStore((s) => s.addWarehouse);
+  const warehousesQuery = useQuery({
+    queryKey: ["warehouse", "list"],
+    queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 100 }),
+  });
+
+  const inventoryQuery = useQuery({
+    queryKey: ["warehouse", "inventory", "summary"],
+    queryFn: () => warehouseService.getInventory({ page: 1, pageSize: 100 }),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (payload: { warehouseName: string; address: string }) =>
+      warehouseService.createWarehouse({ ...payload, warehouseType: "Platform" }),
+    onSuccess: (created) => {
+      toast.success(`Đã tạo kho sàn "${created.warehouseName}".`);
+      setWarehouseName("");
+      setAddress("");
+      setError(null);
+      setOpenCreate(false);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => {
+      setError(getErrorMessage(err));
+    },
+  });
 
   const [openCreate, setOpenCreate] = useState(false);
   const [warehouseName, setWarehouseName] = useState("");
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const warehouses = warehousesQuery.data?.items ?? [];
+  const inventory = inventoryQuery.data?.items ?? [];
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addWarehouse({ warehouseName, address });
-    if (!res.ok) {
-      setError(res.message);
+    if (!warehouseName.trim() || !address.trim()) {
+      setError("Vui lòng nhập đầy đủ tên kho và địa chỉ vận hành.");
       return;
     }
-    toast.success(res.message);
-    setWarehouseName("");
-    setAddress("");
     setError(null);
-    setOpenCreate(false);
+    createMutation.mutate({
+      warehouseName: warehouseName.trim(),
+      address: address.trim(),
+    });
   };
 
   return (
@@ -54,9 +80,20 @@ export const WarehousesPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/warehouses · POST /api/v1/warehouses" />
-
-      {warehouses.length === 0 ? (
+      {warehousesQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={24} />
+          </div>
+        </div>
+      ) : warehousesQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(warehousesQuery.error)}
+            onRetry={() => warehousesQuery.refetch()}
+          />
+        </div>
+      ) : warehouses.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<Warehouse size={28} />}
@@ -72,12 +109,9 @@ export const WarehousesPage: React.FC = () => {
       ) : (
         <div className="ew-hub-grid">
           {warehouses.map((wh) => {
-            const whLocs = locations.filter((l) => l.warehouseId === wh.warehouseId);
-            const sellableLocs = whLocs.filter((l) => l.isSellable).length;
             const whUnits = inventory
               .filter((inv) => inv.warehouseId === wh.warehouseId)
               .reduce((sum, inv) => sum + inv.quantityOnHand, 0);
-            const distinctZones = Array.from(new Set(whLocs.map((l) => l.storageType)));
 
             return (
               <article
@@ -124,9 +158,7 @@ export const WarehousesPage: React.FC = () => {
                   <div className="ew-info-list ks-tabular">
                     <div className="ew-info-row">
                       <span className="ew-info-key">Tổng vị trí kệ</span>
-                      <span className="ew-info-val">
-                        {whLocs.length} vị trí ({sellableLocs} bán được)
-                      </span>
+                      <span className="ew-info-val">{wh.locationCount} vị trí</span>
                     </div>
                     <div className="ew-info-row">
                       <span className="ew-info-key">Tổng tồn thực (OnHand)</span>
@@ -137,21 +169,6 @@ export const WarehousesPage: React.FC = () => {
                       <span className="ew-info-val">{formatDate(wh.createdAt, { includeTime: false })}</span>
                     </div>
                   </div>
-
-                  {distinctZones.length > 0 && (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                      {distinctZones.map((zone) => (
-                        <span key={zone} className="ew-chip">
-                          <span
-                            className="ew-zone-swatch"
-                            style={{ backgroundColor: STORAGE_TYPE_META[zone].colorVar }}
-                            aria-hidden="true"
-                          />
-                          <span>{STORAGE_TYPE_META[zone].shortLabel}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
 
                   <div
                     style={{
@@ -197,7 +214,7 @@ export const WarehousesPage: React.FC = () => {
             <Button variant="secondary" onClick={() => setOpenCreate(false)}>
               Hủy
             </Button>
-            <Button variant="primary" onClick={handleCreate}>
+            <Button variant="primary" loading={createMutation.isPending} onClick={handleCreate}>
               Lưu kho mới
             </Button>
           </>

@@ -9,6 +9,7 @@ public interface IStockCountRepository
     Task<PagedResult<StockCountListItemDto>> GetPagedAsync(StockCountQueryDto query, CancellationToken cancellationToken = default);
     Task<StockCountDetailDto?> GetDetailDtoAsync(long stockCountId, CancellationToken cancellationToken = default);
     Task<StockCount?> GetByIdWithDetailsAsync(long stockCountId, CancellationToken cancellationToken = default);
+    Task<StockCount?> GetByIdWithDetailsForUpdateAsync(long stockCountId, CancellationToken cancellationToken = default);
     Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default);
     Task<HashSet<long>> GetValidLocationIdsInWarehouseAsync(long warehouseId, IReadOnlyCollection<long> locationIds, CancellationToken cancellationToken = default);
     Task<HashSet<long>> GetValidVariantIdsAsync(IReadOnlyCollection<long> variantIds, CancellationToken cancellationToken = default);

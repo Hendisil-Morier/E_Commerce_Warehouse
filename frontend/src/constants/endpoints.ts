@@ -23,6 +23,11 @@ export const API_ENDPOINTS = {
   CATEGORIES: {
     BASE: "/api/v1/categories",
   },
+  ADMIN_CATEGORIES: {
+    BASE: "/api/v1/admin/categories",
+    BY_ID: (categoryId: number) => `/api/v1/admin/categories/${categoryId}`,
+    STATUS: (categoryId: number) => `/api/v1/admin/categories/${categoryId}/status`,
+  },
   PRODUCTS: {
     BASE: "/api/v1/products",
     BY_ID: (productId: number) => `/api/v1/products/${productId}`,

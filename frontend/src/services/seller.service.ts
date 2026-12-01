@@ -7,6 +7,7 @@ import type {
   RejectSellerRequest,
   SellerProfile,
   SuspendSellerRequest,
+  UpdateSellerProfileRequest,
 } from "@/types/seller";
 
 export const sellerService = {
@@ -20,6 +21,14 @@ export const sellerService = {
 
   async getMySeller(): Promise<SellerProfile> {
     const response = await axiosClient.get<SellerProfile>(API_ENDPOINTS.SELLERS.ME);
+    return response.data;
+  },
+
+  async updateMySeller(payload: UpdateSellerProfileRequest): Promise<SellerProfile> {
+    const response = await axiosClient.put<SellerProfile>(
+      API_ENDPOINTS.SELLERS.ME,
+      payload
+    );
     return response.data;
   },
 

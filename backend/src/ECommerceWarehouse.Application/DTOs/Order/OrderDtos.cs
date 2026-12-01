@@ -12,6 +12,8 @@ public class CheckoutRequestDto
     /// Nếu truyền danh sách CartItemIds thì chỉ đặt các dòng đó; nếu null/rỗng thì đặt toàn bộ giỏ hàng.
     /// </summary>
     public List<long>? CartItemIds { get; set; }
+    public string? PlatformVoucherCode { get; set; }
+    public Dictionary<long, string>? ShopVoucherCodes { get; set; }
 }
 
 public class CancelOrderRequestDto

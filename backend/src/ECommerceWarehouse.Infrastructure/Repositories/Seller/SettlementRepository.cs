@@ -130,7 +130,7 @@ public class SettlementRepository : ISettlementRepository
             {
                 SellerOrderId = so.SellerOrderId,
                 OrderCode = so.Order.OrderCode,
-                Subtotal = so.Subtotal,
+                Subtotal = so.Subtotal > so.ShopDiscountAmount ? so.Subtotal - so.ShopDiscountAmount : 0m,
                 NonRejectedRefundAmount = _context.Refunds
                     .Where(r => r.SellerOrderId == so.SellerOrderId && r.RefundStatus != RefundStatuses.Rejected)
                     .Sum(r => (decimal?)r.Amount) ?? 0m
@@ -151,7 +151,7 @@ public class SettlementRepository : ISettlementRepository
         var totalDeliveredGross = await _context.SellerOrders
             .AsNoTracking()
             .Where(so => so.SellerId == sellerId && so.Status == SellerOrderStatuses.Delivered)
-            .SumAsync(so => (decimal?)so.Subtotal, cancellationToken) ?? 0m;
+            .SumAsync(so => (decimal?)(so.Subtotal - so.ShopDiscountAmount), cancellationToken) ?? 0m;
 
         var unsettled = await _context.SellerOrders
             .AsNoTracking()
@@ -160,7 +160,7 @@ public class SettlementRepository : ISettlementRepository
                 && !_context.SellerSettlementItems.Any(si => si.SellerOrderId == so.SellerOrderId))
             .Select(so => new
             {
-                so.Subtotal,
+                Subtotal = so.Subtotal - so.ShopDiscountAmount,
                 Refunded = _context.Refunds
                     .Where(r => r.SellerOrderId == so.SellerOrderId && r.RefundStatus != RefundStatuses.Rejected)
                     .Sum(r => (decimal?)r.Amount) ?? 0m

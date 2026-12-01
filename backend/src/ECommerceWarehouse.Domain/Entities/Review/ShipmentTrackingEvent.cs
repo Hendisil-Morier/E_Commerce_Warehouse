@@ -1,3 +1,5 @@
+using ECommerceWarehouse.Domain.Entities.Identity;
+
 namespace ECommerceWarehouse.Domain.Entities.Review;
 
 public class ShipmentTrackingEvent
@@ -14,4 +16,5 @@ public class ShipmentTrackingEvent
     public long? CreatedByUserId { get; set; }
 
     public Shipment Shipment { get; set; } = null!;
+    public User? CreatedByUser { get; set; }
 }

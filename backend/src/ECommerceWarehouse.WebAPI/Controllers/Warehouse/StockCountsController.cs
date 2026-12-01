@@ -10,6 +10,8 @@ namespace ECommerceWarehouse.WebAPI.Controllers.Warehouse;
 [ApiController]
 [Route("api/v1/warehouse/stock-counts")]
 [Produces("application/json")]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
 public class StockCountsController : ControllerBase
 {
     private readonly IStockCountService _stockCountService;

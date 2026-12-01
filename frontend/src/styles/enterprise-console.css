@@ -23,6 +23,13 @@ input[type="search"]::-webkit-search-decoration {
   width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}
+
+.ew-table-scroll .ew-table th:last-child,
+.ew-table-scroll .ew-table td:last-child {
+  white-space: nowrap;
 }
 
 .ew-table__cell--right {

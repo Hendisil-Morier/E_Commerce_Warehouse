@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { Store, Package } from "lucide-react";
 import type { PublicProductListItemDto } from "@/types/catalog";
@@ -10,6 +10,8 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const imageUrl = resolveAssetUrl(product.thumbnailUrl);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const showImage = Boolean(imageUrl) && failedImageUrl !== imageUrl;
   const formattedPrice =
     product.minPrice === product.maxPrice
       ? formatCurrency(product.minPrice)
@@ -51,7 +53,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           overflow: "hidden",
         }}
       >
-        {imageUrl ? (
+        {showImage ? (
           <img
             src={imageUrl}
             alt={product.productName}
@@ -65,6 +67,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               transition: "transform 0.3s ease",
             }}
             loading="lazy"
+            onError={() => setFailedImageUrl(imageUrl)}
           />
         ) : (
           <div
@@ -75,12 +78,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               width: "100%",
               height: "100%",
               display: "flex",
+              flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
+              gap: "6px",
               color: "#94a3b8",
             }}
           >
-            <Package size={48} strokeWidth={1.5} />
+            <Package size={44} strokeWidth={1.5} />
+            <span style={{ fontSize: "0.75rem", fontWeight: 500 }}>Chưa có ảnh</span>
           </div>
         )}
 

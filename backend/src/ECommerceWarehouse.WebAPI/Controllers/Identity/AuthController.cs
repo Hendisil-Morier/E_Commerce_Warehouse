@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using ECommerceWarehouse.Application.DTOs.Identity;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -42,6 +43,7 @@ public class AuthController : ControllerBase
     /// <param name="model">Dữ liệu đăng ký</param>
     /// <returns>Thông tin tài khoản và JWT token</returns>
     [HttpPost("register")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthRegisterPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -61,6 +63,7 @@ public class AuthController : ControllerBase
     /// <param name="model">Thông tin đăng nhập</param>
     /// <returns>Thông tin tài khoản và JWT token</returns>
     [HttpPost("login")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthLoginPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -78,6 +81,7 @@ public class AuthController : ControllerBase
     /// Đổi Refresh Token lấy Access Token và Refresh Token mới (đồng thời tải lại quyền mới nhất từ DB)
     /// </summary>
     [HttpPost("refresh")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthRefreshPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

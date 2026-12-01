@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -12,33 +13,77 @@ import {
   XCircle,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { StatusTimeline } from "@/components/common/StatusTimeline";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
-import { useAuthStore } from "@/stores/authStore";
+import { operationsApiService } from "@/services/operationsApi.service";
 import { PAYMENT_METHOD_LABELS } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
 export const SellerOrderDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
-  const currentUser = useAuthStore((s) => s.user);
-
-  const sellerOrders = useOperationsStore((s) => s.sellerOrders);
-  const confirmSellerOrder = useOperationsStore((s) => s.confirmSellerOrder);
-  const cancelSellerOrder = useOperationsStore((s) => s.cancelSellerOrder);
+  const queryClient = useQueryClient();
+  const sellerOrderId = Number(id);
 
   const [modalMode, setModalMode] = useState<"CONFIRM" | "CANCEL" | null>(null);
 
-  const orderId = Number(id);
-  const order = sellerOrders.find((o) => o.sellerOrderId === orderId);
+  const orderQuery = useQuery({
+    queryKey: ["seller", "order", sellerOrderId],
+    queryFn: () => operationsApiService.getSellerOrderById(sellerOrderId),
+    enabled: Number.isFinite(sellerOrderId) && sellerOrderId > 0,
+  });
+
+  const confirmMutation = useMutation({
+    mutationFn: () => operationsApiService.confirmSellerOrder(sellerOrderId),
+    onSuccess: () => {
+      toast.success(`Đã xác nhận đơn con #SO-${sellerOrderId}. Kho sàn sẽ tiến hành soạn hàng.`);
+      setModalMode(null);
+      queryClient.invalidateQueries({ queryKey: ["seller"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (reason: string) => operationsApiService.cancelSellerOrder(sellerOrderId, reason),
+    onSuccess: () => {
+      toast.success(`Đã hủy đơn con #SO-${sellerOrderId} và nhả giữ chỗ tồn kho.`);
+      setModalMode(null);
+      queryClient.invalidateQueries({ queryKey: ["seller"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  if (orderQuery.isLoading) {
+    return (
+      <div className="ew-card">
+        <div className="ew-card-body">
+          <Skeleton lines={6} height={24} />
+        </div>
+      </div>
+    );
+  }
+
+  if (orderQuery.isError) {
+    return (
+      <div className="ew-card">
+        <ErrorState
+          message={getErrorMessage(orderQuery.error)}
+          onRetry={() => orderQuery.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const order = orderQuery.data;
 
   if (!order) {
     return (
@@ -59,19 +104,27 @@ export const SellerOrderDetailPage: React.FC = () => {
 
   const canConfirm = order.status === "Pending";
   const canCancel = !["Shipped", "Delivered", "Cancelled", "Returned"].includes(order.status);
+  const fullAddress = [
+    order.shippingStreetAddress,
+    order.shippingWard,
+    order.shippingDistrict,
+    order.shippingProvince,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const timelineItems = order.statusHistories.map((h) => ({
+    id: h.historyId,
+    status: h.toStatus,
+    changedAt: h.createdAt,
+    reason: h.reason,
+  }));
 
   const handleAction = async (reason: string) => {
-    const actor = currentUser?.fullName || "Người bán";
-    const result =
-      modalMode === "CONFIRM"
-        ? confirmSellerOrder(order.sellerOrderId, actor)
-        : cancelSellerOrder(order.sellerOrderId, reason, actor);
-
-    if (result.ok) {
-      toast.success(result.message);
-      setModalMode(null);
-    } else {
-      toast.error(result.message);
+    if (modalMode === "CONFIRM") {
+      await confirmMutation.mutateAsync();
+    } else if (modalMode === "CANCEL") {
+      await cancelMutation.mutateAsync(reason);
     }
   };
 
@@ -83,8 +136,8 @@ export const SellerOrderDetailPage: React.FC = () => {
       </Link>
 
       <PageHeader
-        title={`Đơn con #${order.sellerOrderCode}`}
-        subtitle={`Đơn tổng: ${order.orderCode} · Đặt lúc ${formatDate(order.createdAt)} · Kho xuất: ${order.warehouseName}`}
+        title={`Đơn con #SO-${order.sellerOrderId}`}
+        subtitle={`Đơn tổng: ${order.orderCode} · Đặt lúc ${formatDate(order.createdAt)} · Kho xuất: ${order.warehouseName ?? "Kho sàn"}`}
         badge={<StatusBadge status={order.status} domain="sellerOrder" size="md" />}
         actions={
           <>
@@ -110,8 +163,6 @@ export const SellerOrderDetailPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/seller/orders/{id} · POST .../confirm | .../cancel" />
-
       {order.cancelReason && (
         <div className="ew-notice ew-notice--danger" style={{ marginBottom: "18px" }}>
           <div className="ew-notice__head">Lý do hủy đơn con</div>
@@ -120,9 +171,7 @@ export const SellerOrderDetailPage: React.FC = () => {
       )}
 
       <div className="ew-split-detail">
-        {/* Left Column */}
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-          {/* Dòng hàng (OrderItems snapshot) */}
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
@@ -131,7 +180,7 @@ export const SellerOrderDetailPage: React.FC = () => {
               </h2>
               <span className="ew-chip ew-chip--sellable">
                 <Warehouse size={13} aria-hidden="true" />
-                <span>{order.warehouseName}</span>
+                <span>{order.warehouseName ?? "Kho sàn"}</span>
               </span>
             </div>
             <div className="ew-table-scroll">
@@ -149,10 +198,10 @@ export const SellerOrderDetailPage: React.FC = () => {
                     <tr key={item.orderItemId}>
                       <td>
                         <div style={{ fontWeight: 700, color: "var(--color-dark)" }}>
-                          {item.productNameSnapshot}
+                          {item.productName}
                         </div>
                         <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                          SKU: {item.skuSnapshot} · {item.variantName}
+                          SKU: {item.sku}
                         </div>
                       </td>
                       <td className="ew-table__cell--right ks-tabular">
@@ -171,7 +220,6 @@ export const SellerOrderDetailPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Thông tin khách hàng & Địa chỉ giao bản chụp */}
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
@@ -182,10 +230,6 @@ export const SellerOrderDetailPage: React.FC = () => {
             <div className="ew-card-body">
               <div className="ew-info-list">
                 <div className="ew-info-row">
-                  <span className="ew-info-key">Khách đặt hàng</span>
-                  <span className="ew-info-val">{order.customerName}</span>
-                </div>
-                <div className="ew-info-row">
                   <span className="ew-info-key">Người nhận &amp; SĐT</span>
                   <span className="ew-info-val ks-tabular">
                     {order.recipientName} · {order.recipientPhone}
@@ -193,13 +237,12 @@ export const SellerOrderDetailPage: React.FC = () => {
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Địa chỉ giao hàng</span>
-                  <span className="ew-info-val">{order.shippingAddress}</span>
+                  <span className="ew-info-val">{fullAddress}</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Dòng thời gian trạng thái (OrderStatusHistory) */}
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
@@ -208,14 +251,12 @@ export const SellerOrderDetailPage: React.FC = () => {
               </h2>
             </div>
             <div className="ew-card-body">
-              <StatusTimeline items={order.statusHistory} domain="sellerOrder" />
+              <StatusTimeline items={timelineItems} domain="sellerOrder" />
             </div>
           </div>
         </div>
 
-        {/* Right Column */}
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-          {/* Thanh toán */}
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
@@ -227,7 +268,9 @@ export const SellerOrderDetailPage: React.FC = () => {
               <div className="ew-info-list">
                 <div className="ew-info-row">
                   <span className="ew-info-key">Phương thức</span>
-                  <span className="ew-info-val">{PAYMENT_METHOD_LABELS[order.paymentMethod]}</span>
+                  <span className="ew-info-val">
+                    {PAYMENT_METHOD_LABELS[order.paymentMethod] ?? order.paymentMethod}
+                  </span>
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Trạng thái thanh toán</span>
@@ -246,43 +289,17 @@ export const SellerOrderDetailPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Vận đơn (Shipments) */}
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
                 <Truck size={17} color="var(--color-primary)" aria-hidden="true" />
-                <span>Thông tin vận đơn (Shipments)</span>
+                <span>Điều phối Kho sàn (WMS)</span>
               </h2>
             </div>
             <div className="ew-card-body">
-              {order.shipment ? (
-                <div className="ew-info-list">
-                  <div className="ew-info-row">
-                    <span className="ew-info-key">Hãng vận chuyển</span>
-                    <span className="ew-info-val">
-                      {order.shipment.carrierName} ({order.shipment.carrierCode})
-                    </span>
-                  </div>
-                  <div className="ew-info-row">
-                    <span className="ew-info-key">Mã vận đơn</span>
-                    <span className="ew-info-val ks-tabular">{order.shipment.trackingNumber}</span>
-                  </div>
-                  <div className="ew-info-row">
-                    <span className="ew-info-key">Trạng thái giao</span>
-                    <StatusBadge status={order.shipment.shippingStatus} domain="shipment" />
-                  </div>
-                  <div className="ew-info-row">
-                    <span className="ew-info-key">Thu hộ COD</span>
-                    <span className="ew-info-val ks-tabular">
-                      {formatCurrency(order.shipment.codAmount)}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="ew-notice ew-notice--info">
-                  Các bước soạn hàng, đóng gói, xuất kho và tạo vận đơn sẽ do <strong>Kho sàn Hà Nội (WMS)</strong> thực hiện sau khi bạn xác nhận đơn.
-                </div>
-              )}
+              <div className="ew-notice ew-notice--info">
+                Các bước soạn hàng, đóng gói, xuất kho và tạo vận đơn sẽ do <strong>{order.warehouseName ?? "Kho sàn"}</strong> thực hiện sau khi bạn xác nhận đơn.
+              </div>
             </div>
           </div>
         </div>
@@ -290,15 +307,11 @@ export const SellerOrderDetailPage: React.FC = () => {
 
       <ReasonActionModal
         isOpen={Boolean(modalMode)}
-        title={
-          modalMode === "CONFIRM"
-            ? "Xác nhận đơn con"
-            : "Hủy đơn con của shop"
-        }
+        title={modalMode === "CONFIRM" ? "Xác nhận đơn con" : "Hủy đơn con của shop"}
         description={
           modalMode === "CONFIRM"
-            ? `Xác nhận đơn con #${order.sellerOrderCode} (${formatCurrency(order.subtotal)}). Đơn sẽ chuyển sang Đã xác nhận (Confirmed) để Kho sàn soạn hàng.`
-            : `Hủy đơn con #${order.sellerOrderCode}. Tồn kho đang giữ chỗ tại Kho sàn sẽ được nhả tự động.`
+            ? `Xác nhận đơn con #SO-${order.sellerOrderId} (${formatCurrency(order.subtotal)}). Đơn sẽ chuyển sang Đã xác nhận (Confirmed) để Kho sàn soạn hàng.`
+            : `Hủy đơn con #SO-${order.sellerOrderId}. Tồn kho đang giữ chỗ tại Kho sàn sẽ được nhả tự động.`
         }
         confirmLabel={modalMode === "CONFIRM" ? "Xác nhận đơn" : "Xác nhận hủy"}
         tone={modalMode === "CONFIRM" ? "primary" : "danger"}

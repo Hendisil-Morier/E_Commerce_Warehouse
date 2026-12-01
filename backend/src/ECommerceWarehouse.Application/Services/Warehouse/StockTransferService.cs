@@ -128,43 +128,56 @@ public class StockTransferService : IStockTransferService
     public async Task<StockTransferDetailDto> ApproveAsync(long transferId, CancellationToken cancellationToken = default)
     {
         var managerId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var transfer = await _transferRepository.GetByIdWithDetailsAsync(transferId, cancellationToken)
-            ?? throw new NotFoundException("StockTransfer", transferId);
 
-        if (transfer.Status != StockTransferStatuses.Draft)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt phiếu điều chuyển ở trạng thái Draft (hiện tại: '{transfer.Status}').",
-                409);
-        }
+            var transfer = await _transferRepository.GetByIdWithDetailsForUpdateAsync(transferId, ct)
+                ?? throw new NotFoundException("StockTransfer", transferId);
 
-        transfer.Status = StockTransferStatuses.Approved;
-        transfer.ApprovedBy = managerId;
-        transfer.ApprovedAt = DateTime.UtcNow;
+            if (transfer.Status != StockTransferStatuses.Draft)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt phiếu điều chuyển ở trạng thái Draft (hiện tại: '{transfer.Status}').",
+                    409);
+            }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return await GetByIdAsync(transfer.TransferId, cancellationToken);
+            if (transfer.CreatedBy == managerId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.SelfApprovalNotAllowed,
+                    "Người tạo phiếu điều chuyển không được tự duyệt chính phiếu đó.",
+                    409);
+            }
+
+            transfer.Status = StockTransferStatuses.Approved;
+            transfer.ApprovedBy = managerId;
+            transfer.ApprovedAt = DateTime.UtcNow;
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetByIdAsync(transferId, cancellationToken);
     }
 
     public async Task<StockTransferDetailDto> DispatchAsync(long transferId, CancellationToken cancellationToken = default)
     {
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var transfer = await _transferRepository.GetByIdWithDetailsAsync(transferId, cancellationToken)
-            ?? throw new NotFoundException("StockTransfer", transferId);
-
-        if (transfer.Status != StockTransferStatuses.Approved)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xuất điều chuyển khi phiếu ở trạng thái Approved (hiện tại: '{transfer.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var transfer = await _transferRepository.GetByIdWithDetailsForUpdateAsync(transferId, ct)
+                ?? throw new NotFoundException("StockTransfer", transferId);
+
+            if (transfer.Status != StockTransferStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xuất điều chuyển khi phiếu ở trạng thái Approved (hiện tại: '{transfer.Status}').",
+                    409);
+            }
+
             foreach (var detail in transfer.Details)
             {
                 await _inventoryLedgerService.AdjustOnHandAsync(
@@ -186,7 +199,7 @@ public class StockTransferService : IStockTransferService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await GetByIdAsync(transfer.TransferId, cancellationToken);
+        return await GetByIdAsync(transferId, cancellationToken);
     }
 
     public async Task<StockTransferDetailDto> ReceiveAsync(
@@ -196,57 +209,70 @@ public class StockTransferService : IStockTransferService
     {
         await _receiveValidator.ValidateAndThrowAsync(request, cancellationToken);
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-
-        var transfer = await _transferRepository.GetByIdWithDetailsAsync(transferId, cancellationToken)
-            ?? throw new NotFoundException("StockTransfer", transferId);
-
-        if (transfer.Status != StockTransferStatuses.InTransit)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể nhận hàng điều chuyển khi phiếu ở trạng thái InTransit (hiện tại: '{transfer.Status}').",
-                409);
-        }
-
-        var detailMap = transfer.Details.ToDictionary(d => d.TransferDetailId);
-        var overrideDestLocs = request.Items
-            .Where(i => i.DestinationLocationId.HasValue)
-            .Select(i => i.DestinationLocationId!.Value)
-            .Distinct()
-            .ToList();
-
-        if (overrideDestLocs.Count > 0)
-        {
-            var validDestLocs = await _transferRepository.GetValidLocationIdsInWarehouseAsync(
-                transfer.DestinationWarehouseId, overrideDestLocs, cancellationToken);
-            var missingDest = overrideDestLocs.FirstOrDefault(id => !validDestLocs.Contains(id));
-            if (missingDest != 0)
-            {
-                throw new BusinessException(
-                    ErrorCodes.BusinessRuleViolation,
-                    $"Vị trí nhận #{missingDest} không thuộc kho đích #{transfer.DestinationWarehouseId}.",
-                    400);
-            }
-        }
-
         var now = DateTime.UtcNow;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var transfer = await _transferRepository.GetByIdWithDetailsForUpdateAsync(transferId, ct)
+                ?? throw new NotFoundException("StockTransfer", transferId);
+
+            if (transfer.Status != StockTransferStatuses.InTransit)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể nhận hàng điều chuyển khi phiếu ở trạng thái InTransit (hiện tại: '{transfer.Status}').",
+                    409);
+            }
+
+            var detailMap = transfer.Details.ToDictionary(d => d.TransferDetailId);
+            var seenDetailIds = new HashSet<long>();
             foreach (var item in request.Items)
             {
+                if (!seenDetailIds.Add(item.TransferDetailId))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.ValidationError,
+                        $"Dòng chi tiết điều chuyển #{item.TransferDetailId} bị trùng lặp trong danh sách nhận hàng.",
+                        400);
+                }
+
                 if (!detailMap.TryGetValue(item.TransferDetailId, out var detail))
                 {
                     throw new NotFoundException("StockTransferDetail", item.TransferDetailId);
                 }
 
-                if (item.ReceivedQuantity > detail.Quantity)
+                if (item.ReceivedQuantity < 0 || item.ReceivedQuantity > detail.Quantity)
                 {
                     throw new BusinessException(
                         ErrorCodes.ValidationError,
-                        $"Số lượng nhận ({item.ReceivedQuantity}) không được vượt quá số lượng xuất ({detail.Quantity}).",
+                        $"Số lượng nhận ({item.ReceivedQuantity}) không hợp lệ hoặc vượt quá số lượng xuất ({detail.Quantity}).",
                         400);
                 }
+            }
+
+            var overrideDestLocs = request.Items
+                .Where(i => i.DestinationLocationId.HasValue)
+                .Select(i => i.DestinationLocationId!.Value)
+                .Distinct()
+                .ToList();
+
+            if (overrideDestLocs.Count > 0)
+            {
+                var validDestLocs = await _transferRepository.GetValidLocationIdsInWarehouseAsync(
+                    transfer.DestinationWarehouseId, overrideDestLocs, ct);
+                var missingDest = overrideDestLocs.FirstOrDefault(id => !validDestLocs.Contains(id));
+                if (missingDest != 0)
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        $"Vị trí nhận #{missingDest} không thuộc kho đích #{transfer.DestinationWarehouseId}.",
+                        400);
+                }
+            }
+
+            foreach (var item in request.Items)
+            {
+                var detail = detailMap[item.TransferDetailId];
 
                 var targetLocationId = item.DestinationLocationId ?? detail.DestinationLocationId
                     ?? throw new BusinessException(ErrorCodes.ValidationError, "Thiếu vị trí đích nhận hàng.", 400);
@@ -254,17 +280,20 @@ public class StockTransferService : IStockTransferService
                 detail.DestinationLocationId = targetLocationId;
                 detail.ReceivedQuantity = item.ReceivedQuantity;
 
-                await _inventoryLedgerService.IncreaseOnHandAsync(
-                    transfer.DestinationWarehouseId,
-                    targetLocationId,
-                    detail.VariantId,
-                    item.ReceivedQuantity,
-                    StockMovementTypes.TransferIn,
-                    StockReferenceTypes.Transfer,
-                    transfer.TransferId,
-                    userId,
-                    $"Nhận điều chuyển {transfer.TransferCode}",
-                    ct);
+                if (item.ReceivedQuantity > 0)
+                {
+                    await _inventoryLedgerService.IncreaseOnHandAsync(
+                        transfer.DestinationWarehouseId,
+                        targetLocationId,
+                        detail.VariantId,
+                        item.ReceivedQuantity,
+                        StockMovementTypes.TransferIn,
+                        StockReferenceTypes.Transfer,
+                        transfer.TransferId,
+                        userId,
+                        $"Nhận điều chuyển {transfer.TransferCode}",
+                        ct);
+                }
             }
 
             if (transfer.Details.Any(d => !d.ReceivedQuantity.HasValue))
@@ -282,26 +311,30 @@ public class StockTransferService : IStockTransferService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await GetByIdAsync(transfer.TransferId, cancellationToken);
+        return await GetByIdAsync(transferId, cancellationToken);
     }
 
     public async Task<StockTransferDetailDto> CancelAsync(long transferId, CancellationToken cancellationToken = default)
     {
         _ = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var transfer = await _transferRepository.GetByIdWithDetailsAsync(transferId, cancellationToken)
-            ?? throw new NotFoundException("StockTransfer", transferId);
 
-        if (transfer.Status is StockTransferStatuses.InTransit or StockTransferStatuses.Received or StockTransferStatuses.Cancelled)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy phiếu điều chuyển ở trạng thái '{transfer.Status}'.",
-                409);
-        }
+            var transfer = await _transferRepository.GetByIdWithDetailsForUpdateAsync(transferId, ct)
+                ?? throw new NotFoundException("StockTransfer", transferId);
 
-        transfer.Status = StockTransferStatuses.Cancelled;
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (transfer.Status is StockTransferStatuses.InTransit or StockTransferStatuses.Received or StockTransferStatuses.Cancelled)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy phiếu điều chuyển ở trạng thái '{transfer.Status}'.",
+                    409);
+            }
 
-        return await GetByIdAsync(transfer.TransferId, cancellationToken);
+            transfer.Status = StockTransferStatuses.Cancelled;
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetByIdAsync(transferId, cancellationToken);
     }
 }

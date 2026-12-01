@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { User, MapPin, KeyRound, Plus, Trash2, Edit2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { userService } from "@/services/userService";
 import { addressService } from "@/services/addressService";
 import { useAuthStore } from "@/stores/authStore";
 import { useToast } from "@/hooks/useToast";
+import { getErrorMessage } from "@/utils/errorHandler";
 import type { UserProfile, UserAddress, CreateAddressRequest } from "@/types/user";
 
 export const ProfilePage: React.FC = () => {
@@ -42,24 +43,8 @@ export const ProfilePage: React.FC = () => {
   });
   const [savingAddress, setSavingAddress] = useState(false);
 
-  // Load Profile
-  const loadProfile = async () => {
-    try {
-      setLoadingProfile(true);
-      const data = await userService.getProfile();
-      setProfile(data);
-      setFullName(data.fullName || "");
-      setPhoneNumber(data.phoneNumber || "");
-      setAvatarUrl(data.avatarUrl || "");
-    } catch {
-      showToast({ type: "error", title: "Lỗi", message: "Không thể tải thông tin hồ sơ." });
-    } finally {
-      setLoadingProfile(false);
-    }
-  };
-
-  // Load Addresses
-  const loadAddresses = async () => {
+  // Load Addresses (reusable after mutations)
+  const loadAddresses = useCallback(async () => {
     try {
       setLoadingAddresses(true);
       const data = await addressService.getMyAddresses();
@@ -69,12 +54,51 @@ export const ProfilePage: React.FC = () => {
     } finally {
       setLoadingAddresses(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    loadProfile();
-    loadAddresses();
-  }, []);
+    let cancelled = false;
+
+    const fetchInitialData = async () => {
+      setLoadingProfile(true);
+      setLoadingAddresses(true);
+      try {
+        const [profileResult, addressesResult] = await Promise.allSettled([
+          userService.getProfile(),
+          addressService.getMyAddresses(),
+        ]);
+
+        if (cancelled) return;
+
+        if (profileResult.status === "fulfilled") {
+          const data = profileResult.value;
+          setProfile(data);
+          setFullName(data.fullName || "");
+          setPhoneNumber(data.phoneNumber || "");
+          setAvatarUrl(data.avatarUrl || "");
+        } else {
+          showToast({ type: "error", title: "Lỗi", message: "Không thể tải thông tin hồ sơ." });
+        }
+
+        if (addressesResult.status === "fulfilled") {
+          setAddresses(addressesResult.value);
+        } else {
+          showToast({ type: "error", title: "Lỗi", message: "Không thể tải sổ địa chỉ." });
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingProfile(false);
+          setLoadingAddresses(false);
+        }
+      }
+    };
+
+    void fetchInitialData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
 
   // Handle Save Profile
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -107,8 +131,8 @@ export const ProfilePage: React.FC = () => {
       }
 
       showToast({ type: "success", title: "Thành công", message: "Cập nhật hồ sơ cá nhân thành công!" });
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || "Không thể cập nhật hồ sơ.";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err) || "Không thể cập nhật hồ sơ.";
       showToast({ type: "error", title: "Thất bại", message: msg });
     } finally {
       setSavingProfile(false);
@@ -142,8 +166,8 @@ export const ProfilePage: React.FC = () => {
       setNewPassword("");
       setConfirmPassword("");
       showToast({ type: "success", title: "Thành công", message: "Đổi mật khẩu thành công!" });
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || "Mật khẩu hiện tại không chính xác.";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err) || "Mật khẩu hiện tại không chính xác.";
       showToast({ type: "error", title: "Thất bại", message: msg });
     } finally {
       setChangingPassword(false);
@@ -203,8 +227,8 @@ export const ProfilePage: React.FC = () => {
       }
       setShowAddressModal(false);
       await loadAddresses();
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || "Không thể lưu địa chỉ.";
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err) || "Không thể lưu địa chỉ.";
       showToast({ type: "error", title: "Thất bại", message: msg });
     } finally {
       setSavingAddress(false);

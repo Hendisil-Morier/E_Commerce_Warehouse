@@ -10,6 +10,7 @@ public class SellerOrder
     public long SellerId { get; set; }
     public long? WarehouseId { get; set; }
     public decimal Subtotal { get; set; }
+    public decimal ShopDiscountAmount { get; set; }
     public string Status { get; set; } = "Pending";
     public string? CancelReason { get; set; }
     public DateTime? CancelledAt { get; set; }

@@ -28,6 +28,9 @@ public class SellerMediaService : ISellerMediaService
         UploadImageInput input,
         CancellationToken cancellationToken = default)
     {
+        // Xác thực quyền Seller đã duyệt trước khi đọc/buffer stream ảnh (BUG-L06)
+        await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
+
         MemoryStream? bufferedStream = null;
         var workingInput = input;
 
@@ -46,7 +49,6 @@ public class SellerMediaService : ISellerMediaService
             }
 
             await _validator.ValidateAndThrowAsync(workingInput, cancellationToken);
-            await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
 
             ImageFileFormatHelper.TryGetExpectedFormat(workingInput.FileName, workingInput.ContentType, out var format);
             var canonicalExtension = ImageFileFormatHelper.GetCanonicalExtension(format);

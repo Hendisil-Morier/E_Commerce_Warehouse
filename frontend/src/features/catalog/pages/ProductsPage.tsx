@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   RotateCcw,
   Search,
@@ -59,19 +59,33 @@ export const ProductsPage: React.FC = () => {
   const [localMinPrice, setLocalMinPrice] = useState(filters.minPrice);
   const [localMaxPrice, setLocalMaxPrice] = useState(filters.maxPrice);
   const [expandedCategories, setExpandedCategories] = useState<Record<number, boolean>>({});
+  const [prevSyncedFilters, setPrevSyncedFilters] = useState({
+    q: filters.q,
+    minPrice: filters.minPrice,
+    maxPrice: filters.maxPrice,
+  });
 
   // Sync local inputs when URL filter changes (e.g. back button or header search)
-  useEffect(() => {
-    setLocalSearch(filters.q);
-  }, [filters.q]);
-
-  useEffect(() => {
-    setLocalMinPrice(filters.minPrice);
-  }, [filters.minPrice]);
-
-  useEffect(() => {
-    setLocalMaxPrice(filters.maxPrice);
-  }, [filters.maxPrice]);
+  if (
+    prevSyncedFilters.q !== filters.q ||
+    prevSyncedFilters.minPrice !== filters.minPrice ||
+    prevSyncedFilters.maxPrice !== filters.maxPrice
+  ) {
+    setPrevSyncedFilters({
+      q: filters.q,
+      minPrice: filters.minPrice,
+      maxPrice: filters.maxPrice,
+    });
+    if (prevSyncedFilters.q !== filters.q) {
+      setLocalSearch(filters.q);
+    }
+    if (prevSyncedFilters.minPrice !== filters.minPrice) {
+      setLocalMinPrice(filters.minPrice);
+    }
+    if (prevSyncedFilters.maxPrice !== filters.maxPrice) {
+      setLocalMaxPrice(filters.maxPrice);
+    }
+  }
 
   const { data: categoryTree = [], isLoading: isLoadingCategories } = useCategoriesTree();
 

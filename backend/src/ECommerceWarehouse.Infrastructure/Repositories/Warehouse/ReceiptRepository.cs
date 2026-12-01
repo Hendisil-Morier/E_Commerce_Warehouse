@@ -94,6 +94,23 @@ public class ReceiptRepository : IReceiptRepository
                 .ThenInclude(d => d.Location)
             .FirstOrDefaultAsync(r => r.ReceiptId == receiptId, cancellationToken);
 
+    public async Task<InventoryReceipt?> GetByIdWithDetailsForUpdateAsync(
+        long receiptId,
+        CancellationToken cancellationToken = default)
+    {
+        var receipt = await _context.InventoryReceipts
+            .FromSqlInterpolated($"SELECT * FROM InventoryReceipts WHERE ReceiptId = {receiptId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (receipt == null) return null;
+
+        await _context.Entry(receipt)
+            .Collection(r => r.Details)
+            .LoadAsync(cancellationToken);
+
+        return receipt;
+    }
+
     public async Task<ReceiptDto?> GetDtoByIdAsync(long receiptId, CancellationToken cancellationToken = default)
     {
         var receipt = await _context.InventoryReceipts
@@ -154,6 +171,12 @@ public class ReceiptRepository : IReceiptRepository
             .Where(v => v.VariantId == variantId)
             .Select(v => (long?)v.Product.Shop.SellerId)
             .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<bool> TransferExistsAsync(long transferId, CancellationToken cancellationToken = default)
+        => await _context.StockTransfers.AsNoTracking().AnyAsync(t => t.TransferId == transferId, cancellationToken);
+
+    public async Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default)
+        => await _context.ReturnRequests.AsNoTracking().AnyAsync(r => r.ReturnRequestId == returnRequestId, cancellationToken);
 
     public async Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default)
         => await _context.InventoryReceipts.AddAsync(receipt, cancellationToken);

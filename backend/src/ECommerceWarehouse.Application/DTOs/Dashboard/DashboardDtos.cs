@@ -51,3 +51,34 @@ public class LowStockAlertItemDto
     public int QuantityReserved { get; set; }
     public int AvailableQuantity { get; set; }
 }
+
+public class DailyAnalyticsPointDto
+{
+    public string Date { get; set; } = null!; // yyyy-MM-dd
+    public decimal Revenue { get; set; }
+    public int OrderCount { get; set; }
+    public int CancelledCount { get; set; }
+    public int ReturnCount { get; set; }
+}
+
+public class TopSellingProductDto
+{
+    public long ProductId { get; set; }
+    public string ProductName { get; set; } = null!;
+    public string SKU { get; set; } = null!;
+    public int QuantitySold { get; set; }
+    public decimal Revenue { get; set; }
+}
+
+public class TimeSeriesAnalyticsDto
+{
+    public int PeriodDays { get; set; }
+    public decimal TotalRevenue { get; set; }
+    public int TotalOrders { get; set; }
+    public int CancelledOrders { get; set; }
+    public int ReturnRequestsCount { get; set; }
+    public double CancellationRatePercent { get; set; }
+    public double ReturnRatePercent { get; set; }
+    public List<DailyAnalyticsPointDto> Series { get; set; } = [];
+    public List<TopSellingProductDto> TopProducts { get; set; } = [];
+}

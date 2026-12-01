@@ -1,5 +1,6 @@
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
+using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Customer;
 using ECommerceWarehouse.Application.DTOs.Review;
 using ECommerceWarehouse.Application.Services;
@@ -39,6 +40,31 @@ public class ReviewAndWishlistServiceTests
 
         public Task<ProductReviewsSummaryDto> GetProductReviewsAsync(long productId, ReviewQueryDto query, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
+
+        public Task<PagedResult<AdminReviewDto>> GetAdminReviewsAsync(AdminReviewQueryDto query, CancellationToken cancellationToken = default)
+        {
+            var items = Reviews
+                .Where(r => !query.IsVisible.HasValue || r.IsVisible == query.IsVisible.Value)
+                .Where(r => !query.Rating.HasValue || r.Rating == query.Rating.Value)
+                .Select(r => new AdminReviewDto
+                {
+                    ReviewId = r.ReviewId,
+                    CustomerId = r.CustomerId,
+                    CustomerName = "Khách A",
+                    OrderItemId = r.OrderItemId,
+                    VariantId = 1,
+                    SKU = "SKU-1",
+                    ProductId = 10,
+                    ProductName = "Sản phẩm A",
+                    ShopName = "Shop A",
+                    Rating = r.Rating,
+                    Comment = r.Comment,
+                    IsVisible = r.IsVisible,
+                    CreatedAt = r.CreatedAt
+                })
+                .ToList();
+            return Task.FromResult(PagedResult<AdminReviewDto>.Create(items, query.NormalizedPage, query.NormalizedPageSize, items.Count));
+        }
 
         public Task<OrderItem?> GetOrderItemWithOrderAsync(long orderItemId, CancellationToken cancellationToken = default)
             => Task.FromResult(OrderItems.FirstOrDefault(oi => oi.OrderItemId == orderItemId));

@@ -477,13 +477,26 @@ public class OrderRepository : IOrderRepository
     public async Task<Order?> GetOrderWithDetailsForUpdateAsync(
         long orderId,
         CancellationToken cancellationToken = default)
-        => await _context.Orders
-            .Include(o => o.SellerOrders)
-                .ThenInclude(so => so.Items)
-            .Include(o => o.SellerOrders)
-                .ThenInclude(so => so.Seller)
-            .Include(o => o.Payments)
-            .FirstOrDefaultAsync(o => o.OrderId == orderId, cancellationToken);
+    {
+        var order = await _context.Orders
+            .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {orderId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (order == null) return null;
+
+        await _context.Entry(order)
+            .Collection(o => o.SellerOrders)
+            .Query()
+            .Include(so => so.Items)
+            .Include(so => so.Seller)
+            .LoadAsync(cancellationToken);
+
+        await _context.Entry(order)
+            .Collection(o => o.Payments)
+            .LoadAsync(cancellationToken);
+
+        return order;
+    }
 
     public async Task<List<StockReservation>> GetActiveReservationsByOrderItemsAsync(
         IReadOnlyCollection<long> orderItemIds,

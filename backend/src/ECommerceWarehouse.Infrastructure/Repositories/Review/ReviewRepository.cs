@@ -47,7 +47,8 @@ public class ReviewRepository : IReviewRepository
                 Rating = r.Rating,
                 Comment = r.Comment,
                 IsVisible = r.IsVisible,
-                CreatedAt = r.CreatedAt
+                CreatedAt = r.CreatedAt,
+                ImageUrls = r.Images.OrderBy(i => i.DisplayOrder).Select(i => i.ImageUrl).ToList()
             })
             .ToListAsync(cancellationToken);
 
@@ -57,6 +58,66 @@ public class ReviewRepository : IReviewRepository
             TotalReviews = totalCount,
             Reviews = PagedResult<ReviewDto>.Create(items, query.NormalizedPage, query.NormalizedPageSize, totalCount)
         };
+    }
+
+    public async Task<PagedResult<AdminReviewDto>> GetAdminReviewsAsync(
+        AdminReviewQueryDto query,
+        CancellationToken cancellationToken = default)
+    {
+        var q = _context.Reviews.AsNoTracking().AsQueryable();
+
+        if (query.ProductId.HasValue && query.ProductId.Value > 0)
+        {
+            q = q.Where(r => r.OrderItem.Variant.ProductId == query.ProductId.Value);
+        }
+
+        if (query.Rating.HasValue && query.Rating.Value >= 1 && query.Rating.Value <= 5)
+        {
+            q = q.Where(r => r.Rating == query.Rating.Value);
+        }
+
+        if (query.IsVisible.HasValue)
+        {
+            q = q.Where(r => r.IsVisible == query.IsVisible.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var term = query.Search.Trim();
+            q = q.Where(r =>
+                (r.Comment != null && r.Comment.Contains(term)) ||
+                r.OrderItem.ProductNameSnapshot.Contains(term) ||
+                r.OrderItem.SKUSnapshot.Contains(term) ||
+                (r.Customer.FullName != null && r.Customer.FullName.Contains(term)));
+        }
+
+        var totalCount = await q.CountAsync(cancellationToken);
+
+        var items = await q
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.ReviewId)
+            .Skip((query.NormalizedPage - 1) * query.NormalizedPageSize)
+            .Take(query.NormalizedPageSize)
+            .Select(r => new AdminReviewDto
+            {
+                ReviewId = r.ReviewId,
+                CustomerId = r.CustomerId,
+                CustomerName = r.Customer.FullName ?? r.Customer.Username ?? $"Khách #{r.CustomerId}",
+                OrderItemId = r.OrderItemId,
+                VariantId = r.OrderItem.VariantId,
+                SKU = r.OrderItem.SKUSnapshot,
+                ProductId = r.OrderItem.Variant.ProductId,
+                ProductName = r.OrderItem.ProductNameSnapshot,
+                ShopName = r.OrderItem.Variant.Product.Shop.ShopName,
+                Rating = r.Rating,
+                Comment = r.Comment,
+                IsVisible = r.IsVisible,
+                CreatedAt = r.CreatedAt,
+                ImageUrls = r.Images.OrderBy(i => i.DisplayOrder).Select(i => i.ImageUrl).ToList()
+            })
+            .ToListAsync(cancellationToken);
+
+        return PagedResult<AdminReviewDto>.Create(items, query.NormalizedPage, query.NormalizedPageSize, totalCount);
     }
 
     public async Task<OrderItem?> GetOrderItemWithOrderAsync(long orderItemId, CancellationToken cancellationToken = default)
@@ -86,7 +147,8 @@ public class ReviewRepository : IReviewRepository
                 Rating = r.Rating,
                 Comment = r.Comment,
                 IsVisible = r.IsVisible,
-                CreatedAt = r.CreatedAt
+                CreatedAt = r.CreatedAt,
+                ImageUrls = r.Images.OrderBy(i => i.DisplayOrder).Select(i => i.ImageUrl).ToList()
             })
             .FirstOrDefaultAsync(cancellationToken);
 

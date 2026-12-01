@@ -6,6 +6,7 @@ import { authService } from "@/services/authService";
 import { GoogleSignInButton } from "@/features/auth/components/GoogleSignInButton";
 import { useAuthStore } from "@/stores/authStore";
 import type { AuthResponse } from "@/types/auth";
+import { mergeGuestSessionAfterLogin } from "@/utils/behaviorTracker";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { getDefaultRouteForUser, hasRole, ROLES } from "@/utils/roleUtils";
 
@@ -82,6 +83,8 @@ export const LoginPage: React.FC = () => {
       setLoading(true);
       const data = await authService.login({ email: cleanEmail, password: cleanPass });
       setAuth(data);
+      // Đồng bộ lịch sử duyệt web ẩn danh sang tài khoản vừa đăng nhập (không chặn điều hướng)
+      void mergeGuestSessionAfterLogin();
       redirectByRole(data);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err));

@@ -78,3 +78,15 @@ public class CreatePaymentRequestValidator : AbstractValidator<CreatePaymentRequ
             .WithMessage("Phương thức thanh toán không hợp lệ.");
     }
 }
+
+public class PaymentCallbackRequestValidator : AbstractValidator<PaymentCallbackRequestDto>
+{
+    public PaymentCallbackRequestValidator()
+    {
+        RuleFor(x => x.OrderId).GreaterThan(0);
+        RuleFor(x => x.TransactionCode)
+            .NotEmpty().WithMessage("Mã giao dịch (TransactionCode) là bắt buộc.")
+            .MaximumLength(100);
+        RuleFor(x => x.FailureReason).MaximumLength(500);
+    }
+}

@@ -41,19 +41,20 @@ public class RefundService : IRefundService
     public async Task<RefundDto> ApproveAsync(long refundId, CancellationToken cancellationToken = default)
     {
         var adminId = RequireCurrentUserId();
-        var refund = await _refundRepository.GetByIdWithDetailsAsync(refundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refundId);
-
-        if (refund.RefundStatus != RefundStatuses.Pending)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt yêu cầu hoàn tiền ở trạng thái Pending (hiện tại: '{refund.RefundStatus}').",
-                409);
-        }
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var refund = await _refundRepository.GetByIdWithDetailsForUpdateAsync(refundId, ct)
+                ?? throw new NotFoundException("Refund", refundId);
+
+            if (refund.RefundStatus != RefundStatuses.Pending)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt yêu cầu hoàn tiền ở trạng thái Pending (hiện tại: '{refund.RefundStatus}').",
+                    409);
+            }
+
             var payment = await _refundRepository.GetPaymentForUpdateAsync(refund.PaymentId, ct)
                 ?? throw new NotFoundException("Payment", refund.PaymentId);
 
@@ -72,8 +73,8 @@ public class RefundService : IRefundService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _refundRepository.GetDtoByIdAsync(refund.RefundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refund.RefundId);
+        return await _refundRepository.GetDtoByIdAsync(refundId, cancellationToken)
+            ?? throw new NotFoundException("Refund", refundId);
     }
 
     public async Task<RefundDto> RejectAsync(
@@ -84,45 +85,49 @@ public class RefundService : IRefundService
         await _rejectValidator.ValidateAndThrowAsync(request, cancellationToken);
         var adminId = RequireCurrentUserId();
 
-        var refund = await _refundRepository.GetByIdWithDetailsAsync(refundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refundId);
-
-        if (refund.RefundStatus != RefundStatuses.Pending && refund.RefundStatus != RefundStatuses.Approved)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể từ chối hoàn tiền ở trạng thái '{refund.RefundStatus}'.",
-                409);
-        }
+            var refund = await _refundRepository.GetByIdWithDetailsForUpdateAsync(refundId, ct)
+                ?? throw new NotFoundException("Refund", refundId);
 
-        refund.RefundStatus = RefundStatuses.Rejected;
-        refund.Reason = request.Reason.Trim();
-        refund.ApprovedBy = adminId;
-        refund.ProcessedAt = DateTime.UtcNow;
+            if (refund.RefundStatus != RefundStatuses.Pending && refund.RefundStatus != RefundStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể từ chối hoàn tiền ở trạng thái '{refund.RefundStatus}'.",
+                    409);
+            }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            refund.RefundStatus = RefundStatuses.Rejected;
+            refund.Reason = request.Reason.Trim();
+            refund.ApprovedBy = adminId;
+            refund.ProcessedAt = DateTime.UtcNow;
 
-        return await _refundRepository.GetDtoByIdAsync(refund.RefundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refund.RefundId);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _refundRepository.GetDtoByIdAsync(refundId, cancellationToken)
+            ?? throw new NotFoundException("Refund", refundId);
     }
 
     public async Task<RefundDto> CompleteAsync(long refundId, CancellationToken cancellationToken = default)
     {
         var adminId = RequireCurrentUserId();
-        var refund = await _refundRepository.GetByIdWithDetailsAsync(refundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refundId);
-
-        if (refund.RefundStatus != RefundStatuses.Approved)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể hoàn tất yêu cầu hoàn tiền đã Approved (hiện tại: '{refund.RefundStatus}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var refund = await _refundRepository.GetByIdWithDetailsForUpdateAsync(refundId, ct)
+                ?? throw new NotFoundException("Refund", refundId);
+
+            if (refund.RefundStatus != RefundStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể hoàn tất yêu cầu hoàn tiền đã Approved (hiện tại: '{refund.RefundStatus}').",
+                    409);
+            }
+
             var payment = await _refundRepository.GetPaymentForUpdateAsync(refund.PaymentId, ct)
                 ?? throw new NotFoundException("Payment", refund.PaymentId);
 
@@ -135,11 +140,15 @@ public class RefundService : IRefundService
                     409);
             }
 
+            var totalCompletedBefore = await _refundRepository.GetTotalCompletedRefundsForPaymentAsync(
+                payment.PaymentId, refund.RefundId, ct);
+            var totalCompleted = totalCompletedBefore + refund.Amount;
+
             refund.RefundStatus = RefundStatuses.Completed;
             refund.ApprovedBy ??= adminId;
             refund.ProcessedAt = now;
 
-            payment.PaymentStatus = totalNonRejected >= payment.Amount
+            payment.PaymentStatus = totalCompleted >= payment.Amount
                 ? PaymentStatuses.Refunded
                 : PaymentStatuses.PartiallyRefunded;
             payment.UpdatedAt = now;
@@ -151,16 +160,34 @@ public class RefundService : IRefundService
 
                 if (refund.ReturnRequest.SellerOrder != null)
                 {
-                    refund.ReturnRequest.SellerOrder.Status = SellerOrderStatuses.Returned;
-                    refund.ReturnRequest.SellerOrder.UpdatedAt = now;
+                    var fullyReturned = await _refundRepository.IsSellerOrderFullyReturnedAsync(
+                        refund.ReturnRequest.SellerOrderId,
+                        refund.ReturnRequest.ReturnRequestId,
+                        ct);
+
+                    if (fullyReturned)
+                    {
+                        refund.ReturnRequest.SellerOrder.Status = SellerOrderStatuses.Returned;
+                        refund.ReturnRequest.SellerOrder.UpdatedAt = now;
+
+                        if (refund.ReturnRequest.SellerOrder.Order != null)
+                        {
+                            var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(refund.ReturnRequest.SellerOrder.Order);
+                            if (nextOrderStatus != refund.ReturnRequest.SellerOrder.Order.OrderStatus)
+                            {
+                                refund.ReturnRequest.SellerOrder.Order.OrderStatus = nextOrderStatus;
+                                refund.ReturnRequest.SellerOrder.Order.UpdatedAt = now;
+                            }
+                        }
+                    }
                 }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _refundRepository.GetDtoByIdAsync(refund.RefundId, cancellationToken)
-            ?? throw new NotFoundException("Refund", refund.RefundId);
+        return await _refundRepository.GetDtoByIdAsync(refundId, cancellationToken)
+            ?? throw new NotFoundException("Refund", refundId);
     }
 
     private long RequireCurrentUserId()

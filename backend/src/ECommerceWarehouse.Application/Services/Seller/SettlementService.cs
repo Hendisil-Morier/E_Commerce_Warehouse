@@ -132,6 +132,14 @@ public class SettlementService : ISettlementService
                 409);
         }
 
+        if (settlement.CreatedBy == adminId)
+        {
+            throw new BusinessException(
+                ErrorCodes.SelfApprovalNotAllowed,
+                "Người tạo phiếu đối soát không được tự duyệt chính phiếu đó.",
+                409);
+        }
+
         settlement.Status = SettlementStatuses.Approved;
         settlement.ApprovedBy = adminId;
         settlement.ApprovedAt = DateTime.UtcNow;

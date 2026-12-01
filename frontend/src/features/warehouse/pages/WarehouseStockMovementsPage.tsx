@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { FileText, Lock, RotateCcw } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { useOperationsStore } from "@/services/operationsStore";
-import type { StockMovementRecordDto, StockMovementType } from "@/types/operations";
+import { warehouseService, type StockMovementApiDto } from "@/services/warehouse.service";
+import type { StockMovementType } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 const MOVEMENT_OPTIONS: Array<{ value: "ALL" | StockMovementType; label: string }> = [
@@ -31,7 +34,7 @@ function formatDelta(val: number): string {
   return String(val);
 }
 
-function getReferenceLink(m: StockMovementRecordDto): string | null {
+function getReferenceLink(m: StockMovementApiDto): string | null {
   if (m.referenceType === "Receipt") return `/warehouse/receipts/${m.referenceId}`;
   if (m.referenceType === "Issue") return `/warehouse/issues/${m.referenceId}`;
   if (m.referenceType === "ReturnRequest") return `/warehouse/returns`;
@@ -40,35 +43,57 @@ function getReferenceLink(m: StockMovementRecordDto): string | null {
 
 export const WarehouseStockMovementsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const movements = useOperationsStore((s) => s.stockMovements);
+  const variantIdParam = searchParams.get("variantId");
+  const variantId = variantIdParam ? Number(variantIdParam) : undefined;
 
   const [query, setQuery] = useState(searchParams.get("sku") ?? "");
   const [movementType, setMovementType] = useState<"ALL" | StockMovementType>("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
+  const movementsQuery = useQuery({
+    queryKey: [
+      "warehouse",
+      "stock-movements",
+      { variantId, movementType, fromDate, toDate },
+    ],
+    queryFn: () =>
+      warehouseService.getStockMovements({
+        variantId: variantId && variantId > 0 ? variantId : undefined,
+        movementType: movementType !== "ALL" ? movementType : undefined,
+        from: fromDate ? `${fromDate}T00:00:00Z` : undefined,
+        to: toDate ? `${toDate}T23:59:59Z` : undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
+  const movements = useMemo(
+    () => movementsQuery.data?.items ?? [],
+    [movementsQuery.data]
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (!q) return movements;
     return movements.filter((m) => {
-      if (movementType !== "ALL" && m.movementType !== movementType) return false;
-      if (fromDate && m.createdAt.slice(0, 10) < fromDate) return false;
-      if (toDate && m.createdAt.slice(0, 10) > toDate) return false;
-      if (!q) return true;
+      const refCode = `${m.referenceType}#${m.referenceId}`.toLowerCase();
       return (
         m.sku.toLowerCase().includes(q) ||
         m.productName.toLowerCase().includes(q) ||
         m.locationCode.toLowerCase().includes(q) ||
-        m.referenceCode.toLowerCase().includes(q) ||
-        m.createdByName.toLowerCase().includes(q)
+        refCode.includes(q) ||
+        (m.createdByName?.toLowerCase().includes(q) ?? false) ||
+        (m.note?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [movements, movementType, fromDate, toDate, query]);
+  }, [movements, query]);
 
   return (
     <section>
       <PageHeader
         title="Thẻ kho (Sổ cái StockMovements)"
-        subtitle="Sổ cái biến động tồn kho chỉ-thêm (append-only): tách rõ biến động OnHand và Reserved cùng chứng từ gốc & người thực hiện."
+        subtitle="Sổ cái biến động tồn kho chỉ-thêm (append-only) trực tiếp từ MySQL: tách rõ biến động OnHand và Reserved cùng chứng từ gốc & người thực hiện."
         badge={
           <span className="ew-chip">
             <Lock size={12} aria-hidden="true" />
@@ -77,14 +102,12 @@ export const WarehouseStockMovementsPage: React.FC = () => {
         }
       />
 
-      <MockDataNotice endpointHint="GET /api/v1/stock-movements?variantId&from&to" />
-
       <div className="ew-card ew-toolbar" style={{ marginBottom: "16px", flexWrap: "wrap" }}>
         <div className="ew-toolbar__search">
           <SearchInput
             value={query}
             onChange={setQuery}
-            placeholder="Tìm theo SKU, vị trí kệ, chứng từ (PN/PX/RMA) hoặc người thực hiện..."
+            placeholder="Tìm theo SKU, vị trí kệ, chứng từ hoặc người thực hiện..."
             ariaLabel="Tìm kiếm thẻ kho"
           />
         </div>
@@ -133,7 +156,20 @@ export const WarehouseStockMovementsPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {movementsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={6} height={22} />
+          </div>
+        </div>
+      ) : movementsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(movementsQuery.error)}
+            onRetry={() => movementsQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<FileText size={28} />}
@@ -160,6 +196,7 @@ export const WarehouseStockMovementsPage: React.FC = () => {
               <tbody>
                 {filtered.map((m) => {
                   const refLink = getReferenceLink(m);
+                  const refLabel = `${m.referenceType} #${m.referenceId}`;
                   const onHandColor =
                     m.onHandChange > 0
                       ? "var(--color-primary)"
@@ -210,17 +247,19 @@ export const WarehouseStockMovementsPage: React.FC = () => {
                             to={refLink}
                             style={{ fontWeight: 700, color: "var(--color-primary)", textDecoration: "underline" }}
                           >
-                            {m.referenceCode}
+                            {refLabel}
                           </Link>
                         ) : (
-                          <span style={{ fontWeight: 600 }}>{m.referenceCode}</span>
+                          <span style={{ fontWeight: 600 }}>{refLabel}</span>
                         )}
                         <div style={{ fontSize: "0.74rem", color: "var(--color-muted)" }}>
                           {m.referenceType}
                         </div>
                       </td>
                       <td>
-                        <div style={{ fontSize: "0.84rem", fontWeight: 600 }}>{m.createdByName}</div>
+                        <div style={{ fontSize: "0.84rem", fontWeight: 600 }}>
+                          {m.createdByName ?? "Hệ thống"}
+                        </div>
                         {m.note && (
                           <div style={{ fontSize: "0.75rem", color: "var(--color-muted)", maxWidth: "240px" }}>
                             {m.note}

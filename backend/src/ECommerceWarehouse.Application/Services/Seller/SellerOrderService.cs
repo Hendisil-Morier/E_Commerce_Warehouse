@@ -16,6 +16,7 @@ public class SellerOrderService : ISellerOrderService
     private readonly IRefundRepository _refundRepository;
     private readonly IInventoryIssueRepository _issueRepository;
     private readonly IInventoryLedgerService _inventoryLedgerService;
+    private readonly IApprovedSellerResolver _approvedSellerResolver;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<SellerOrderQueryDto> _queryValidator;
@@ -28,6 +29,7 @@ public class SellerOrderService : ISellerOrderService
         IRefundRepository refundRepository,
         IInventoryIssueRepository issueRepository,
         IInventoryLedgerService inventoryLedgerService,
+        IApprovedSellerResolver approvedSellerResolver,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<SellerOrderQueryDto> queryValidator,
@@ -39,6 +41,7 @@ public class SellerOrderService : ISellerOrderService
         _refundRepository = refundRepository;
         _issueRepository = issueRepository;
         _inventoryLedgerService = inventoryLedgerService;
+        _approvedSellerResolver = approvedSellerResolver;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _queryValidator = queryValidator;
@@ -61,7 +64,6 @@ public class SellerOrderService : ISellerOrderService
         var sellerId = await RequireSellerIdAsync(cancellationToken);
         return await _orderRepository.GetSellerOrderStatusCountsAsync(sellerId, cancellationToken);
     }
-
     public async Task<SellerOrderDetailDto> GetMySellerOrderByIdAsync(
         long sellerOrderId,
         CancellationToken cancellationToken = default)
@@ -75,7 +77,8 @@ public class SellerOrderService : ISellerOrderService
         long sellerOrderId,
         CancellationToken cancellationToken = default)
     {
-        var sellerId = await RequireSellerIdAsync(cancellationToken);
+        var approvedSeller = await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
+        var sellerId = approvedSeller.SellerId;
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
         var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, cancellationToken);
@@ -92,6 +95,8 @@ public class SellerOrderService : ISellerOrderService
                 409);
         }
 
+        var now = DateTime.UtcNow;
+
         if (sellerOrder.Order.OrderStatus == OrderStatuses.Cancelled ||
             sellerOrder.Order.OrderStatus == OrderStatuses.Expired)
         {
@@ -101,7 +106,34 @@ public class SellerOrderService : ISellerOrderService
                 409);
         }
 
-        var now = DateTime.UtcNow;
+        if (sellerOrder.Order.OrderStatus == OrderStatuses.PendingPayment)
+        {
+            if (sellerOrder.Order.ExpiresAt.HasValue && sellerOrder.Order.ExpiresAt.Value <= now)
+            {
+                throw new BusinessException(
+                    ErrorCodes.OrderExpired,
+                    "Đơn hàng đã quá hạn thanh toán, không thể xác nhận.",
+                    409);
+            }
+
+            throw new BusinessException(
+                ErrorCodes.InvalidStatusTransition,
+                "Đơn hàng chưa được thanh toán, không thể xác nhận.",
+                409);
+        }
+
+        var hasFulfillablePayment = sellerOrder.Order.Payments.Any(p =>
+            p.PaymentMethod == PaymentMethods.COD ||
+            p.PaymentStatus == PaymentStatuses.Paid ||
+            p.PaymentStatus == PaymentStatuses.PartiallyRefunded);
+
+        if (!hasFulfillablePayment)
+        {
+            throw new BusinessException(
+                ErrorCodes.InvalidStatusTransition,
+                "Đơn hàng chưa hoàn tất thanh toán (hoặc không phải COD), không thể xác nhận.",
+                409);
+        }
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             sellerOrder.Status = SellerOrderStatuses.Confirmed;
@@ -135,13 +167,81 @@ public class SellerOrderService : ISellerOrderService
                     ct);
             }
 
-            // Tự sinh Phiếu xuất kho (Draft) từ các dòng giữ chỗ Active của đơn con này
+            // Tự sinh Phiếu xuất kho (Draft) từ các dòng giữ chỗ Active của đơn con này.
+            // Nếu phiếu xuất trước đã bị hủy khiến reservation đã bị Release, tự động giữ chỗ lại từ tồn khả dụng trong kho.
             if (sellerOrder.WarehouseId.HasValue &&
                 !await _issueRepository.ExistsForSellerOrderAsync(sellerOrder.SellerOrderId, ct))
             {
                 var itemIds = sellerOrder.Items.Select(i => i.OrderItemId).ToList();
                 var reservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(itemIds, ct);
 
+                if (reservations.Count == 0 && sellerOrder.Items.Count > 0)
+                {
+                    var warehouseId = sellerOrder.WarehouseId.Value;
+                    var plannedBins = new List<(OrderItem Item, List<(Inventory Bin, int Qty)> Bins)>();
+
+                    foreach (var item in sellerOrder.Items)
+                    {
+                        var candidateBins = (await _orderRepository.GetSellablePlatformInventoriesAsync(item.VariantId, ct))
+                            .Where(i => i.WarehouseId == warehouseId)
+                            .ToList();
+
+                        var remaining = item.Quantity;
+                        var picked = new List<(Inventory Bin, int Qty)>();
+                        foreach (var bin in candidateBins)
+                        {
+                            if (remaining <= 0) break;
+                            var available = bin.QuantityOnHand - bin.QuantityReserved;
+                            if (available <= 0) continue;
+
+                            var take = Math.Min(remaining, available);
+                            picked.Add((bin, take));
+                            remaining -= take;
+                        }
+
+                        if (remaining > 0)
+                        {
+                            throw new BusinessException(
+                                ErrorCodes.InsufficientStock,
+                                $"Sản phẩm (Variant #{item.VariantId}) không đủ tồn kho khả dụng tại kho #{warehouseId} để giữ chỗ lại cho đơn con #{sellerOrder.SellerOrderId}.",
+                                409);
+                        }
+
+                        plannedBins.Add((item, picked));
+                    }
+
+                    var reallocated = new List<StockReservation>();
+                    foreach (var (item, bins) in plannedBins)
+                    {
+                        foreach (var (bin, take) in bins)
+                        {
+                            await _inventoryLedgerService.ReserveStockAtomicAsync(
+                                bin.InventoryId,
+                                take,
+                                item.OrderItemId,
+                                userId,
+                                $"Giữ chỗ lại khi xác nhận đơn con #{sellerOrder.SellerOrderId} ({sellerOrder.Order.OrderCode})",
+                                ct);
+
+                            var reservation = new StockReservation
+                            {
+                                OrderItemId = item.OrderItemId,
+                                WarehouseId = bin.WarehouseId,
+                                LocationId = bin.LocationId,
+                                VariantId = item.VariantId,
+                                Quantity = take,
+                                Status = ReservationStatuses.Active,
+                                ExpiresAt = null,
+                                CreatedAt = now
+                            };
+                            await _orderRepository.AddStockReservationAsync(reservation, ct);
+                            reallocated.Add(reservation);
+                        }
+                    }
+
+                    await _unitOfWork.SaveChangesAsync(ct);
+                    reservations = reallocated;
+                }
                 if (reservations.Count > 0)
                 {
                     var issue = new InventoryIssue
@@ -191,7 +291,6 @@ public class SellerOrderService : ISellerOrderService
                     sendCustomerEmailIfImportant: true,
                     ct);
             }
-
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
@@ -205,7 +304,8 @@ public class SellerOrderService : ISellerOrderService
         CancellationToken cancellationToken = default)
     {
         await _cancelValidator.ValidateAndThrowAsync(request, cancellationToken);
-        var sellerId = await RequireSellerIdAsync(cancellationToken);
+        var approvedSeller = await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
+        var sellerId = approvedSeller.SellerId;
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
         var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, cancellationToken);
@@ -227,6 +327,24 @@ public class SellerOrderService : ISellerOrderService
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var linkedIssues = await _issueRepository.GetBySellerOrderIdsAsync([sellerOrder.SellerOrderId], ct);
+            if (linkedIssues.Any(i => i.Status == IssueStatuses.Dispatched))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Không thể hủy đơn con vì phiếu xuất kho đã hoàn tất xuất hàng.",
+                    409);
+            }
+
+            foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
+            {
+                linkedIssue.Status = IssueStatuses.Cancelled;
+                var cancelNote = $"Tự động hủy do Seller hủy đơn con #{sellerOrder.SellerOrderId}: {reason}";
+                var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
+                    ? cancelNote
+                    : $"{linkedIssue.Note} | {cancelNote}";
+                linkedIssue.Note = combined.Length <= 500 ? combined : combined[..500];
+            }
             var itemIds = sellerOrder.Items.Select(i => i.OrderItemId).ToList();
             var activeReservations = await _orderRepository.GetActiveReservationsByOrderItemsAsync(itemIds, ct);
 
@@ -262,7 +380,9 @@ public class SellerOrderService : ISellerOrderService
                 now,
                 ct);
 
-            var paidPayment = sellerOrder.Order.Payments.FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+            var paidPayment = sellerOrder.Order.Payments.FirstOrDefault(p =>
+                p.PaymentMethod != PaymentMethods.COD &&
+                (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
             if (paidPayment != null)
             {
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)

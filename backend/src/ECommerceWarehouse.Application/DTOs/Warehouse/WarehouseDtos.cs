@@ -17,6 +17,9 @@ public class WarehouseDto
     public long? OwnerSellerId { get; set; }
     public string? OwnerSellerName { get; set; }
     public string Address { get; set; } = null!;
+    public string? Province { get; set; }
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public bool IsActive { get; set; }
     public int LocationCount { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -29,6 +32,9 @@ public class CreateWarehouseRequestDto
     public string WarehouseType { get; set; } = "Platform";
     public long? OwnerSellerId { get; set; }
     public string Address { get; set; } = null!;
+    public string? Province { get; set; }
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
 }
 
 public class WarehouseLocationDto

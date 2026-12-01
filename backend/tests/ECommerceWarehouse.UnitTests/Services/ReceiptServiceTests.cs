@@ -42,6 +42,9 @@ public class ReceiptServiceTests
         public Task<InventoryReceipt?> GetByIdWithDetailsAsync(long receiptId, CancellationToken cancellationToken = default)
             => Task.FromResult(Receipts.FirstOrDefault(r => r.ReceiptId == receiptId));
 
+        public Task<InventoryReceipt?> GetByIdWithDetailsForUpdateAsync(long receiptId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(receiptId, cancellationToken);
+
         public Task<ReceiptDto?> GetDtoByIdAsync(long receiptId, CancellationToken cancellationToken = default)
         {
             var r = Receipts.FirstOrDefault(x => x.ReceiptId == receiptId);
@@ -67,6 +70,12 @@ public class ReceiptServiceTests
         public Task<long?> GetVariantSellerIdAsync(long variantId, CancellationToken cancellationToken = default)
             => Task.FromResult(VariantSellers.TryGetValue(variantId, out var sid) ? (long?)sid : null);
 
+        public Task<bool> TransferExistsAsync(long transferId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+
+        public Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+
         public Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default)
         {
             receipt.ReceiptId = Receipts.Count + 1;
@@ -86,6 +95,8 @@ public class ReceiptServiceTests
             => throw new NotImplementedException();
         public Task<Warehouse?> GetByIdAsync(long warehouseId, CancellationToken cancellationToken = default)
             => Task.FromResult(Warehouses.FirstOrDefault(w => w.WarehouseId == warehouseId));
+        public Task<bool> WarehouseHasStockOrActiveReservationsAsync(long warehouseId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
         public Task<bool> SellerExistsAsync(long sellerId, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
         public Task AddWarehouseAsync(Warehouse warehouse, CancellationToken cancellationToken = default) => Task.CompletedTask;

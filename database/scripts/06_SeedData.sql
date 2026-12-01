@@ -7,14 +7,15 @@
  Chạy sau   : 05_TriggersAndViews.sql
 
  DANH SÁCH MỤC:
-   1. Vai trò (Roles)
+   1. Vai trò (Roles — bao gồm CustomerSupport dự phòng cho giai đoạn sau)
    2. Hãng vận chuyển (Carriers)
-   3. Danh mục gốc (Categories)
+   3. Danh mục gốc & danh mục con (Categories)
    4. Kho sàn mặc định và các khu vực/vị trí (Warehouses, WarehouseLocations)
+   5. Dữ liệu demo môi trường phát triển (tài khoản mẫu, sản phẩm, tồn kho, đơn hàng)
 
- KHÔNG seed tài khoản người dùng ở đây vì PasswordHash phải do ứng dụng sinh (BCrypt/PBKDF2).
- Hãy tạo tài khoản Admin đầu tiên bằng code (DataSeeder khi khởi động API) hoặc endpoint đăng ký,
- sau đó gán vai trò 'Admin' trong UserRoles.
+ LƯU Ý BẢO MẬT:
+   - Tài khoản mẫu trong file này chỉ dành cho môi trường phát triển / kiểm thử.
+   - Khi khởi động WebAPI, DataSeeder cũng tự chuẩn hóa mật khẩu hash PBKDF2 từ cấu hình môi trường.
 
  Script an toàn khi chạy lại nhiều lần (dùng INSERT IGNORE / kiểm tra tồn tại).
 ================================================================================

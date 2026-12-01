@@ -1,15 +1,18 @@
 import React, { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpFromLine, Barcode, Eye, PackageCheck, RotateCcw } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { useOperationsStore } from "@/services/operationsStore";
+import { warehouseService } from "@/services/warehouse.service";
 import { ISSUE_TYPE_LABELS, type IssueStatus } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 const ISSUE_TABS: Array<{ value: "ALL" | IssueStatus; label: string }> = [
@@ -24,33 +27,36 @@ const ISSUE_TABS: Array<{ value: "ALL" | IssueStatus; label: string }> = [
 
 export const WarehouseIssuesPage: React.FC = () => {
   const navigate = useNavigate();
-  const issues = useOperationsStore((s) => s.issues);
   const { filters, setFilter, resetFilters } = useUrlFilters({
     defaults: { status: "ALL", q: "" },
   });
 
+  const issuesQuery = useQuery({
+    queryKey: ["warehouse", "issues", { search: filters.q.trim() }],
+    queryFn: () =>
+      warehouseService.getIssues({
+        search: filters.q.trim() || undefined,
+        page: 1,
+        pageSize: 100,
+      }),
+  });
+
+  const issues = useMemo(
+    () => issuesQuery.data?.items ?? [],
+    [issuesQuery.data]
+  );
+
   const filtered = useMemo(() => {
-    const q = filters.q.trim().toLowerCase();
-    return issues.filter((iss) => {
-      if (filters.status !== "ALL" && iss.status !== filters.status) return false;
-      if (!q) return true;
-      return (
-        iss.issueCode.toLowerCase().includes(q) ||
-        (iss.sellerOrderCode?.toLowerCase().includes(q) ?? false) ||
-        (iss.orderCode?.toLowerCase().includes(q) ?? false) ||
-        (iss.customerName?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [issues, filters.status, filters.q]);
+    if (filters.status === "ALL") return issues;
+    return issues.filter((iss) => iss.status === filters.status);
+  }, [issues, filters.status]);
 
   return (
     <section>
       <PageHeader
         title="Danh sách phiếu xuất kho (W6)"
-        subtitle="Điều phối quy trình xuất kho chuẩn CSDL: Draft → Approved → Picking (W7-Pick) → Packed (W7-Pack) → Dispatched (trừ tồn)."
+        subtitle="Điều phối quy trình xuất kho chuẩn CSDL trực tiếp trên MySQL: Draft → Approved → Picking (W7-Pick) → Packed (W7-Pack) → Dispatched (trừ tồn)."
       />
-
-      <MockDataNotice endpointHint="GET /api/v1/issues?status= · POST /api/v1/issues/{id}/approve|start-picking|pack|dispatch" />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái phiếu xuất">
         {ISSUE_TABS.map((tab) => {
@@ -80,7 +86,7 @@ export const WarehouseIssuesPage: React.FC = () => {
           <SearchInput
             value={filters.q}
             onChange={(v) => setFilter("q", v)}
-            placeholder="Tìm mã phiếu xuất (PX-...), mã đơn con (SO-...), đơn tổng hoặc tên khách..."
+            placeholder="Tìm mã phiếu xuất (ISS-...), mã đơn tổng hoặc ghi chú..."
             ariaLabel="Tìm kiếm phiếu xuất kho"
           />
         </div>
@@ -91,12 +97,25 @@ export const WarehouseIssuesPage: React.FC = () => {
         )}
       </div>
 
-      {filtered.length === 0 ? (
+      {issuesQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : issuesQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(issuesQuery.error)}
+            onRetry={() => issuesQuery.refetch()}
+          />
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<ArrowUpFromLine size={28} />}
             title="Chưa có phiếu xuất kho phù hợp"
-            description="Khi Seller xác nhận đơn con, phiếu xuất OrderFulfillment sẽ xuất hiện tại đây."
+            description="Khi Seller xác nhận đơn con, phiếu xuất OrderFulfillment sẽ tự động xuất hiện tại đây."
           />
         </div>
       ) : (
@@ -106,7 +125,7 @@ export const WarehouseIssuesPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>Mã phiếu xuất / Ngày tạo</th>
-                  <th>Đơn con gốc &amp; Khách hàng</th>
+                  <th>Đơn hàng gốc &amp; Kho</th>
                   <th>Loại xuất (IssueType)</th>
                   <th className="ew-table__cell--center">Tiến độ lấy hàng</th>
                   <th>Trạng thái</th>
@@ -115,10 +134,7 @@ export const WarehouseIssuesPage: React.FC = () => {
               </thead>
               <tbody>
                 {filtered.map((iss) => {
-                  const totalUnits = iss.details.reduce((s, d) => s + d.quantity, 0);
-                  const pickedUnits = iss.details.reduce((s, d) => s + d.pickedQuantity, 0);
-                  const allPicked = pickedUnits >= totalUnits && totalUnits > 0;
-
+                  const allPicked = iss.totalQuantity > 0 && iss.totalPickedQuantity >= iss.totalQuantity;
                   return (
                     <tr key={iss.issueId}>
                       <td>
@@ -131,15 +147,15 @@ export const WarehouseIssuesPage: React.FC = () => {
                       </td>
                       <td>
                         <div className="ks-tabular" style={{ fontWeight: 600 }}>
-                          {iss.sellerOrderCode ?? "Xuất nội bộ / không gắn đơn"}
+                          {iss.orderCode ?? (iss.sellerOrderId ? `SellerOrder #${iss.sellerOrderId}` : "Xuất nội bộ")}
                         </div>
                         <div style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                          {iss.customerName ? `${iss.customerName} · ${iss.shopName}` : iss.shopName ?? "—"}
+                          {iss.warehouseName}
                         </div>
                       </td>
-                      <td>{ISSUE_TYPE_LABELS[iss.issueType]}</td>
+                      <td>{ISSUE_TYPE_LABELS[iss.issueType] ?? iss.issueType}</td>
                       <td className="ew-table__cell--center ks-tabular">
-                        <strong>{pickedUnits}</strong> / {totalUnits} SP ({iss.details.length} dòng)
+                        <strong>{iss.totalPickedQuantity}</strong> / {iss.totalQuantity} SP ({iss.details.length} dòng)
                       </td>
                       <td>
                         <StatusBadge status={iss.status} domain="issue" />

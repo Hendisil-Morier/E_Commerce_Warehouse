@@ -26,7 +26,34 @@ public class ReturnRepository : IReturnRepository
         => await _context.SellerOrders
             .Include(so => so.Order)
             .Include(so => so.Items)
+            .Include(so => so.Shipments)
             .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
+
+    public async Task<SellerOrder?> GetSellerOrderForReturnForUpdateAsync(
+        long sellerOrderId,
+        CancellationToken cancellationToken = default)
+    {
+        var sellerOrder = await _context.SellerOrders
+            .FromSqlInterpolated($"SELECT * FROM SellerOrders WHERE SellerOrderId = {sellerOrderId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sellerOrder == null) return null;
+
+        await _context.Entry(sellerOrder).Reference(so => so.Order).LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder).Collection(so => so.Items).LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder).Collection(so => so.Shipments).LoadAsync(cancellationToken);
+
+        return sellerOrder;
+    }
+
+    public async Task<bool> IsSellerOrderSettledAsync(
+        long sellerOrderId,
+        CancellationToken cancellationToken = default)
+        => await _context.SellerSettlementItems
+            .AsNoTracking()
+            .AnyAsync(
+                si => si.SellerOrderId == sellerOrderId && si.Settlement.Status != "Cancelled",
+                cancellationToken);
 
     public async Task<int> GetAlreadyReturnedQuantityAsync(
         long orderItemId,
@@ -54,14 +81,20 @@ public class ReturnRepository : IReturnRepository
                 .ThenInclude(i => i.OrderItem)
             .Include(r => r.Items)
                 .ThenInclude(i => i.RestockLocation)
+            .Include(r => r.Images)
             .AsQueryable();
 
-        if (customerIdFilter.HasValue)
+        if (customerIdFilter.HasValue && sellerIdFilter.HasValue)
+        {
+            baseQuery = baseQuery.Where(r =>
+                r.CustomerId == customerIdFilter.Value ||
+                r.SellerOrder.SellerId == sellerIdFilter.Value);
+        }
+        else if (customerIdFilter.HasValue)
         {
             baseQuery = baseQuery.Where(r => r.CustomerId == customerIdFilter.Value);
         }
-
-        if (sellerIdFilter.HasValue)
+        else if (sellerIdFilter.HasValue)
         {
             baseQuery = baseQuery.Where(r => r.SellerOrder.SellerId == sellerIdFilter.Value);
         }
@@ -133,6 +166,33 @@ public class ReturnRepository : IReturnRepository
                 .ThenInclude(i => i.RestockLocation)
             .FirstOrDefaultAsync(r => r.ReturnRequestId == returnRequestId, cancellationToken);
 
+    public async Task<ReturnRequest?> GetByIdWithDetailsForUpdateAsync(
+        long returnRequestId,
+        CancellationToken cancellationToken = default)
+    {
+        var rr = await _context.ReturnRequests
+            .FromSqlInterpolated($"SELECT * FROM ReturnRequests WHERE ReturnRequestId = {returnRequestId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (rr == null) return null;
+
+        await _context.Entry(rr)
+            .Reference(r => r.SellerOrder)
+            .Query()
+            .Include(so => so.Order)
+                .ThenInclude(o => o.Payments)
+            .LoadAsync(cancellationToken);
+
+        await _context.Entry(rr)
+            .Collection(r => r.Items)
+            .Query()
+            .Include(i => i.OrderItem)
+            .Include(i => i.RestockLocation)
+            .LoadAsync(cancellationToken);
+
+        return rr;
+    }
+
     public async Task<ReturnRequestDto?> GetDtoByIdAsync(
         long returnRequestId,
         CancellationToken cancellationToken = default)
@@ -146,6 +206,7 @@ public class ReturnRepository : IReturnRepository
                 .ThenInclude(i => i.OrderItem)
             .Include(x => x.Items)
                 .ThenInclude(i => i.RestockLocation)
+            .Include(x => x.Images)
             .FirstOrDefaultAsync(x => x.ReturnRequestId == returnRequestId, cancellationToken);
 
         if (r == null) return null;
@@ -182,7 +243,8 @@ public class ReturnRepository : IReturnRepository
                 InspectedAt = i.InspectedAt,
                 RestockLocationId = i.RestockLocationId,
                 RestockLocationCode = i.RestockLocation?.LocationCode
-            }).ToList()
+            }).ToList(),
+            ImageUrls = r.Images.OrderBy(img => img.DisplayOrder).Select(img => img.ImageUrl).ToList()
         };
     }
 

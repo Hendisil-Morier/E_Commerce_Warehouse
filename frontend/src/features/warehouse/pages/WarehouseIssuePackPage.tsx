@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Barcode,
@@ -10,17 +11,18 @@ import {
   Scale,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
-import { useAuthStore } from "@/stores/authStore";
+import { warehouseService } from "@/services/warehouse.service";
+import { getErrorMessage } from "@/utils/errorHandler";
 
 const BOX_OPTIONS = [
   "Thùng Carton Chuẩn S (20x15x10cm)",
@@ -34,19 +36,54 @@ export const WarehouseIssuePackPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
-  const currentUser = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
+  const issueId = Number(id);
 
-  const issues = useOperationsStore((s) => s.issues);
-  const packIssue = useOperationsStore((s) => s.packIssue);
-
-  const issue = issues.find((i) => i.issueId === Number(id));
-
-  const [boxType, setBoxType] = useState(issue?.packageBoxType ?? BOX_OPTIONS[1]);
-  const [weightGrams, setWeightGrams] = useState(String(issue?.packageWeightGrams ?? 1250));
-  const [sealCode, setSealCode] = useState(issue?.packageSealCode ?? "SEAL-HN-261125");
+  const [boxType, setBoxType] = useState(BOX_OPTIONS[1]);
+  const [weightGrams, setWeightGrams] = useState("1250");
+  const [sealCode, setSealCode] = useState(() => `SEAL-${Date.now().toString().slice(-6)}`);
   const [checkedItems, setCheckedItems] = useState(true);
   const [checkedInvoice, setCheckedInvoice] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const issueQuery = useQuery({
+    queryKey: ["warehouse", "issue", issueId],
+    queryFn: () => warehouseService.getIssueById(issueId),
+    enabled: Number.isFinite(issueId) && issueId > 0,
+  });
+
+  const packMutation = useMutation({
+    mutationFn: () => warehouseService.packIssue(issueId),
+    onSuccess: (updated) => {
+      toast.success(`Đã đóng gói hoàn tất phiếu xuất ${updated.issueCode} (Packed).`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+      navigate(`/warehouse/issues/${issueId}`);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  if (issueQuery.isLoading) {
+    return (
+      <div className="ew-card">
+        <div className="ew-card-body">
+          <Skeleton lines={6} height={24} />
+        </div>
+      </div>
+    );
+  }
+
+  if (issueQuery.isError) {
+    return (
+      <div className="ew-card">
+        <ErrorState
+          message={getErrorMessage(issueQuery.error)}
+          onRetry={() => issueQuery.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const issue = issueQuery.data;
 
   if (!issue) {
     return (
@@ -65,8 +102,8 @@ export const WarehouseIssuePackPage: React.FC = () => {
     );
   }
 
-  const totalUnits = issue.details.reduce((s, d) => s + d.quantity, 0);
-  const allPicked = issue.details.every((d) => d.pickedQuantity >= d.quantity);
+  const totalUnits = issue.totalQuantity;
+  const allPicked = issue.details.length > 0 && issue.details.every((d) => d.pickedQuantity >= d.quantity);
   const isPackedOrDone = issue.status === "Packed" || issue.status === "Dispatched";
 
   const handlePackSubmit = (e: React.FormEvent) => {
@@ -82,17 +119,7 @@ export const WarehouseIssuePackPage: React.FC = () => {
     }
 
     setError(null);
-    const res = packIssue(
-      issue.issueId,
-      { boxType, weightGrams: w, sealCode: sealCode.trim().toUpperCase() },
-      currentUser?.fullName ?? "Quản lý kho"
-    );
-    if (res.ok) {
-      toast.success(res.message);
-      navigate(`/warehouse/issues/${issue.issueId}`);
-    } else {
-      toast.error(res.message);
-    }
+    packMutation.mutate();
   };
 
   return (
@@ -104,7 +131,7 @@ export const WarehouseIssuePackPage: React.FC = () => {
 
       <PageHeader
         title={`W7-Pack · Trạm đóng gói (${issue.issueCode})`}
-        subtitle={`Đơn con: ${issue.sellerOrderCode ?? "Nội bộ"} · ${issue.warehouseName} · Xác nhận quy cách thùng, cân nặng và chuyển sang Packed.`}
+        subtitle={`Đơn hàng: ${issue.orderCode ?? "Nội bộ"} · ${issue.warehouseName} · Xác nhận quy cách thùng và chuyển trạng thái Packed trong MySQL.`}
         badge={<StatusBadge status={issue.status} domain="issue" size="md" />}
         actions={
           <Button
@@ -116,8 +143,6 @@ export const WarehouseIssuePackPage: React.FC = () => {
           </Button>
         }
       />
-
-      <MockDataNotice endpointHint={`POST /api/v1/issues/${issue.issueId}/pack`} />
 
       {!allPicked && !isPackedOrDone && (
         <div className="ew-notice ew-notice--danger" style={{ marginBottom: "18px" }}>
@@ -214,6 +239,7 @@ export const WarehouseIssuePackPage: React.FC = () => {
                 size="lg"
                 fullWidth
                 disabled={!allPicked}
+                loading={packMutation.isPending}
                 leftIcon={<PackageCheck size={18} />}
               >
                 Xác nhận Hoàn tất Đóng gói (Chuyển Packed)
@@ -236,16 +262,12 @@ export const WarehouseIssuePackPage: React.FC = () => {
                 <span className="ew-info-val ks-tabular">{issue.issueCode}</span>
               </div>
               <div className="ew-info-row">
-                <span className="ew-info-key">Đơn con</span>
-                <span className="ew-info-val ks-tabular">{issue.sellerOrderCode ?? "—"}</span>
+                <span className="ew-info-key">Đơn hàng</span>
+                <span className="ew-info-val ks-tabular">{issue.orderCode ?? "—"}</span>
               </div>
               <div className="ew-info-row">
-                <span className="ew-info-key">Gian hàng</span>
-                <span className="ew-info-val">{issue.shopName ?? "—"}</span>
-              </div>
-              <div className="ew-info-row">
-                <span className="ew-info-key">Người nhận</span>
-                <span className="ew-info-val">{issue.customerName ?? "—"}</span>
+                <span className="ew-info-key">Kho xuất</span>
+                <span className="ew-info-val">{issue.warehouseName}</span>
               </div>
               <div className="ew-info-row">
                 <span className="ew-info-key">Tổng số lượng</span>

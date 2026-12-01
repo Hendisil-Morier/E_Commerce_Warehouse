@@ -6,6 +6,10 @@ public class ReturnQueryDto : PaginationQuery
 {
     public string? Status { get; set; }
     public string? Search { get; set; }
+    /// <summary>
+    /// Ngữ cảnh xem cho tài khoản giữ cả 2 vai trò Customer + Seller: "customer" hoặc "seller" (mặc định xem cả hai).
+    /// </summary>
+    public string? Scope { get; set; }
 }
 
 public class CreateReturnItemDto
@@ -18,6 +22,7 @@ public class CreateReturnRequestDto
 {
     public string Reason { get; set; } = null!;
     public List<CreateReturnItemDto> Items { get; set; } = new();
+    public List<string>? ImageUrls { get; set; }
 }
 
 public class RejectReturnRequestDto
@@ -72,4 +77,5 @@ public class ReturnRequestDto
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public List<ReturnItemDto> Items { get; set; } = new();
+    public List<string> ImageUrls { get; set; } = new();
 }

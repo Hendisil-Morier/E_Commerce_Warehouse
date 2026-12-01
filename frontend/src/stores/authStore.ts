@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { queryClient } from "@/lib/queryClient";
 import type { User, AuthResponse } from "@/types/auth";
+import { rotateSessionOnLogout } from "@/utils/behaviorTracker";
 
 interface AuthState {
   user: User | null;
@@ -38,6 +39,7 @@ export const useAuthStore = create<AuthState>()(
 
       logout: () => {
         queryClient.clear();
+        rotateSessionOnLogout();
         set({
           user: null,
           accessToken: null,

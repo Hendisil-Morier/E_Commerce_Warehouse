@@ -43,6 +43,11 @@ export const ERROR_CODES: Record<string, string> = {
   ADMIN_CANNOT_LOCK_SELF: "Bạn không thể tự khóa tài khoản Quản trị viên của chính mình.",
   ADMIN_CANNOT_REVOKE_OWN_ADMIN_ROLE: "Bạn không thể tự tước quyền Quản trị viên (Admin) của chính mình.",
   INVALID_ROLE: "Vai trò được chọn không hợp lệ.",
+  // 6. Dịch vụ AI
+  AI_RATE_LIMITED: "Bạn đang thao tác AI quá nhanh, vui lòng thử lại sau ít giây.",
+  AI_SERVICE_UNAVAILABLE: "Trợ lý AI đang tạm bận hoặc hết hạn mức, vui lòng thử lại sau.",
+  AI_INVALID_RESPONSE: "Trợ lý AI trả về kết quả chưa hợp lệ, vui lòng thử lại.",
+  AI_FEATURE_DISABLED: "Tính năng AI hiện đang tạm tắt trên hệ thống.",
 };
 
 export const DEFAULT_ERROR_MESSAGE = "Có lỗi xảy ra, vui lòng thử lại sau.";

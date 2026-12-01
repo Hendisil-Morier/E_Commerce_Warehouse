@@ -118,6 +118,22 @@ public class ReceiptService : IReceiptService
             }
         }
 
+        if (request.ReceiptType == ReceiptTypes.TransferInbound && request.TransferId.HasValue)
+        {
+            if (!await _receiptRepository.TransferExistsAsync(request.TransferId.Value, cancellationToken))
+            {
+                throw new NotFoundException("StockTransfer", request.TransferId.Value);
+            }
+        }
+
+        if (request.ReceiptType == ReceiptTypes.CustomerReturn && request.ReturnRequestId.HasValue)
+        {
+            if (!await _receiptRepository.ReturnRequestExistsAsync(request.ReturnRequestId.Value, cancellationToken))
+            {
+                throw new NotFoundException("ReturnRequest", request.ReturnRequestId.Value);
+            }
+        }
+
         var receipt = new InventoryReceipt
         {
             WarehouseId = warehouse.WarehouseId,
@@ -153,27 +169,27 @@ public class ReceiptService : IReceiptService
     {
         var currentUserId = RequireCurrentUserId();
 
-        var receipt = await _receiptRepository.GetByIdWithDetailsAsync(receiptId, cancellationToken)
-            ?? throw new NotFoundException("InventoryReceipt", receiptId);
-
-        if (receipt.Status != ReceiptStatuses.Draft)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xác nhận phiếu nhập ở trạng thái Draft (hiện tại: {receipt.Status}).",
-                409);
-        }
-
-        if (receipt.CreatedBy == currentUserId)
-        {
-            throw new BusinessException(
-                ErrorCodes.SelfApprovalNotAllowed,
-                "Người tạo phiếu nhập không được tự xác nhận chính phiếu đó.",
-                409);
-        }
-
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var receipt = await _receiptRepository.GetByIdWithDetailsForUpdateAsync(receiptId, ct)
+                ?? throw new NotFoundException("InventoryReceipt", receiptId);
+
+            if (receipt.Status != ReceiptStatuses.Draft)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xác nhận phiếu nhập ở trạng thái Draft (hiện tại: {receipt.Status}).",
+                    409);
+            }
+
+            if (receipt.CreatedBy == currentUserId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.SelfApprovalNotAllowed,
+                    "Người tạo phiếu nhập không được tự xác nhận chính phiếu đó.",
+                    409);
+            }
+
             receipt.Status = ReceiptStatuses.Confirmed;
             receipt.ConfirmedBy = currentUserId;
             receipt.ConfirmedAt = DateTime.UtcNow;
@@ -201,8 +217,8 @@ public class ReceiptService : IReceiptService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _receiptRepository.GetDtoByIdAsync(receipt.ReceiptId, cancellationToken)
-            ?? throw new NotFoundException("InventoryReceipt", receipt.ReceiptId);
+        return await _receiptRepository.GetDtoByIdAsync(receiptId, cancellationToken)
+            ?? throw new NotFoundException("InventoryReceipt", receiptId);
     }
 
     public async Task<ReceiptDto> CancelReceiptAsync(
@@ -211,23 +227,26 @@ public class ReceiptService : IReceiptService
     {
         RequireCurrentUserId();
 
-        var receipt = await _receiptRepository.GetByIdWithDetailsAsync(receiptId, cancellationToken)
-            ?? throw new NotFoundException("InventoryReceipt", receiptId);
-
-        if (receipt.Status != ReceiptStatuses.Draft)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy phiếu nhập ở trạng thái '{receipt.Status}'. Chỉ phiếu Draft mới được hủy.",
-                409);
-        }
+            var receipt = await _receiptRepository.GetByIdWithDetailsForUpdateAsync(receiptId, ct)
+                ?? throw new NotFoundException("InventoryReceipt", receiptId);
 
-        receipt.Status = ReceiptStatuses.Cancelled;
-        _receiptRepository.Update(receipt);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (receipt.Status != ReceiptStatuses.Draft)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy phiếu nhập ở trạng thái '{receipt.Status}'. Chỉ phiếu Draft mới được hủy.",
+                    409);
+            }
 
-        return await _receiptRepository.GetDtoByIdAsync(receipt.ReceiptId, cancellationToken)
-            ?? throw new NotFoundException("InventoryReceipt", receipt.ReceiptId);
+            receipt.Status = ReceiptStatuses.Cancelled;
+            _receiptRepository.Update(receipt);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _receiptRepository.GetDtoByIdAsync(receiptId, cancellationToken)
+            ?? throw new NotFoundException("InventoryReceipt", receiptId);
     }
 
     private long RequireCurrentUserId()

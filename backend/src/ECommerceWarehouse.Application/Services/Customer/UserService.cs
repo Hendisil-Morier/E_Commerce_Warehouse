@@ -106,11 +106,24 @@ public class UserService : IUserService
             throw new BusinessException(ErrorCodes.InvalidCredentials, "Mật khẩu hiện tại không chính xác.", 400);
         }
 
-        user.PasswordHash = _passwordHasher.HashPassword(user, request.NewPassword);
-        user.UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            user.PasswordHash = _passwordHasher.HashPassword(user, request.NewPassword);
+            user.UpdatedAt = now;
+            _unitOfWork.Repository<User>().Update(user);
 
-        _unitOfWork.Repository<User>().Update(user);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            // Thu hồi toàn bộ RefreshToken đang hoạt động sau khi đổi mật khẩu (BUG-H02)
+            var activeTokens = await _unitOfWork.Repository<RefreshToken>()
+                .FindAsync(rt => rt.UserId == userId && rt.RevokedAt == null);
+            foreach (var token in activeTokens)
+            {
+                token.RevokedAt = now;
+                _unitOfWork.Repository<RefreshToken>().Update(token);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
     }
 
     private async Task<List<string>> GetUserRolesAsync(long userId)

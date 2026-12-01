@@ -15,6 +15,7 @@ public class ReturnService : IReturnService
     private readonly IReturnRepository _returnRepository;
     private readonly IRefundRepository _refundRepository;
     private readonly IInventoryLedgerService _inventoryLedgerService;
+    private readonly IApprovedSellerResolver _approvedSellerResolver;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<ReturnQueryDto> _queryValidator;
@@ -27,6 +28,7 @@ public class ReturnService : IReturnService
         IReturnRepository returnRepository,
         IRefundRepository refundRepository,
         IInventoryLedgerService inventoryLedgerService,
+        IApprovedSellerResolver approvedSellerResolver,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<ReturnQueryDto> queryValidator,
@@ -38,6 +40,7 @@ public class ReturnService : IReturnService
         _returnRepository = returnRepository;
         _refundRepository = refundRepository;
         _inventoryLedgerService = inventoryLedgerService;
+        _approvedSellerResolver = approvedSellerResolver;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _queryValidator = queryValidator;
@@ -47,6 +50,8 @@ public class ReturnService : IReturnService
         _notificationService = notificationService;
     }
 
+    private const int ReturnWindowDays = 7;
+
     public async Task<ReturnRequestDto> CreateReturnRequestAsync(
         long sellerOrderId,
         CreateReturnRequestDto request,
@@ -54,83 +59,118 @@ public class ReturnService : IReturnService
     {
         await _createValidator.ValidateAndThrowAsync(request, cancellationToken);
         var customerId = RequireCurrentUserId();
+        var now = DateTime.UtcNow;
 
-        var sellerOrder = await _returnRepository.GetSellerOrderForReturnAsync(sellerOrderId, cancellationToken);
-        if (sellerOrder == null || sellerOrder.Order.CustomerId != customerId)
+        long createdReturnId = 0;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new NotFoundException("SellerOrder", sellerOrderId);
-        }
-
-        if (sellerOrder.Status != SellerOrderStatuses.Delivered)
-        {
-            throw new BusinessException(
-                ErrorCodes.ReturnNotEligible,
-                $"Chỉ có thể yêu cầu trả hàng với đơn đã giao (Delivered). Trạng thái hiện tại: '{sellerOrder.Status}'.",
-                409);
-        }
-
-        var itemMap = sellerOrder.Items.ToDictionary(i => i.OrderItemId);
-        var distinctItemIds = new HashSet<long>();
-        var returnItems = new List<ReturnRequestItem>();
-
-        foreach (var reqItem in request.Items)
-        {
-            if (!distinctItemIds.Add(reqItem.OrderItemId))
+            var sellerOrder = await _returnRepository.GetSellerOrderForReturnForUpdateAsync(sellerOrderId, ct);
+            if (sellerOrder == null || sellerOrder.Order.CustomerId != customerId)
             {
-                throw new BusinessException(
-                    ErrorCodes.ValidationError,
-                    $"Dòng hàng #{reqItem.OrderItemId} bị trùng lặp trong yêu cầu trả.",
-                    400);
+                throw new NotFoundException("SellerOrder", sellerOrderId);
             }
 
-            if (!itemMap.TryGetValue(reqItem.OrderItemId, out var orderItem))
-            {
-                throw new NotFoundException("OrderItem", reqItem.OrderItemId);
-            }
-
-            var alreadyReturned = await _returnRepository.GetAlreadyReturnedQuantityAsync(orderItem.OrderItemId, cancellationToken);
-            if (alreadyReturned + reqItem.Quantity > orderItem.Quantity)
+            if (sellerOrder.Status != SellerOrderStatuses.Delivered)
             {
                 throw new BusinessException(
                     ErrorCodes.ReturnNotEligible,
-                    $"Sản phẩm '{orderItem.ProductNameSnapshot}' vượt quá số lượng đã mua (đã mua: {orderItem.Quantity}, đã yêu cầu trả: {alreadyReturned}).",
+                    $"Chỉ có thể yêu cầu trả hàng với đơn đã giao (Delivered). Trạng thái hiện tại: '{sellerOrder.Status}'.",
                     409);
             }
 
-            returnItems.Add(new ReturnRequestItem
+            var deliveredAt = sellerOrder.Shipments?
+                .Where(s => s.DeliveredAt.HasValue)
+                .OrderByDescending(s => s.DeliveredAt)
+                .Select(s => s.DeliveredAt)
+                .FirstOrDefault() ?? sellerOrder.UpdatedAt;
+
+            if (deliveredAt.HasValue && now > deliveredAt.Value.AddDays(ReturnWindowDays))
             {
-                OrderItemId = orderItem.OrderItemId,
-                Quantity = reqItem.Quantity,
-                InspectionResult = InspectionResults.Pending
-            });
-        }
+                throw new BusinessException(
+                    ErrorCodes.ReturnNotEligible,
+                    $"Đơn hàng đã quá thời hạn yêu cầu trả hàng ({ReturnWindowDays} ngày kể từ khi giao thành công).",
+                    409);
+            }
 
-        var returnRequest = new ReturnRequest
-        {
-            RequestCode = $"RT-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
-            SellerOrderId = sellerOrder.SellerOrderId,
-            CustomerId = customerId,
-            Reason = request.Reason.Trim(),
-            Status = ReturnStatuses.Requested,
-            CreatedAt = DateTime.UtcNow,
-            Items = returnItems
-        };
+            if (await _returnRepository.IsSellerOrderSettledAsync(sellerOrder.SellerOrderId, ct))
+            {
+                throw new BusinessException(
+                    ErrorCodes.ReturnNotEligible,
+                    "Đơn hàng đã được đối soát thanh toán cho người bán, không thể tạo yêu cầu trả hàng mới.",
+                    409);
+            }
 
-        await _returnRepository.AddAsync(returnRequest, cancellationToken);
-        if (_notificationService != null && sellerOrder.Seller != null)
-        {
-            await _notificationService.CreateForUserAsync(
-                sellerOrder.Seller.UserId,
-                NotificationTypes.SellerReturnRequested,
-                $"Yêu cầu trả hàng mới {returnRequest.RequestCode}",
-                $"Khách hàng đã gửi yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId}.",
-                "/seller/returns",
-                cancellationToken: cancellationToken);
-        }
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var itemMap = sellerOrder.Items.ToDictionary(i => i.OrderItemId);
+            var distinctItemIds = new HashSet<long>();
+            var returnItems = new List<ReturnRequestItem>();
 
-        return await _returnRepository.GetDtoByIdAsync(returnRequest.ReturnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", returnRequest.ReturnRequestId);
+            foreach (var reqItem in request.Items)
+            {
+                if (!distinctItemIds.Add(reqItem.OrderItemId))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.ValidationError,
+                        $"Dòng hàng #{reqItem.OrderItemId} bị trùng lặp trong yêu cầu trả.",
+                        400);
+                }
+
+                if (!itemMap.TryGetValue(reqItem.OrderItemId, out var orderItem))
+                {
+                    throw new NotFoundException("OrderItem", reqItem.OrderItemId);
+                }
+
+                var alreadyReturned = await _returnRepository.GetAlreadyReturnedQuantityAsync(orderItem.OrderItemId, ct);
+                if (alreadyReturned + reqItem.Quantity > orderItem.Quantity)
+                {
+                    throw new BusinessException(
+                        ErrorCodes.ReturnNotEligible,
+                        $"Sản phẩm '{orderItem.ProductNameSnapshot}' vượt quá số lượng đã mua (đã mua: {orderItem.Quantity}, đã yêu cầu trả: {alreadyReturned}).",
+                        409);
+                }
+
+                returnItems.Add(new ReturnRequestItem
+                {
+                    OrderItemId = orderItem.OrderItemId,
+                    Quantity = reqItem.Quantity,
+                    InspectionResult = InspectionResults.Pending
+                });
+            }
+
+            var returnRequest = new ReturnRequest
+            {
+                RequestCode = $"RT-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
+                SellerOrderId = sellerOrder.SellerOrderId,
+                CustomerId = customerId,
+                Reason = request.Reason.Trim(),
+                Status = ReturnStatuses.Requested,
+                CreatedAt = now,
+                Items = returnItems,
+                Images = (request.ImageUrls ?? [])
+                    .Where(u => !string.IsNullOrWhiteSpace(u))
+                    .Select(u => u.Trim())
+                    .Take(5)
+                    .Select((url, idx) => new ReturnRequestImage { ImageUrl = url, DisplayOrder = idx })
+                    .ToList()
+            };
+
+            await _returnRepository.AddAsync(returnRequest, ct);
+            if (_notificationService != null && sellerOrder.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    sellerOrder.Seller.UserId,
+                    NotificationTypes.SellerReturnRequested,
+                    $"Yêu cầu trả hàng mới {returnRequest.RequestCode}",
+                    $"Khách hàng đã gửi yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId}.",
+                    "/seller/returns",
+                    cancellationToken: ct);
+            }
+            await _unitOfWork.SaveChangesAsync(ct);
+            createdReturnId = returnRequest.ReturnRequestId;
+        }, cancellationToken);
+
+        return await _returnRepository.GetDtoByIdAsync(createdReturnId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", createdReturnId);
     }
 
     public async Task<PagedResult<ReturnRequestDto>> GetReturnsAsync(
@@ -148,10 +188,31 @@ public class ReturnService : IReturnService
 
         if (!isElevated)
         {
-            if (_currentUser.IsInRole(RoleNames.Seller))
+            var isSeller = _currentUser.IsInRole(RoleNames.Seller);
+            var scope = query.Scope?.Trim().ToLowerInvariant();
+
+            if (scope == "customer")
+            {
+                customerIdFilter = RequireCurrentUserId();
+            }
+            else if (scope == "seller")
+            {
+                if (!isSeller)
+                {
+                    throw BusinessException.Forbidden("Tài khoản không có vai trò người bán.");
+                }
+
+                sellerIdFilter = await _currentUser.GetSellerIdAsync(cancellationToken)
+                    ?? throw BusinessException.Forbidden("Không tìm thấy hồ sơ Seller.");
+            }
+            else if (isSeller)
             {
                 sellerIdFilter = await _currentUser.GetSellerIdAsync(cancellationToken)
                     ?? throw BusinessException.Forbidden("Không tìm thấy hồ sơ Seller.");
+                if (_currentUser.IsInRole(RoleNames.Customer) && _currentUser.UserId.HasValue)
+                {
+                    customerIdFilter = _currentUser.UserId.Value;
+                }
             }
             else
             {
@@ -175,15 +236,17 @@ public class ReturnService : IReturnService
 
         if (!isElevated)
         {
-            if (_currentUser.IsInRole(RoleNames.Seller))
+            var currentUserId = RequireCurrentUserId();
+            var isCustomerOwner = dto.CustomerId == currentUserId;
+            var isSellerOwner = false;
+
+            if (!isCustomerOwner && _currentUser.IsInRole(RoleNames.Seller))
             {
                 var sellerId = await _currentUser.GetSellerIdAsync(cancellationToken);
-                if (dto.SellerId != sellerId)
-                {
-                    throw new NotFoundException("ReturnRequest", returnRequestId);
-                }
+                isSellerOwner = sellerId.HasValue && dto.SellerId == sellerId.Value;
             }
-            else if (dto.CustomerId != RequireCurrentUserId())
+
+            if (!isCustomerOwner && !isSellerOwner)
             {
                 throw new NotFoundException("ReturnRequest", returnRequestId);
             }
@@ -197,48 +260,52 @@ public class ReturnService : IReturnService
         CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var rr = await _returnRepository.GetByIdWithDetailsAsync(returnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
-
-        await EnsureSellerOrAdminAccessAsync(rr, returnRequestId, cancellationToken);
-
-        if (rr.Status != ReturnStatuses.Requested)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt yêu cầu trả hàng ở trạng thái Requested (hiện tại: '{rr.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
-        rr.Status = ReturnStatuses.Approved;
-        rr.ReviewedBy = userId;
-        rr.ReviewedAt = now;
-        rr.UpdatedAt = now;
 
-        if (_notificationService != null)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            await _notificationService.CreateForUserAsync(
-                rr.CustomerId,
-                NotificationTypes.ReturnUpdated,
-                $"Yêu cầu trả hàng {rr.RequestCode} đã được duyệt",
-                "Yêu cầu trả hàng của bạn đã được chấp nhận. Vui lòng gửi hàng hoàn về kho.",
-                $"/orders/{rr.SellerOrder?.OrderId}",
-                cancellationToken: cancellationToken);
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct)
+                ?? throw new NotFoundException("ReturnRequest", returnRequestId);
 
-            await _notificationService.CreateForRolesAsync(
-                [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
-                NotificationTypes.WarehouseReturnToInspect,
-                $"Yêu cầu trả hàng {rr.RequestCode} chờ nhận tại kho",
-                "Yêu cầu trả hàng đã được duyệt, chuẩn bị tiếp nhận và kiểm tra hàng hoàn.",
-                "/warehouse/returns",
-                cancellationToken);
-        }
+            await EnsureSellerOrAdminAccessAsync(rr, returnRequestId, ct);
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (rr.Status != ReturnStatuses.Requested)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt yêu cầu trả hàng ở trạng thái Requested (hiện tại: '{rr.Status}').",
+                    409);
+            }
 
-        return await _returnRepository.GetDtoByIdAsync(rr.ReturnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", rr.ReturnRequestId);
+            rr.Status = ReturnStatuses.Approved;
+            rr.ReviewedBy = userId;
+            rr.ReviewedAt = now;
+            rr.UpdatedAt = now;
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    rr.CustomerId,
+                    NotificationTypes.ReturnUpdated,
+                    $"Yêu cầu trả hàng {rr.RequestCode} đã được duyệt",
+                    "Yêu cầu trả hàng của bạn đã được chấp nhận. Vui lòng gửi hàng hoàn về kho.",
+                    $"/orders/{rr.SellerOrder?.OrderId}",
+                    cancellationToken: ct);
+
+                await _notificationService.CreateForRolesAsync(
+                    [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                    NotificationTypes.WarehouseReturnToInspect,
+                    $"Yêu cầu trả hàng {rr.RequestCode} chờ nhận tại kho",
+                    "Yêu cầu trả hàng đã được duyệt, chuẩn bị tiếp nhận và kiểm tra hàng hoàn.",
+                    "/warehouse/returns",
+                    ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
     public async Task<ReturnRequestDto> RejectAsync(
@@ -248,42 +315,45 @@ public class ReturnService : IReturnService
     {
         await _rejectValidator.ValidateAndThrowAsync(request, cancellationToken);
         var userId = RequireCurrentUserId();
-
-        var rr = await _returnRepository.GetByIdWithDetailsAsync(returnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
-
-        await EnsureSellerOrAdminAccessAsync(rr, returnRequestId, cancellationToken);
-
-        if (rr.Status != ReturnStatuses.Requested)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể từ chối yêu cầu trả hàng ở trạng thái Requested (hiện tại: '{rr.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
-        rr.Status = ReturnStatuses.Rejected;
-        rr.RejectReason = request.Reason.Trim();
-        rr.ReviewedBy = userId;
-        rr.ReviewedAt = now;
-        rr.UpdatedAt = now;
 
-        if (_notificationService != null)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            await _notificationService.CreateForUserAsync(
-                rr.CustomerId,
-                NotificationTypes.ReturnUpdated,
-                $"Yêu cầu trả hàng {rr.RequestCode} bị từ chối",
-                $"Lý do: {rr.RejectReason}",
-                $"/orders/{rr.SellerOrder?.OrderId}",
-                cancellationToken: cancellationToken);
-        }
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct)
+                ?? throw new NotFoundException("ReturnRequest", returnRequestId);
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await EnsureSellerOrAdminAccessAsync(rr, returnRequestId, ct);
 
-        return await _returnRepository.GetDtoByIdAsync(rr.ReturnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", rr.ReturnRequestId);
+            if (rr.Status != ReturnStatuses.Requested)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể từ chối yêu cầu trả hàng ở trạng thái Requested (hiện tại: '{rr.Status}').",
+                    409);
+            }
+
+            rr.Status = ReturnStatuses.Rejected;
+            rr.RejectReason = request.Reason.Trim();
+            rr.ReviewedBy = userId;
+            rr.ReviewedAt = now;
+            rr.UpdatedAt = now;
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    rr.CustomerId,
+                    NotificationTypes.ReturnUpdated,
+                    $"Yêu cầu trả hàng {rr.RequestCode} bị từ chối",
+                    $"Lý do: {rr.RejectReason}",
+                    $"/orders/{rr.SellerOrder?.OrderId}",
+                    cancellationToken: ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
     public async Task<ReturnRequestDto> ReceiveAsync(
@@ -292,29 +362,30 @@ public class ReturnService : IReturnService
         CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        var rr = await _returnRepository.GetByIdWithDetailsAsync(returnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
-
-        if (rr.Status != ReturnStatuses.Approved)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể tiếp nhận hàng hoàn khi yêu cầu đã Approved (hiện tại: '{rr.Status}').",
-                409);
-        }
-
-        var warehouseId = rr.SellerOrder.WarehouseId
-            ?? throw new BusinessException(ErrorCodes.BusinessRuleViolation, "Đơn con chưa được gắn kho xuất/nhận hoàn.", 409);
-
-        var returnZone = await _returnRepository.GetReturnZoneLocationAsync(warehouseId, request?.ReturnLocationId, cancellationToken)
-            ?? throw new BusinessException(
-                ErrorCodes.InvalidLocation,
-                "Kho chưa có vị trí khu Hàng trả (StorageType = 'Returns') đang hoạt động.",
-                409);
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct)
+                ?? throw new NotFoundException("ReturnRequest", returnRequestId);
+
+            if (rr.Status != ReturnStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể tiếp nhận hàng hoàn khi yêu cầu đã Approved (hiện tại: '{rr.Status}').",
+                    409);
+            }
+
+            var warehouseId = rr.SellerOrder.WarehouseId
+                ?? throw new BusinessException(ErrorCodes.BusinessRuleViolation, "Đơn con chưa được gắn kho xuất/nhận hoàn.", 409);
+
+            var returnZone = await _returnRepository.GetReturnZoneLocationAsync(warehouseId, request?.ReturnLocationId, ct)
+                ?? throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Kho chưa có vị trí khu Hàng trả (StorageType = 'Returns') đang hoạt động.",
+                    409);
+
             foreach (var item in rr.Items)
             {
                 await _inventoryLedgerService.IncreaseOnHandAsync(
@@ -349,8 +420,8 @@ public class ReturnService : IReturnService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _returnRepository.GetDtoByIdAsync(rr.ReturnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", rr.ReturnRequestId);
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
     public async Task<ReturnRequestDto> InspectItemAsync(
@@ -361,74 +432,74 @@ public class ReturnService : IReturnService
     {
         await _inspectValidator.ValidateAndThrowAsync(request, cancellationToken);
         var userId = RequireCurrentUserId();
-
-        var rr = await _returnRepository.GetByIdWithDetailsAsync(returnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
-
-        if (rr.Status != ReturnStatuses.ItemsReceived)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ được kiểm định khi hàng hoàn đã được tiếp nhận (ItemsReceived). Hiện tại: '{rr.Status}'.",
-                409);
-        }
-
-        var item = rr.Items.FirstOrDefault(i => i.ReturnItemId == returnItemId)
-            ?? throw new NotFoundException("ReturnRequestItem", returnItemId);
-
-        if (item.InspectionResult != InspectionResults.Pending)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                "Dòng hàng hoàn này đã được kiểm định trước đó.",
-                409);
-        }
-
-        var warehouseId = rr.SellerOrder.WarehouseId
-            ?? throw new BusinessException(ErrorCodes.BusinessRuleViolation, "Đơn con chưa được gắn kho.", 409);
-
-        var destLocation = await _returnRepository.GetLocationByIdAsync(request.RestockLocationId, cancellationToken)
-            ?? throw new NotFoundException("WarehouseLocation", request.RestockLocationId);
-
-        if (destLocation.WarehouseId != warehouseId || !destLocation.IsActive)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidLocation,
-                "Vị trí đích không thuộc kho hiện tại hoặc đang ngừng sử dụng.",
-                400);
-        }
-
-        if (destLocation.StorageType == StorageTypes.Inbound || destLocation.StorageType == StorageTypes.Returns)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidLocation,
-                "Không thể chuyển hàng đã kiểm định vào lại khu Inbound hoặc Returns.",
-                400);
-        }
-
-        if (request.InspectionResult == InspectionResults.Good && !destLocation.IsSellable)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidLocation,
-                "Hàng kiểm định đạt (Good) phải chuyển về vị trí kệ bán được (IsSellable = true).",
-                400);
-        }
-
-        if (request.InspectionResult == InspectionResults.Damaged && destLocation.StorageType != StorageTypes.Damaged)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidLocation,
-                "Hàng hư hỏng (Damaged) bắt buộc phải chuyển vào khu Damaged.",
-                400);
-        }
-
-        var sourceReturnLocationId = item.RestockLocationId
-            ?? (await _returnRepository.GetReturnZoneLocationAsync(warehouseId, null, cancellationToken))?.LocationId
-            ?? throw new BusinessException(ErrorCodes.InvalidLocation, "Không xác định được vị trí khu Returns gốc.", 409);
-
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct)
+                ?? throw new NotFoundException("ReturnRequest", returnRequestId);
+
+            if (rr.Status != ReturnStatuses.ItemsReceived)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ được kiểm định khi hàng hoàn đã được tiếp nhận (ItemsReceived). Hiện tại: '{rr.Status}'.",
+                    409);
+            }
+
+            var item = rr.Items.FirstOrDefault(i => i.ReturnItemId == returnItemId)
+                ?? throw new NotFoundException("ReturnRequestItem", returnItemId);
+
+            if (item.InspectionResult != InspectionResults.Pending)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Dòng hàng hoàn này đã được kiểm định trước đó.",
+                    409);
+            }
+
+            var warehouseId = rr.SellerOrder.WarehouseId
+                ?? throw new BusinessException(ErrorCodes.BusinessRuleViolation, "Đơn con chưa được gắn kho.", 409);
+
+            var destLocation = await _returnRepository.GetLocationByIdAsync(request.RestockLocationId, ct)
+                ?? throw new NotFoundException("WarehouseLocation", request.RestockLocationId);
+
+            if (destLocation.WarehouseId != warehouseId || !destLocation.IsActive)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Vị trí đích không thuộc kho hiện tại hoặc đang ngừng sử dụng.",
+                    400);
+            }
+
+            if (destLocation.StorageType == StorageTypes.Inbound || destLocation.StorageType == StorageTypes.Returns)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Không thể chuyển hàng đã kiểm định vào lại khu Inbound hoặc Returns.",
+                    400);
+            }
+
+            if (request.InspectionResult == InspectionResults.Good && !destLocation.IsSellable)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Hàng kiểm định đạt (Good) phải chuyển về vị trí kệ bán được (IsSellable = true).",
+                    400);
+            }
+
+            if (request.InspectionResult == InspectionResults.Damaged && destLocation.StorageType != StorageTypes.Damaged)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Hàng hư hỏng (Damaged) bắt buộc phải chuyển vào khu Damaged.",
+                    400);
+            }
+
+            var sourceReturnLocationId = item.RestockLocationId
+                ?? (await _returnRepository.GetReturnZoneLocationAsync(warehouseId, null, ct))?.LocationId
+                ?? throw new BusinessException(ErrorCodes.InvalidLocation, "Không xác định được vị trí khu Returns gốc.", 409);
+
             await _inventoryLedgerService.TransferAdjustmentAsync(
                 warehouseId,
                 sourceReturnLocationId,
@@ -455,7 +526,9 @@ public class ReturnService : IReturnService
 
                 var paidPayment = rr.SellerOrder.Order.Payments
                     .OrderByDescending(p => p.CreatedAt)
-                    .FirstOrDefault(p => p.PaymentStatus == PaymentStatuses.Paid);
+                    .FirstOrDefault(p =>
+                        p.PaymentStatus == PaymentStatuses.Paid ||
+                        p.PaymentStatus == PaymentStatuses.PartiallyRefunded);
 
                 if (paidPayment != null && !await _refundRepository.ExistsForReturnRequestAsync(rr.ReturnRequestId, ct))
                 {
@@ -489,16 +562,16 @@ public class ReturnService : IReturnService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await _returnRepository.GetDtoByIdAsync(rr.ReturnRequestId, cancellationToken)
-            ?? throw new NotFoundException("ReturnRequest", rr.ReturnRequestId);
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
     private async Task EnsureSellerOrAdminAccessAsync(ReturnRequest rr, long returnRequestId, CancellationToken cancellationToken)
     {
         if (_currentUser.IsInRole(RoleNames.Admin)) return;
 
-        var sellerId = await _currentUser.GetSellerIdAsync(cancellationToken);
-        if (!sellerId.HasValue || rr.SellerOrder.SellerId != sellerId.Value)
+        var approvedSeller = await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
+        if (rr.SellerOrder.SellerId != approvedSeller.SellerId)
         {
             throw new NotFoundException("ReturnRequest", returnRequestId);
         }

@@ -117,6 +117,21 @@ public class StockTransferRepository : IStockTransferRepository
             .Include(x => x.Details)
             .FirstOrDefaultAsync(x => x.TransferId == transferId, cancellationToken);
 
+    public async Task<StockTransfer?> GetByIdWithDetailsForUpdateAsync(long transferId, CancellationToken cancellationToken = default)
+    {
+        var transfer = await _context.StockTransfers
+            .FromSqlInterpolated($"SELECT * FROM StockTransfers WHERE TransferId = {transferId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (transfer == null) return null;
+
+        await _context.Entry(transfer)
+            .Collection(t => t.Details)
+            .LoadAsync(cancellationToken);
+
+        return transfer;
+    }
+
     public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default)
         => _context.Warehouses.AnyAsync(w => w.WarehouseId == warehouseId && w.IsActive, cancellationToken);
 

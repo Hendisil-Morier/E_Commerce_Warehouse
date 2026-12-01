@@ -24,8 +24,34 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
         When(x => !string.IsNullOrWhiteSpace(x.AvatarUrl), () =>
         {
             RuleFor(x => x.AvatarUrl!)
-                .MaximumLength(500).WithMessage("Đường dẫn ảnh đại diện tối đa 500 ký tự.");
+                .MaximumLength(500).WithMessage("Đường dẫn ảnh đại diện tối đa 500 ký tự.")
+                .Must(IsSafeAvatarUrl)
+                .WithMessage("Đường dẫn ảnh đại diện chỉ chấp nhận URL http(s) hợp lệ hoặc đường dẫn nội bộ /uploads/...");
         });
+    }
+
+    private static bool IsSafeAvatarUrl(string avatarUrl)
+    {
+        var trimmed = avatarUrl.Trim();
+        if (trimmed.Length == 0 || trimmed.Any(char.IsControl))
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+        {
+            return !trimmed.Contains("..", StringComparison.Ordinal)
+                && !trimmed.Contains('\\')
+                && !trimmed.Contains("//", StringComparison.Ordinal);
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                && !string.IsNullOrWhiteSpace(uri.Host);
+        }
+
+        return false;
     }
 }
 

@@ -1,42 +1,61 @@
 import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Eye, PackageCheck, ShieldAlert } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
+import { ErrorState } from "@/components/common/ErrorState";
 import { InspectionDrawer } from "@/components/common/InspectionDrawer";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/hooks/useToast";
-import { useOperationsStore } from "@/services/operationsStore";
-import { useAuthStore } from "@/stores/authStore";
-import type { InspectionResult, ReturnRequestItemRecordDto } from "@/types/operations";
+import { warehouseService, type ReturnItemApiDto } from "@/services/warehouse.service";
+import type { InspectionResult } from "@/types/operations";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 export const WarehouseReturnsPage: React.FC = () => {
   const toast = useToast();
-  const currentUser = useAuthStore((s) => s.user);
+  const queryClient = useQueryClient();
 
-  const returns = useOperationsStore((s) => s.returns);
-  const locations = useOperationsStore((s) => s.locations);
-  const receiveReturnAtWarehouse = useOperationsStore((s) => s.receiveReturnAtWarehouse);
-  const inspectReturnItem = useOperationsStore((s) => s.inspectReturnItem);
+  const returnsQuery = useQuery({
+    queryKey: ["warehouse", "returns"],
+    queryFn: () => warehouseService.getReturns({ page: 1, pageSize: 100 }),
+  });
+
+  const warehousesQuery = useQuery({
+    queryKey: ["warehouse", "list"],
+    queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 20 }),
+  });
+
+  const primaryWarehouseId = warehousesQuery.data?.items[0]?.warehouseId ?? 1;
+
+  const locationsQuery = useQuery({
+    queryKey: ["warehouse", "locations", primaryWarehouseId],
+    queryFn: () => warehouseService.getLocations(primaryWarehouseId),
+    enabled: primaryWarehouseId > 0,
+  });
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [inspectingItemId, setInspectingItemId] = useState<number | null>(null);
   const [resultChoice, setResultChoice] = useState<Exclude<InspectionResult, "Pending">>("Good");
-  const [restockLocationId, setRestockLocationId] = useState<string>("1");
+  const [restockLocationId, setRestockLocationId] = useState<string>("");
   const [inspectionNote, setInspectionNote] = useState("");
 
-  // Kho chỉ xử lý các yêu cầu từ Approved trở đi
+  const locations = useMemo(
+    () => locationsQuery.data ?? [],
+    [locationsQuery.data]
+  );
+
   const warehouseReturns = useMemo(
     () =>
-      returns.filter((r) =>
+      (returnsQuery.data?.items ?? []).filter((r) =>
         ["Approved", "ItemsReceived", "Inspected", "Completed"].includes(r.status)
       ),
-    [returns]
+    [returnsQuery.data]
   );
 
   const selected =
@@ -51,51 +70,68 @@ export const WarehouseReturnsPage: React.FC = () => {
     [locations]
   );
 
-  const startInspectingItem = (item: ReturnRequestItemRecordDto) => {
+  const receiveMutation = useMutation({
+    mutationFn: (returnRequestId: number) => warehouseService.receiveReturn(returnRequestId),
+    onSuccess: (updated) => {
+      toast.success(`Đã tiếp nhận hàng hoàn ${updated.requestCode} vào khu Returns.`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const inspectMutation = useMutation({
+    mutationFn: (vars: {
+      returnRequestId: number;
+      returnItemId: number;
+      inspectionResult: Exclude<InspectionResult, "Pending">;
+      restockLocationId: number;
+      inspectionNote?: string;
+    }) =>
+      warehouseService.inspectReturnItem(vars.returnRequestId, vars.returnItemId, {
+        inspectionResult: vars.inspectionResult,
+        restockLocationId: vars.restockLocationId,
+        inspectionNote: vars.inspectionNote || null,
+      }),
+    onSuccess: () => {
+      toast.success("Đã lưu kết quả kiểm định và chuyển hàng về kệ đích.");
+      setInspectingItemId(null);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const startInspectingItem = (item: ReturnItemApiDto) => {
     setInspectingItemId(item.returnItemId);
     setResultChoice("Good");
-    setRestockLocationId(String(sellableLocations[0]?.locationId ?? 1));
+    setRestockLocationId(String(sellableLocations[0]?.locationId ?? ""));
     setInspectionNote("");
   };
 
   const handleResultChoiceChange = (nextResult: Exclude<InspectionResult, "Pending">) => {
     setResultChoice(nextResult);
     if (nextResult === "Damaged") {
-      setRestockLocationId(String(damagedLocations[0]?.locationId ?? 9));
+      setRestockLocationId(String(damagedLocations[0]?.locationId ?? ""));
     } else {
-      setRestockLocationId(String(sellableLocations[0]?.locationId ?? 1));
+      setRestockLocationId(String(sellableLocations[0]?.locationId ?? ""));
     }
-  };
-
-  const handleReceive = (returnRequestId: number) => {
-    const res = receiveReturnAtWarehouse(
-      returnRequestId,
-      currentUser?.fullName ?? "Quản lý kho"
-    );
-    if (res.ok) toast.success(res.message);
-    else toast.error(res.message);
   };
 
   const handleInspectSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || !inspectingItemId) return;
+    const locId = Number(restockLocationId);
+    if (!Number.isFinite(locId) || locId <= 0) {
+      toast.error("Vui lòng chọn vị trí kệ đích hợp lệ.");
+      return;
+    }
 
-    const res = inspectReturnItem({
+    inspectMutation.mutate({
       returnRequestId: selected.returnRequestId,
       returnItemId: inspectingItemId,
-      result: resultChoice,
-      restockLocationId: Number(restockLocationId),
-      note: inspectionNote,
-      actorId: currentUser?.userId ?? 2,
-      actorName: currentUser?.fullName ?? "Quản lý kho",
+      inspectionResult: resultChoice,
+      restockLocationId: locId,
+      inspectionNote: inspectionNote.trim(),
     });
-
-    if (res.ok) {
-      toast.success(res.message);
-      setInspectingItemId(null);
-    } else {
-      toast.error(res.message);
-    }
   };
 
   const targetLocations =
@@ -105,20 +141,31 @@ export const WarehouseReturnsPage: React.FC = () => {
     <section>
       <PageHeader
         title="Xử lý hàng trả về (W9)"
-        subtitle="Tiếp nhận kiện hàng hoàn đã duyệt (Approved → ItemsReceived) và kiểm định từng dòng (Good / MinorDefect / Damaged) trước khi nhập lại kệ."
+        subtitle="Tiếp nhận kiện hàng hoàn đã duyệt (Approved → ItemsReceived) và kiểm định từng dòng (Good / MinorDefect / Damaged) trực tiếp trên MySQL."
       />
-
-      <MockDataNotice endpointHint="GET /api/v1/returns · POST /api/v1/returns/{id}/receive · POST /api/v1/returns/{id}/items/{itemId}/inspect" />
 
       <div className="ew-notice ew-notice--info" style={{ marginBottom: "16px" }}>
         <div className="ew-notice__head">
           <ShieldAlert size={15} aria-hidden="true" />
           <span>Nguyên tắc an toàn tồn kho hàng hoàn</span>
         </div>
-        Hàng trả về <strong>không tự cộng vào tồn bán được</strong> khi nhận tại khu <code>RETURNS-01</code>. Chỉ sau khi Quản lý kho kiểm tra từng dòng hàng và chọn vị trí đích (<code>Good</code> → kệ bán, <code>Damaged</code> → khu <code>DAMAGED-01</code>), hệ thống mới ghi tồn và sổ cái <code>ReturnIn</code>.
+        Hàng trả về <strong>không tự cộng vào tồn bán được</strong> khi nhận tại khu <code>RETURNS</code>. Chỉ sau khi Quản lý kho kiểm tra từng dòng hàng và chọn vị trí đích (<code>Good</code> → kệ bán, <code>Damaged</code> → khu <code>DAMAGED</code>), hệ thống mới ghi chuyển tồn và sổ cái.
       </div>
 
-      {warehouseReturns.length === 0 ? (
+      {returnsQuery.isLoading ? (
+        <div className="ew-card">
+          <div className="ew-card-body">
+            <Skeleton lines={5} height={22} />
+          </div>
+        </div>
+      ) : returnsQuery.isError ? (
+        <div className="ew-card">
+          <ErrorState
+            message={getErrorMessage(returnsQuery.error)}
+            onRetry={() => returnsQuery.refetch()}
+          />
+        </div>
+      ) : warehouseReturns.length === 0 ? (
         <div className="ew-card">
           <EmptyState
             icon={<PackageCheck size={28} />}
@@ -132,8 +179,8 @@ export const WarehouseReturnsPage: React.FC = () => {
             <table className="ew-table">
               <thead>
                 <tr>
-                  <th>Mã yêu cầu / Đơn con</th>
-                  <th>Khách hàng &amp; Gian hàng</th>
+                  <th>Mã yêu cầu / Đơn hàng</th>
+                  <th>Khách hàng</th>
                   <th>Số dòng cần kiểm</th>
                   <th>Lý do trả hàng</th>
                   <th>Trạng thái</th>
@@ -152,14 +199,11 @@ export const WarehouseReturnsPage: React.FC = () => {
                           {rma.requestCode}
                         </div>
                         <div className="ks-tabular" style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                          {rma.sellerOrderCode}
+                          {rma.orderCode} (#SO-{rma.sellerOrderId})
                         </div>
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{rma.customerName}</div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--color-muted)" }}>
-                          {rma.shopName}
-                        </div>
                       </td>
                       <td className="ks-tabular">
                         <strong>{inspectedCount}</strong> / {rma.items.length} dòng đã kiểm
@@ -174,7 +218,8 @@ export const WarehouseReturnsPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              onClick={() => handleReceive(rma.returnRequestId)}
+                              disabled={receiveMutation.isPending}
+                              onClick={() => receiveMutation.mutate(rma.returnRequestId)}
                             >
                               Đã nhận hàng
                             </Button>
@@ -201,13 +246,12 @@ export const WarehouseReturnsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Inspection Drawer */}
       <InspectionDrawer
         isOpen={Boolean(selected)}
         title={selected ? `Kiểm hàng hoàn ${selected.requestCode}` : ""}
         subtitle={
           selected
-            ? `Đơn con ${selected.sellerOrderCode} · Duyệt lúc ${formatDate(selected.reviewedAt)}`
+            ? `Đơn ${selected.orderCode} · Duyệt lúc ${formatDate(selected.reviewedAt)}`
             : undefined
         }
         headerBadge={
@@ -222,10 +266,11 @@ export const WarehouseReturnsPage: React.FC = () => {
             <Button
               variant="primary"
               fullWidth
+              loading={receiveMutation.isPending}
               leftIcon={<CheckCircle2 size={16} />}
-              onClick={() => handleReceive(selected.returnRequestId)}
+              onClick={() => receiveMutation.mutate(selected.returnRequestId)}
             >
-              Xác nhận Đã nhận kiện hàng tại khu RETURNS-01 (receive)
+              Xác nhận Đã nhận kiện hàng tại khu RETURNS (receive)
             </Button>
           ) : undefined
         }
@@ -238,10 +283,6 @@ export const WarehouseReturnsPage: React.FC = () => {
                 <div className="ew-info-row">
                   <span className="ew-info-key">Khách hàng</span>
                   <span className="ew-info-val">{selected.customerName}</span>
-                </div>
-                <div className="ew-info-row">
-                  <span className="ew-info-key">Gian hàng</span>
-                  <span className="ew-info-val">{selected.shopName}</span>
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Lý do khách trả</span>
@@ -276,8 +317,7 @@ export const WarehouseReturnsPage: React.FC = () => {
 
                     {item.inspectionResult !== "Pending" ? (
                       <div className="ew-notice ew-notice--success" style={{ fontSize: "0.8rem" }}>
-                        Đã nhập vào kệ <strong>{item.restockLocationCode}</strong> bởi{" "}
-                        {item.inspectedByName}
+                        Đã nhập vào kệ <strong>{item.restockLocationCode ?? `#${item.restockLocationId}`}</strong>
                         {item.inspectionNote ? ` — "${item.inspectionNote}"` : ""}
                       </div>
                     ) : selected.status === "ItemsReceived" ? (
@@ -333,7 +373,7 @@ export const WarehouseReturnsPage: React.FC = () => {
                             >
                               Hủy
                             </Button>
-                            <Button type="submit" variant="primary" size="sm">
+                            <Button type="submit" variant="primary" size="sm" loading={inspectMutation.isPending}>
                               Lưu kết quả &amp; Nhập kệ
                             </Button>
                           </div>

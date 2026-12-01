@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, FolderTree, Pencil, Plus, Power } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -11,45 +12,147 @@ import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
-import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
+import { API_ENDPOINTS } from "@/constants/endpoints";
 import { useToast } from "@/hooks/useToast";
-import type { CategoryTreeDto } from "@/types/catalog";
+import axiosClient from "@/lib/axios";
 import { getErrorMessage } from "@/utils/errorHandler";
 
-interface FlatCategoryRow {
+interface AdminCategoryDto {
   categoryId: number;
   parentCategoryId: number | null;
   categoryName: string;
   description: string | null;
   isActive: boolean;
+}
+
+interface FlatCategoryRow extends AdminCategoryDto {
   level: number;
 }
 
-function flattenTree(nodes: CategoryTreeDto[], level = 1): FlatCategoryRow[] {
-  const out: FlatCategoryRow[] = [];
-  for (const node of nodes) {
-    out.push({
-      categoryId: node.categoryId,
-      parentCategoryId: node.parentCategoryId,
-      categoryName: node.categoryName,
-      description: node.description,
-      isActive: node.isActive,
-      level,
-    });
-    if (node.children?.length) {
-      out.push(...flattenTree(node.children, level + 1));
-    }
+function buildFlatHierarchy(items: AdminCategoryDto[]): FlatCategoryRow[] {
+  const byParent = new Map<number | null, AdminCategoryDto[]>();
+  const existingIds = new Set(items.map((c) => c.categoryId));
+
+  for (const item of items) {
+    const parentKey =
+      item.parentCategoryId !== null && existingIds.has(item.parentCategoryId)
+        ? item.parentCategoryId
+        : null;
+    const bucket = byParent.get(parentKey) ?? [];
+    bucket.push(item);
+    byParent.set(parentKey, bucket);
   }
+
+  for (const bucket of byParent.values()) {
+    bucket.sort((a, b) => a.categoryId - b.categoryId);
+  }
+
+  const out: FlatCategoryRow[] = [];
+  const visited = new Set<number>();
+
+  const walk = (parentId: number | null, level: number) => {
+    const children = byParent.get(parentId) ?? [];
+    for (const child of children) {
+      if (visited.has(child.categoryId)) continue;
+      visited.add(child.categoryId);
+      out.push({ ...child, level });
+      walk(child.categoryId, level + 1);
+    }
+  };
+
+  walk(null, 1);
   return out;
 }
 
 export const AdminCategoriesPage: React.FC = () => {
   const toast = useToast();
-  const categoriesQuery = useCategoriesQuery();
+  const queryClient = useQueryClient();
 
-  // Ghi đè cục bộ tạm cho các thao tác Thêm/Sửa/Ẩn trong lúc chờ BE bổ sung POST/PUT /admin/categories
-  const [localAdded, setLocalAdded] = useState<FlatCategoryRow[]>([]);
-  const [localEdits, setLocalEdits] = useState<Record<number, Partial<FlatCategoryRow>>>({});
+  const categoriesQuery = useQuery({
+    queryKey: ["admin", "categories"],
+    queryFn: async () => {
+      const res = await axiosClient.get<AdminCategoryDto[]>(API_ENDPOINTS.ADMIN_CATEGORIES.BASE);
+      return res.data;
+    },
+  });
+
+  const invalidateCategories = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["admin", "categories"] }),
+      queryClient.invalidateQueries({ queryKey: ["categories"] }),
+    ]);
+  };
+
+  const createMutation = useMutation({
+    mutationFn: async (payload: {
+      categoryName: string;
+      parentCategoryId: number | null;
+      description: string | null;
+    }) => {
+      const res = await axiosClient.post<AdminCategoryDto>(
+        API_ENDPOINTS.ADMIN_CATEGORIES.BASE,
+        payload
+      );
+      return res.data;
+    },
+    onSuccess: async (created) => {
+      await invalidateCategories();
+      toast.success(`Đã tạo danh mục "${created.categoryName}" thành công.`);
+      setModalOpen(false);
+    },
+    onError: (err) => {
+      const msg = getErrorMessage(err);
+      setFormError(msg);
+      toast.error(msg);
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async (payload: {
+      categoryId: number;
+      categoryName: string;
+      parentCategoryId: number | null;
+      description: string | null;
+    }) => {
+      const { categoryId, ...body } = payload;
+      const res = await axiosClient.put<AdminCategoryDto>(
+        API_ENDPOINTS.ADMIN_CATEGORIES.BY_ID(categoryId),
+        body
+      );
+      return res.data;
+    },
+    onSuccess: async (updated) => {
+      await invalidateCategories();
+      toast.success(`Đã cập nhật danh mục "${updated.categoryName}".`);
+      setModalOpen(false);
+    },
+    onError: (err) => {
+      const msg = getErrorMessage(err);
+      setFormError(msg);
+      toast.error(msg);
+    },
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: async (payload: { categoryId: number; isActive: boolean }) => {
+      const res = await axiosClient.patch<AdminCategoryDto>(
+        API_ENDPOINTS.ADMIN_CATEGORIES.STATUS(payload.categoryId),
+        { isActive: payload.isActive }
+      );
+      return res.data;
+    },
+    onSuccess: async (updated) => {
+      await invalidateCategories();
+      toast.success(
+        updated.isActive
+          ? `Đã bật hiển thị danh mục "${updated.categoryName}".`
+          : `Đã tạm ẩn danh mục "${updated.categoryName}".`
+      );
+    },
+    onError: (err) => {
+      toast.error(getErrorMessage(err));
+    },
+  });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<FlatCategoryRow | null>(null);
@@ -58,14 +161,10 @@ export const AdminCategoriesPage: React.FC = () => {
   const [description, setDescription] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const rows = useMemo(() => {
-    const base = flattenTree(categoriesQuery.data ?? []);
-    const merged = [...base, ...localAdded].map((row) => ({
-      ...row,
-      ...(localEdits[row.categoryId] ?? {}),
-    }));
-    return merged;
-  }, [categoriesQuery.data, localAdded, localEdits]);
+  const rows = useMemo(
+    () => buildFlatHierarchy(categoriesQuery.data ?? []),
+    [categoriesQuery.data]
+  );
 
   const rootOptions = useMemo(
     () => [
@@ -76,6 +175,8 @@ export const AdminCategoriesPage: React.FC = () => {
     ],
     [rows, editingRow]
   );
+
+  const isSaving = createMutation.isPending || updateMutation.isPending;
 
   const openCreateModal = () => {
     setEditingRow(null);
@@ -103,64 +204,38 @@ export const AdminCategoriesPage: React.FC = () => {
       return;
     }
 
+    setFormError(null);
     const parentIdNum = parentCategoryId ? Number(parentCategoryId) : null;
+    const descVal = description.trim() || null;
 
     if (editingRow) {
-      setLocalEdits((prev) => ({
-        ...prev,
-        [editingRow.categoryId]: {
-          ...(prev[editingRow.categoryId] ?? {}),
-          categoryName: trimmed,
-          parentCategoryId: parentIdNum,
-          description: description.trim() || null,
-          level: parentIdNum ? 2 : 1,
-        },
-      }));
-      toast.info(
-        `Đã cập nhật "${trimmed}" trên giao diện (chờ BE bổ sung PUT /api/v1/admin/categories/${editingRow.categoryId}).`
-      );
+      updateMutation.mutate({
+        categoryId: editingRow.categoryId,
+        categoryName: trimmed,
+        parentCategoryId: parentIdNum,
+        description: descVal,
+      });
     } else {
-      const nextId = Math.max(100, ...rows.map((r) => r.categoryId)) + 1;
-      setLocalAdded((prev) => [
-        ...prev,
-        {
-          categoryId: nextId,
-          parentCategoryId: parentIdNum,
-          categoryName: trimmed,
-          description: description.trim() || null,
-          isActive: true,
-          level: parentIdNum ? 2 : 1,
-        },
-      ]);
-      toast.info(
-        `Đã thêm danh mục "${trimmed}" trên giao diện (chờ BE bổ sung POST /api/v1/admin/categories).`
-      );
+      createMutation.mutate({
+        categoryName: trimmed,
+        parentCategoryId: parentIdNum,
+        description: descVal,
+      });
     }
-
-    setModalOpen(false);
   };
 
   const handleToggleActive = (row: FlatCategoryRow) => {
-    const nextActive = !row.isActive;
-    setLocalEdits((prev) => ({
-      ...prev,
-      [row.categoryId]: {
-        ...(prev[row.categoryId] ?? {}),
-        isActive: nextActive,
-      },
-    }));
-    toast.info(
-      nextActive
-        ? `Đã bật hiển thị danh mục "${row.categoryName}" (xem trước cục bộ).`
-        : `Đã tạm ẩn danh mục "${row.categoryName}" (xem trước cục bộ).`
-    );
+    toggleStatusMutation.mutate({
+      categoryId: row.categoryId,
+      isActive: !row.isActive,
+    });
   };
 
   return (
     <section>
       <PageHeader
         title="Quản lý danh mục (A8)"
-        subtitle="Cây danh mục sản phẩm đọc trực tiếp từ API thật GET /api/v1/categories (bảng Categories: CategoryId, ParentCategoryId, CategoryName, Description, IsActive)."
+        subtitle="Cây danh mục sản phẩm đồng bộ trực tiếp với API quản trị /api/v1/admin/categories (bao gồm cả danh mục đang ẩn)."
         actions={
           <Button
             variant="primary"
@@ -281,10 +356,10 @@ export const AdminCategoriesPage: React.FC = () => {
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>
+            <Button variant="secondary" disabled={isSaving} onClick={() => setModalOpen(false)}>
               Hủy
             </Button>
-            <Button variant="primary" onClick={handleSave}>
+            <Button variant="primary" loading={isSaving} onClick={handleSave}>
               Lưu danh mục
             </Button>
           </>

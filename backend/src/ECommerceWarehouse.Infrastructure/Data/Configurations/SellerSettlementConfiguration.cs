@@ -12,6 +12,8 @@ public class SellerSettlementConfiguration : IEntityTypeConfiguration<SellerSett
         builder.HasKey(x => x.SettlementId);
 
         builder.Property(x => x.SettlementCode).HasMaxLength(40).IsRequired();
+        builder.Property(x => x.PeriodStart).HasColumnType("datetime(3)");
+        builder.Property(x => x.PeriodEnd).HasColumnType("datetime(3)");
         builder.Property(x => x.GrossAmount).HasPrecision(18, 2);
         builder.Property(x => x.RefundDeductionAmount).HasPrecision(18, 2);
         builder.Property(x => x.CommissionRateSnapshot).HasPrecision(5, 2);
@@ -20,6 +22,9 @@ public class SellerSettlementConfiguration : IEntityTypeConfiguration<SellerSett
         builder.Property(x => x.Status).HasMaxLength(20).IsRequired();
         builder.Property(x => x.PaymentReference).HasMaxLength(100);
         builder.Property(x => x.Note).HasMaxLength(500);
+        builder.Property(x => x.ApprovedAt).HasColumnType("datetime(3)");
+        builder.Property(x => x.PaidAt).HasColumnType("datetime(3)");
+        builder.Property(x => x.CreatedAt).HasColumnType("datetime(3)");
 
         builder.HasIndex(x => x.SettlementCode).IsUnique();
 
@@ -57,7 +62,7 @@ public class SellerSettlementItemConfiguration : IEntityTypeConfiguration<Seller
         builder.HasOne(x => x.Settlement)
             .WithMany(s => s.Items)
             .HasForeignKey(x => x.SettlementId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(x => x.SellerOrder)
             .WithMany()

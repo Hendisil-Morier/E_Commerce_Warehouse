@@ -73,14 +73,9 @@ axiosClient.interceptors.response.use(
       requestUrl.includes("/api/v1/Auth/register") ||
       requestUrl.includes("/api/v1/Auth/refresh");
 
-    // Xử lý 403 Forbidden cho các request nghiệp vụ
+    // Không tự động ép chuyển sang /forbidden khi API phụ trả 403;
+    // để ProtectedRoute bảo vệ cấp route và từng màn hình/thao tác hiển thị thông báo lỗi phù hợp.
     if (status === 403 && !isAuthEndpoint) {
-      if (
-        typeof window !== "undefined" &&
-        window.location.pathname !== ROUTES.FORBIDDEN
-      ) {
-        window.location.assign(ROUTES.FORBIDDEN);
-      }
       return Promise.reject(error);
     }
 

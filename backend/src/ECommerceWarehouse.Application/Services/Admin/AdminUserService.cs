@@ -164,6 +164,7 @@ public class AdminUserService : IAdminUserService
         var user = await _userRepository.GetByIdWithRolesAsync(userId, cancellationToken)
             ?? throw new NotFoundException("User", userId);
 
+        var now = DateTime.UtcNow;
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             _userRepository.RemoveUserRoles(user.UserRoles.ToList());
@@ -175,12 +176,13 @@ public class AdminUserService : IAdminUserService
                 {
                     UserId = user.UserId,
                     RoleId = roleEntity.RoleId,
-                    AssignedAt = DateTime.UtcNow
+                    AssignedAt = now
                 }, ct);
             }
 
-            user.UpdatedAt = DateTime.UtcNow;
+            user.UpdatedAt = now;
             _userRepository.Update(user);
+            await _userRepository.RevokeAllRefreshTokensAsync(userId, now, ct);
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 

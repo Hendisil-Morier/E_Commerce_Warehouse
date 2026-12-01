@@ -76,9 +76,12 @@ public class Track2OrderAndShipmentTests
         public List<Refund> AddedRefunds { get; } = [];
         public Task<PagedResult<RefundDto>> GetPagedAsync(RefundQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Refund?> GetByIdWithDetailsAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Refund?> GetByIdWithDetailsForUpdateAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<RefundDto?> GetDtoByIdAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Payment?> GetPaymentForUpdateAsync(long paymentId, CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
         public Task<decimal> GetTotalNonRejectedRefundsForPaymentAsync(long paymentId, CancellationToken cancellationToken = default) => Task.FromResult(0m);
+        public Task<decimal> GetTotalCompletedRefundsForPaymentAsync(long paymentId, long? excludeRefundId = null, CancellationToken cancellationToken = default) => Task.FromResult(0m);
+        public Task<bool> IsSellerOrderFullyReturnedAsync(long sellerOrderId, long completingReturnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<bool> ExistsForReturnRequestAsync(long returnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task AddAsync(Refund refund, CancellationToken cancellationToken = default)
         {
@@ -232,6 +235,17 @@ public class Track2OrderAndShipmentTests
         }
     }
 
+    private sealed class StubIssueRepo : IInventoryIssueRepository
+    {
+        public Task<PagedResult<ECommerceWarehouse.Application.DTOs.Warehouse.IssueDto>> GetPagedAsync(ECommerceWarehouse.Application.DTOs.Warehouse.IssueQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<InventoryIssue?> GetByIdWithDetailsAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<InventoryIssue?> GetByIdWithDetailsForUpdateAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ECommerceWarehouse.Application.DTOs.Warehouse.IssueDto?> GetDtoByIdAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsForSellerOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult<List<InventoryIssue>>([]);
+        public Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     private static OrderService CreateOrderService(
         InMemoryOrderRepo orderRepo,
         SpyInventoryLedger? ledger = null,
@@ -241,6 +255,7 @@ public class Track2OrderAndShipmentTests
         => new(
             orderRepo,
             refundRepo ?? new StubRefundRepo(),
+            new StubIssueRepo(),
             ledger ?? new SpyInventoryLedger(),
             new StubUnitOfWork(),
             user ?? new StubCurrentUser(),
@@ -248,9 +263,9 @@ public class Track2OrderAndShipmentTests
             new CancelOrderRequestValidator(),
             new OrderQueryValidator(),
             new CreatePaymentRequestValidator(),
-            new TrackingPositionService(config),
-            new TrackingEventWriter(orderRepo),
-            config);
+            trackingPositionService: new TrackingPositionService(config),
+            trackingEventWriter: new TrackingEventWriter(orderRepo),
+            configuration: config);
 
     private static ShipmentService CreateShipmentService(
         InMemoryShipmentRepo shipmentRepo,

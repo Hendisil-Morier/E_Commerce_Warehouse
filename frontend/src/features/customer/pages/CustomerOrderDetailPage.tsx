@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, CreditCard, MapPin, Store, XCircle } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, CheckCircle2, Copy, CreditCard, MapPin, QrCode, RefreshCw, Star, Store, XCircle } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
@@ -17,15 +18,19 @@ import {
   usePayOrderMutation,
 } from "@/features/customer/hooks/useOrders";
 import { useToast } from "@/hooks/useToast";
+import { orderService, type SePayQrInfoDto } from "@/services/order.service";
+import { promotionService } from "@/services/promotion.service";
+import { reviewService } from "@/services/review.service";
 import type { PaymentMethod } from "@/types/order";
 import { getErrorMessage } from "@/utils/errorHandler";
-import { formatCurrency, formatDate } from "@/utils/formatters";
+import { formatCurrency, formatDate, resolveAssetUrl } from "@/utils/formatters";
 import { OrderTrackingSection } from "@/features/customer/components/OrderTrackingSection";
 
 export const CustomerOrderDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const orderId = Number(id);
   const toast = useToast();
+  const queryClient = useQueryClient();
 
   const { data: order, isLoading, isError, refetch } = useMyOrderDetail(
     Number.isFinite(orderId) ? orderId : null
@@ -39,6 +44,94 @@ export const CustomerOrderDetailPage: React.FC = () => {
   const [cancelTargetSellerOrderId, setCancelTargetSellerOrderId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [confirmReceivedTargetId, setConfirmReceivedTargetId] = useState<number | null>(null);
+  const [vnPayLoading, setVnPayLoading] = useState(false);
+  const [sePayQr, setSePayQr] = useState<SePayQrInfoDto | null>(null);
+  const [sePayLoading, setSePayLoading] = useState(false);
+  const [checkingSePay, setCheckingSePay] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sePayQr || sePayQr.isPaid) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const latest = await orderService.getSePayQr(sePayQr.orderId);
+        if (cancelled) return;
+        if (latest.isPaid || latest.orderStatus !== "PendingPayment") {
+          setSePayQr(null);
+          toast.success("Đã nhận chuyển khoản thành công! Đơn hàng đã được tự động xác nhận.");
+          void refetch();
+          void queryClient.invalidateQueries({ queryKey: ["orders"] });
+        }
+      } catch {
+        // Bỏ qua lỗi mạng thoáng qua trong lúc polling
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [sePayQr, queryClient, refetch, toast]);
+
+  // Review state
+  const [reviewTarget, setReviewTarget] = useState<{
+    orderItemId: number;
+    productName: string;
+    sku: string;
+  } | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
+  const [uploadingReviewImg, setUploadingReviewImg] = useState(false);
+  const [reviewedItemIds, setReviewedItemIds] = useState<number[]>([]);
+
+  const reviewMutation = useMutation({
+    mutationFn: () =>
+      reviewService.createReview({
+        orderItemId: reviewTarget!.orderItemId,
+        rating: reviewRating,
+        comment: reviewComment.trim() || undefined,
+        imageUrls: reviewImages.length > 0 ? reviewImages : undefined,
+      }),
+    onSuccess: () => {
+      if (reviewTarget) {
+        setReviewedItemIds((prev) =>
+          prev.includes(reviewTarget.orderItemId) ? prev : [...prev, reviewTarget.orderItemId]
+        );
+      }
+      toast.success("Cảm ơn bạn đã gửi đánh giá sản phẩm!");
+      setReviewTarget(null);
+      setReviewRating(5);
+      setReviewComment("");
+      setReviewImages([]);
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const handleUploadReviewImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (reviewImages.length >= 5) {
+      toast.error("Tối đa 5 ảnh đính kèm cho mỗi đánh giá.");
+      return;
+    }
+    setUploadingReviewImg(true);
+    try {
+      const uploaded = await promotionService.uploadEvidenceImage(file);
+      setReviewImages((prev) => [...prev, uploaded.url]);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setUploadingReviewImg(false);
+      e.target.value = "";
+    }
+  };
 
   if (isLoading) {
     return (
@@ -66,6 +159,66 @@ export const CustomerOrderDetailPage: React.FC = () => {
     !order.sellerOrders.some((so) =>
       ["Shipped", "Delivered"].includes(so.status)
     );
+
+  const handleOpenSePayQr = async () => {
+    setSePayLoading(true);
+    try {
+      const qr = await orderService.getSePayQr(order.orderId);
+      if (qr.isPaid) {
+        toast.success("Đơn hàng này đã được thanh toán thành công!");
+        void refetch();
+      } else {
+        setSePayQr(qr);
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSePayLoading(false);
+    }
+  };
+
+  const handleCheckSePayNow = async () => {
+    if (!sePayQr) return;
+    setCheckingSePay(true);
+    try {
+      const latest = await orderService.getSePayQr(sePayQr.orderId);
+      if (latest.isPaid || latest.orderStatus !== "PendingPayment") {
+        setSePayQr(null);
+        toast.success("Đã nhận chuyển khoản thành công! Đơn hàng đã được tự động xác nhận.");
+        void refetch();
+        void queryClient.invalidateQueries({ queryKey: ["orders"] });
+      } else {
+        toast.info("Chưa ghi nhận giao dịch mới. Hệ thống vẫn đang tự động kiểm tra.");
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setCheckingSePay(false);
+    }
+  };
+
+  const handleCopyText = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === field ? null : prev));
+      }, 1800);
+    } catch {
+      toast.error("Không thể sao chép tự động, vui lòng bôi đen để copy.");
+    }
+  };
+
+  const handlePayVnPay = async () => {
+    setVnPayLoading(true);
+    try {
+      const res = await orderService.createVnPayUrl(order.orderId);
+      window.location.href = res.paymentUrl;
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+      setVnPayLoading(false);
+    }
+  };
 
   const handlePay = async () => {
     const method = (order.payments[0]?.paymentMethod as PaymentMethod | undefined) ?? "BankTransfer";
@@ -122,7 +275,6 @@ export const CustomerOrderDetailPage: React.FC = () => {
       toast.error(getErrorMessage(err));
     }
   };
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
@@ -146,17 +298,37 @@ export const CustomerOrderDetailPage: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: "10px" }}>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           {canPay && (
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<CreditCard size={16} />}
-              loading={payMutation.isPending}
-              onClick={() => void handlePay()}
-            >
-              Thanh toán ngay
-            </Button>
+            <>
+              <Button
+                variant="primary"
+                size="md"
+                leftIcon={<QrCode size={16} />}
+                loading={sePayLoading}
+                onClick={() => void handleOpenSePayQr()}
+              >
+                Chuyển khoản VietQR
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                leftIcon={<CreditCard size={16} />}
+                loading={vnPayLoading}
+                onClick={() => void handlePayVnPay()}
+              >
+                VNPay Sandbox
+              </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                leftIcon={<CreditCard size={16} />}
+                loading={payMutation.isPending}
+                onClick={() => void handlePay()}
+              >
+                Xác nhận nhanh (Test)
+              </Button>
+            </>
           )}
           {canCancel && (
             <Button
@@ -199,7 +371,18 @@ export const CustomerOrderDetailPage: React.FC = () => {
         </div>
 
         <div style={{ textAlign: "right" }}>
-          <div style={{ fontSize: "13px", color: "var(--color-muted)" }}>Tổng thanh toán</div>
+          <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+            Tạm tính: <span className="ks-tabular">{formatCurrency(order.subtotal)}</span>
+          </div>
+          <div style={{ fontSize: "12px", color: "var(--color-muted)", marginTop: "2px" }}>
+            Phí vận chuyển: <span className="ks-tabular">{order.shippingFee > 0 ? formatCurrency(order.shippingFee) : "Miễn phí"}</span>
+          </div>
+          {order.discountAmount > 0 && (
+            <div style={{ fontSize: "12px", color: "#059669", marginTop: "2px" }}>
+              Giảm giá: <span className="ks-tabular">-{formatCurrency(order.discountAmount)}</span>
+            </div>
+          )}
+          <div style={{ fontSize: "13px", color: "var(--color-muted)", marginTop: "6px" }}>Tổng thanh toán</div>
           <div className="ks-tabular" style={{ fontSize: "22px", fontWeight: 700, color: "var(--color-primary)" }}>
             {formatCurrency(order.totalAmount)}
           </div>
@@ -272,7 +455,28 @@ export const CustomerOrderDetailPage: React.FC = () => {
                       SKU: {item.sku} • SL: {item.quantity} × {formatCurrency(item.unitPrice)}
                     </div>
                   </div>
-                  <strong className="ks-tabular">{formatCurrency(item.lineTotal)}</strong>
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                    {(so.status === "Delivered" || so.status === "Completed") && (
+                      <Button
+                        size="sm"
+                        variant={reviewedItemIds.includes(item.orderItemId) ? "secondary" : "primary"}
+                        leftIcon={<Star size={14} />}
+                        disabled={reviewedItemIds.includes(item.orderItemId)}
+                        onClick={() => {
+                          setReviewTarget({
+                            orderItemId: item.orderItemId,
+                            productName: item.productName,
+                            sku: item.sku,
+                          });
+                          setReviewRating(5);
+                          setReviewComment("");
+                        }}
+                      >
+                        {reviewedItemIds.includes(item.orderItemId) ? "Đã đánh giá" : "Đánh giá"}
+                      </Button>
+                    )}
+                    <strong className="ks-tabular">{formatCurrency(item.lineTotal)}</strong>
+                  </div>
                 </div>
               ))}
               <div style={{ display: "flex", justifyContent: "flex-end", padding: "10px 0", fontSize: "14px" }}>
@@ -284,6 +488,270 @@ export const CustomerOrderDetailPage: React.FC = () => {
           </div>
         );
       })}
+
+      <Modal
+        open={reviewTarget !== null}
+        title="Đánh giá sản phẩm đã nhận"
+        onClose={() => setReviewTarget(null)}
+      >
+        {reviewTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              reviewMutation.mutate();
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: "14px" }}
+          >
+            <div style={{ fontSize: "14px" }}>
+              <strong>{reviewTarget.productName}</strong>
+              <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                SKU: {reviewTarget.sku}
+              </div>
+            </div>
+
+            <FormField label="Mức độ hài lòng (1–5 sao)" required>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => setReviewRating(star)}
+                    aria-label={`${star} sao`}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      cursor: "pointer",
+                      padding: "4px",
+                      color: star <= reviewRating ? "#f59e0b" : "#cbd5e1",
+                    }}
+                  >
+                    <Star size={26} fill={star <= reviewRating ? "#f59e0b" : "none"} />
+                  </button>
+                ))}
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "#d97706" }}>
+                  {reviewRating}/5 sao
+                </span>
+              </div>
+            </FormField>
+
+            <FormField label="Nhận xét chi tiết">
+              <Textarea
+                rows={4}
+                maxLength={1000}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Chia sẻ trải nghiệm thực tế về chất lượng, đóng gói và giao hàng..."
+              />
+            </FormField>
+
+            <FormField label={`Ảnh bằng chứng thực tế (${reviewImages.length}/5)`}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={uploadingReviewImg || reviewImages.length >= 5}
+                  onChange={(e) => void handleUploadReviewImage(e)}
+                />
+                {reviewImages.length > 0 && (
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    {reviewImages.map((url, idx) => (
+                      <div key={idx} style={{ position: "relative", width: "64px", height: "64px" }}>
+                        <img
+                          src={resolveAssetUrl(url)}
+                          alt={`Ảnh ${idx + 1}`}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "8px", border: "1px solid var(--color-border)" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setReviewImages((prev) => prev.filter((_, i) => i !== idx))}
+                          style={{
+                            position: "absolute",
+                            top: "-6px",
+                            right: "-6px",
+                            width: "20px",
+                            height: "20px",
+                            borderRadius: "999px",
+                            background: "#dc2626",
+                            color: "#fff",
+                            border: "none",
+                            cursor: "pointer",
+                            fontSize: "11px",
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </FormField>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <Button type="button" variant="secondary" onClick={() => setReviewTarget(null)}>
+                Đóng
+              </Button>
+              <Button type="submit" variant="primary" loading={reviewMutation.isPending}>
+                Gửi đánh giá
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={sePayQr !== null}
+        title="Chuyển khoản ngân hàng VietQR (Tự động xác nhận)"
+        onClose={() => setSePayQr(null)}
+      >
+        {sePayQr && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div style={{ textAlign: "center" }}>
+              <div
+                style={{
+                  display: "inline-block",
+                  padding: "12px",
+                  background: "#ffffff",
+                  borderRadius: "12px",
+                  border: "1px solid var(--color-border)",
+                }}
+              >
+                <img
+                  src={sePayQr.qrImageUrl}
+                  alt={`Mã VietQR thanh toán đơn ${sePayQr.orderCode}`}
+                  style={{ width: "240px", height: "240px", objectFit: "contain", display: "block" }}
+                />
+              </div>
+              <div style={{ fontSize: "13px", color: "var(--color-muted)", marginTop: "8px" }}>
+                Mở ứng dụng ngân hàng bất kỳ và quét mã QR trên. Số tiền và nội dung đã được điền sẵn.
+              </div>
+            </div>
+
+            <div
+              style={{
+                border: "1px solid var(--color-border)",
+                borderRadius: "10px",
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "10px",
+                fontSize: "13px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ color: "var(--color-muted)" }}>Ngân hàng</span>
+                <strong>{sePayQr.bankCode}</strong>
+              </div>
+
+              {sePayQr.accountName && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "var(--color-muted)" }}>Chủ tài khoản</span>
+                  <strong>{sePayQr.accountName}</strong>
+                </div>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span style={{ color: "var(--color-muted)" }}>Số tài khoản</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <strong className="ks-tabular">{sePayQr.accountNumber}</strong>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleCopyText("account", sePayQr.accountNumber)}
+                    leftIcon={copiedField === "account" ? <Check size={13} /> : <Copy size={13} />}
+                  >
+                    {copiedField === "account" ? "Đã chép" : "Chép"}
+                  </Button>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <span style={{ color: "var(--color-muted)" }}>Số tiền chính xác</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <strong className="ks-tabular" style={{ color: "var(--color-primary)", fontSize: "15px" }}>
+                    {formatCurrency(sePayQr.amount)}
+                  </strong>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleCopyText("amount", String(Math.round(sePayQr.amount)))}
+                    leftIcon={copiedField === "amount" ? <Check size={13} /> : <Copy size={13} />}
+                  >
+                    {copiedField === "amount" ? "Đã chép" : "Chép"}
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                  paddingTop: "8px",
+                  borderTop: "1px dashed var(--color-border)",
+                }}
+              >
+                <span style={{ color: "var(--color-muted)" }}>Nội dung CK (bắt buộc)</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <code
+                    style={{
+                      padding: "3px 8px",
+                      borderRadius: "6px",
+                      background: "var(--color-surface-2, #f1f5f9)",
+                      fontWeight: 700,
+                      color: "#b45309",
+                    }}
+                  >
+                    {sePayQr.transferContent}
+                  </code>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void handleCopyText("content", sePayQr.transferContent)}
+                    leftIcon={copiedField === "content" ? <Check size={13} /> : <Copy size={13} />}
+                  >
+                    {copiedField === "content" ? "Đã chép" : "Chép"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRadius: "8px",
+                background: "#eff6ff",
+                color: "#1d4ed8",
+                fontSize: "12px",
+                lineHeight: 1.5,
+              }}
+            >
+              Hệ thống đang tự động kiểm tra giao dịch mỗi 4 giây. Vui lòng giữ đúng{" "}
+              <strong>số tiền</strong> và <strong>nội dung chuyển khoản</strong> để đơn tự động chuyển sang{" "}
+              <strong>Đã xác nhận</strong> ngay sau khi tiền vào ngân hàng.
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <Button
+                type="button"
+                variant="secondary"
+                leftIcon={<RefreshCw size={14} />}
+                loading={checkingSePay}
+                onClick={() => void handleCheckSePayNow()}
+              >
+                Kiểm tra ngay
+              </Button>
+              <Button type="button" variant="primary" onClick={() => setSePayQr(null)}>
+                Đóng
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={showCancelModal}

@@ -372,6 +372,44 @@ public class InventoryLedgerService : IInventoryLedgerService
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var sourceLocation = await _inventoryRepository.GetLocationByIdAsync(request.SourceLocationId, ct)
+                ?? throw new NotFoundException("WarehouseLocation", request.SourceLocationId);
+            var destinationLocation = await _inventoryRepository.GetLocationByIdAsync(request.DestinationLocationId, ct)
+                ?? throw new NotFoundException("WarehouseLocation", request.DestinationLocationId);
+
+            if (sourceLocation.WarehouseId != request.WarehouseId ||
+                destinationLocation.WarehouseId != request.WarehouseId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Vị trí nguồn và vị trí đích phải thuộc đúng kho được chỉ định.",
+                    400);
+            }
+
+            if (!sourceLocation.IsActive || !destinationLocation.IsActive)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Vị trí nguồn và vị trí đích đều phải đang hoạt động.",
+                    400);
+            }
+
+            if (sourceLocation.StorageType is StorageTypes.Returns or StorageTypes.Damaged)
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    $"Không thể Putaway trực tiếp từ khu cách ly '{sourceLocation.StorageType}'. Hàng hoàn hoặc hàng hỏng phải đi qua quy trình kiểm định/xử lý riêng.",
+                    409);
+            }
+
+            if (destinationLocation.StorageType is StorageTypes.Inbound or StorageTypes.Returns)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    $"Không thể Putaway hàng vào khu '{destinationLocation.StorageType}'.",
+                    400);
+            }
+
             await TransferAdjustmentAsync(
                 request.WarehouseId,
                 request.SourceLocationId,
@@ -412,6 +450,35 @@ public class InventoryLedgerService : IInventoryLedgerService
         long variantId,
         CancellationToken cancellationToken = default)
     {
+        var isInternalRole = _currentUser.IsInRole(RoleNames.Admin)
+                             || _currentUser.IsInRole(RoleNames.WarehouseManager)
+                             || _currentUser.IsInRole(RoleNames.WarehouseStaff);
+
+        if (!isInternalRole)
+        {
+            var isPublic = await _inventoryRepository.IsVariantPubliclyAvailableAsync(variantId, cancellationToken);
+            if (!isPublic)
+            {
+                return new VariantAvailabilityDto
+                {
+                    VariantId = variantId,
+                    TotalOnHand = 0,
+                    TotalReserved = 0,
+                    AvailableQuantity = 0
+                };
+            }
+
+            var raw = await _inventoryRepository.GetVariantAvailabilityAsync(variantId, cancellationToken);
+            var safeAvailable = Math.Max(0, raw.AvailableQuantity);
+            return new VariantAvailabilityDto
+            {
+                VariantId = variantId,
+                TotalOnHand = safeAvailable,
+                TotalReserved = 0,
+                AvailableQuantity = safeAvailable
+            };
+        }
+
         return await _inventoryRepository.GetVariantAvailabilityAsync(variantId, cancellationToken);
     }
 

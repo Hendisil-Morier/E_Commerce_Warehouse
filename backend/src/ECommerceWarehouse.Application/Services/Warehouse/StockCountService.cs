@@ -170,25 +170,43 @@ public class StockCountService : IStockCountService
     public async Task<StockCountDetailDto> ApproveAsync(long stockCountId, CancellationToken cancellationToken = default)
     {
         var managerId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var count = await _stockCountRepository.GetByIdWithDetailsAsync(stockCountId, cancellationToken)
-            ?? throw new NotFoundException("StockCount", stockCountId);
-
-        if (count.Status != StockCountStatuses.PendingApproval)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt phiếu kiểm kê ở trạng thái PendingApproval (hiện tại: '{count.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var count = await _stockCountRepository.GetByIdWithDetailsForUpdateAsync(stockCountId, ct)
+                ?? throw new NotFoundException("StockCount", stockCountId);
+
+            if (count.Status != StockCountStatuses.PendingApproval)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt phiếu kiểm kê ở trạng thái PendingApproval (hiện tại: '{count.Status}').",
+                    409);
+            }
+
+            if (count.CreatedBy == managerId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.SelfApprovalNotAllowed,
+                    "Người tạo phiếu kiểm kê không được tự duyệt chính phiếu đó.",
+                    409);
+            }
+
+            var pairs = count.Details
+                .Select(d => (d.LocationId, d.VariantId))
+                .Distinct()
+                .ToList();
+            var liveQuantities = await _stockCountRepository.GetSystemQuantitiesAsync(
+                count.WarehouseId, pairs, ct);
+
             foreach (var detail in count.Details)
             {
-                var counted = detail.CountedQuantity ?? detail.SystemQuantity;
-                var delta = counted - detail.SystemQuantity;
+                var currentOnHand = liveQuantities.GetValueOrDefault((detail.LocationId, detail.VariantId), 0);
+                detail.SystemQuantity = currentOnHand;
+
+                var counted = detail.CountedQuantity ?? currentOnHand;
+                var delta = counted - currentOnHand;
                 if (delta == 0) continue;
 
                 await _inventoryLedgerService.AdjustOnHandAsync(
@@ -211,26 +229,30 @@ public class StockCountService : IStockCountService
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return await GetByIdAsync(count.StockCountId, cancellationToken);
+        return await GetByIdAsync(stockCountId, cancellationToken);
     }
 
     public async Task<StockCountDetailDto> CancelAsync(long stockCountId, CancellationToken cancellationToken = default)
     {
         _ = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var count = await _stockCountRepository.GetByIdWithDetailsAsync(stockCountId, cancellationToken)
-            ?? throw new NotFoundException("StockCount", stockCountId);
 
-        if (count.Status is StockCountStatuses.Approved or StockCountStatuses.Cancelled)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy phiếu kiểm kê ở trạng thái '{count.Status}'.",
-                409);
-        }
+            var count = await _stockCountRepository.GetByIdWithDetailsForUpdateAsync(stockCountId, ct)
+                ?? throw new NotFoundException("StockCount", stockCountId);
 
-        count.Status = StockCountStatuses.Cancelled;
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (count.Status is StockCountStatuses.Approved or StockCountStatuses.Cancelled)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy phiếu kiểm kê ở trạng thái '{count.Status}'.",
+                    409);
+            }
 
-        return await GetByIdAsync(count.StockCountId, cancellationToken);
+            count.Status = StockCountStatuses.Cancelled;
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetByIdAsync(stockCountId, cancellationToken);
     }
 }

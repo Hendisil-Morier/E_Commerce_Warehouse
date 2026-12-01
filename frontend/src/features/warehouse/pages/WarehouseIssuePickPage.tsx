@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,13 +11,16 @@ import {
   ScanLine,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { MockDataNotice } from "@/components/common/MockDataNotice";
+import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
-import { useOperationsStore } from "@/services/operationsStore";
-import { STORAGE_TYPE_META } from "@/types/operations";
+import { WarehousePickingMap2D } from "@/features/warehouse/components/WarehousePickingMap2D";
+import { aiService } from "@/services/ai.service";
+import { warehouseService } from "@/services/warehouse.service";
+import { getErrorMessage } from "@/utils/errorHandler";
 
 function playBeep(type: "ok" | "err") {
   try {
@@ -38,15 +42,64 @@ function playBeep(type: "ok" | "err") {
 export const WarehouseIssuePickPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const issues = useOperationsStore((s) => s.issues);
-  const scanIssueBarcode = useOperationsStore((s) => s.scanIssueBarcode);
+  const issueId = Number(id);
 
   const [scanValue, setScanValue] = useState("");
   const [feedback, setFeedback] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [useOptimizedOrder, setUseOptimizedOrder] = useState(true);
 
-  const issue = issues.find((i) => i.issueId === Number(id));
+  const issueQuery = useQuery({
+    queryKey: ["warehouse", "issue", issueId],
+    queryFn: () => warehouseService.getIssueById(issueId),
+    enabled: Number.isFinite(issueId) && issueId > 0,
+  });
+
+  // Gọi trực tiếp Backend AI 2D Picking Route Optimization (0-token)
+  const routeQuery = useQuery({
+    queryKey: ["warehouse", "issue-picking-route", issueId],
+    queryFn: () => aiService.getPickingRoute2D(issueId),
+    enabled: Number.isFinite(issueId) && issueId > 0 && Boolean(issueQuery.data),
+  });
+
+  const scanMutation = useMutation({
+    mutationFn: ({ lineId, code }: { lineId: number; code: string }) =>
+      warehouseService.scanIssueLine(issueId, lineId, { code, quantity: 1 }),
+    onSuccess: (updated, vars) => {
+      playBeep("ok");
+      setFeedback({
+        tone: "ok",
+        text: `Đã quét thành công mã "${vars.code}" (${updated.totalPickedQuantity}/${updated.totalQuantity} SP).`,
+      });
+      queryClient.setQueryData(["warehouse", "issue", issueId], updated);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "issue-picking-route", issueId] });
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "issues"] });
+    },
+    onError: (err) => {
+      playBeep("err");
+      setFeedback({ tone: "err", text: getErrorMessage(err) });
+    },
+  });
+
+  const issue = issueQuery.data;
+  const pickingRoute = routeQuery.data ?? null;
+
+  const stepOrderByLocation = useMemo(() => {
+    const map = new Map<number, number>();
+    pickingRoute?.stops.forEach((s) => map.set(s.locationId, s.stepOrder));
+    return map;
+  }, [pickingRoute]);
+
+  const displayedDetails = useMemo(() => {
+    if (!issue) return [];
+    if (!useOptimizedOrder || !pickingRoute) return issue.details;
+    return [...issue.details].sort((a, b) => {
+      const sa = stepOrderByLocation.get(a.locationId) ?? Number.MAX_SAFE_INTEGER;
+      const sb = stepOrderByLocation.get(b.locationId) ?? Number.MAX_SAFE_INTEGER;
+      return sa - sb;
+    });
+  }, [issue, useOptimizedOrder, pickingRoute, stepOrderByLocation]);
 
   const refocusScanner = () => {
     window.requestAnimationFrame(() => {
@@ -57,6 +110,27 @@ export const WarehouseIssuePickPage: React.FC = () => {
   useEffect(() => {
     refocusScanner();
   }, [id]);
+
+  if (issueQuery.isLoading) {
+    return (
+      <div className="ew-card">
+        <div className="ew-card-body">
+          <Skeleton lines={6} height={24} />
+        </div>
+      </div>
+    );
+  }
+
+  if (issueQuery.isError) {
+    return (
+      <div className="ew-card">
+        <ErrorState
+          message={getErrorMessage(issueQuery.error)}
+          onRetry={() => issueQuery.refetch()}
+        />
+      </div>
+    );
+  }
 
   if (!issue) {
     return (
@@ -75,21 +149,41 @@ export const WarehouseIssuePickPage: React.FC = () => {
     );
   }
 
-  const totalUnits = issue.details.reduce((s, d) => s + d.quantity, 0);
-  const pickedUnits = issue.details.reduce((s, d) => s + d.pickedQuantity, 0);
+  const totalUnits = issue.totalQuantity;
+  const pickedUnits = issue.totalPickedQuantity;
   const pct = totalUnits > 0 ? Math.round((pickedUnits / totalUnits) * 100) : 0;
   const allDone = totalUnits > 0 && pickedUnits >= totalUnits;
   const isPicking = issue.status === "Picking";
 
-  const triggerScan = (code: string) => {
-    const res = scanIssueBarcode(issue.issueId, code);
-    if (res.ok) {
-      playBeep("ok");
-      setFeedback({ tone: "ok", text: res.message });
-    } else {
-      playBeep("err");
-      setFeedback({ tone: "err", text: res.message });
+  const triggerScan = (code: string, explicitLineId?: number) => {
+    const trimmed = code.trim();
+    if (!trimmed) {
+      refocusScanner();
+      return;
     }
+
+    let targetLineId = explicitLineId;
+    if (!targetLineId) {
+      const norm = trimmed.toLowerCase();
+      const matchedLine = issue.details.find(
+        (d) =>
+          d.pickedQuantity < d.quantity &&
+          (d.sku.toLowerCase() === norm || (d.barcode?.toLowerCase() === norm))
+      );
+      if (!matchedLine) {
+        playBeep("err");
+        setFeedback({
+          tone: "err",
+          text: `Không tìm thấy dòng hàng chưa đủ số lượng khớp với mã "${trimmed}".`,
+        });
+        setScanValue("");
+        refocusScanner();
+        return;
+      }
+      targetLineId = matchedLine.issueDetailId;
+    }
+
+    scanMutation.mutate({ lineId: targetLineId, code: trimmed });
     setScanValue("");
     refocusScanner();
   };
@@ -101,10 +195,6 @@ export const WarehouseIssuePickPage: React.FC = () => {
         tone: "err",
         text: `Phiếu ${issue.issueCode} đang ở trạng thái ${issue.status} — chỉ quét soạn hàng khi ở trạng thái Đang soạn (Picking).`,
       });
-      return;
-    }
-    if (!scanValue.trim()) {
-      refocusScanner();
       return;
     }
     triggerScan(scanValue);
@@ -119,7 +209,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
 
       <PageHeader
         title={`W7-Pick · Soạn hàng & Quét mã (${issue.issueCode})`}
-        subtitle="Giao diện tối giản tại kệ cho máy quét USB bàn phím: ô quét tự động giữ focus và phát âm báo khi đúng/sai."
+        subtitle="Ghi nhận trực tiếp qua API MySQL và tối ưu lộ trình soạn hàng 2D (Nearest Neighbor + 2-Opt) từ Backend."
         badge={<StatusBadge status={issue.status} domain="issue" size="md" />}
         actions={
           <Button
@@ -133,8 +223,6 @@ export const WarehouseIssuePickPage: React.FC = () => {
           </Button>
         }
       />
-
-      <MockDataNotice endpointHint={`POST /api/v1/issues/${issue.issueId}/lines/{lineId}/scan`} />
 
       {!isPicking && (
         <div className="ew-notice ew-notice--warning" style={{ marginBottom: "18px" }}>
@@ -152,7 +240,6 @@ export const WarehouseIssuePickPage: React.FC = () => {
         </div>
       )}
 
-      {/* Progress Summary */}
       <div className="ew-progress-card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <strong style={{ color: "var(--color-dark)", fontSize: "0.95rem" }}>
@@ -167,7 +254,6 @@ export const WarehouseIssuePickPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Rugged 56px Auto-Focus Barcode Scanner */}
       <form onSubmit={handleSubmit} aria-label="Ô quét mã vạch sản phẩm">
         <label
           htmlFor="w7-rugged-scanner"
@@ -182,11 +268,11 @@ export const WarehouseIssuePickPage: React.FC = () => {
             id="w7-rugged-scanner"
             type="text"
             autoComplete="off"
-            disabled={!isPicking}
+            disabled={!isPicking || scanMutation.isPending}
             className="ew-scanner-input ks-tabular"
             placeholder={
               isPicking
-                ? "Đưa máy quét vào hoặc gõ VD: 8938501204881 / KB-K2PRO-RED rồi nhấn Enter..."
+                ? "Đưa máy quét vào hoặc gõ mã Barcode / SKU rồi nhấn Enter..."
                 : "Ô quét bị khóa vì phiếu không ở trạng thái Picking..."
             }
             value={scanValue}
@@ -217,11 +303,19 @@ export const WarehouseIssuePickPage: React.FC = () => {
         </div>
       )}
 
-      {/* Pick Lines List */}
+      {/* 2D Picking Route Map from Real Backend AI API */}
+      {pickingRoute && pickingRoute.stops.length > 0 && (
+        <WarehousePickingMap2D
+          route={pickingRoute}
+          enabled={useOptimizedOrder}
+          onToggleEnabled={setUseOptimizedOrder}
+        />
+      )}
+
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-        {issue.details.map((line) => {
+        {displayedDetails.map((line) => {
           const isLineDone = line.pickedQuantity >= line.quantity;
-          const zoneMeta = STORAGE_TYPE_META[line.storageType];
+          const stepOrder = stepOrderByLocation.get(line.locationId);
 
           return (
             <article
@@ -229,7 +323,10 @@ export const WarehouseIssuePickPage: React.FC = () => {
               className={`ew-pick-card ${isLineDone ? "ew-pick-card--done" : ""}`}
             >
               <div className="ew-pick-bin-box ks-tabular">
-                <div className="ew-pick-bin-label">{zoneMeta.shortLabel}</div>
+                <div className="ew-pick-bin-label">
+                  {useOptimizedOrder && stepOrder ? `Bước #${stepOrder} · ` : ""}
+                  Vị trí kệ
+                </div>
                 <div className="ew-pick-bin-coord">{line.locationCode}</div>
               </div>
 
@@ -244,7 +341,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
                   />
                 </div>
                 <div className="ks-tabular" style={{ fontSize: "0.84rem", color: "var(--color-muted)" }}>
-                  SKU: <strong>{line.sku}</strong> · Barcode: <strong>{line.barcode}</strong> · Đã lấy:{" "}
+                  SKU: <strong>{line.sku}</strong> · Barcode: <strong>{line.barcode || "—"}</strong> · Đã lấy:{" "}
                   <strong style={{ color: isLineDone ? "var(--color-primary)" : "var(--color-dark)", fontSize: "0.95rem" }}>
                     {line.pickedQuantity} / {line.quantity}
                   </strong>
@@ -261,9 +358,9 @@ export const WarehouseIssuePickPage: React.FC = () => {
                   <Button
                     variant="secondary"
                     size="lg"
-                    disabled={!isPicking}
+                    disabled={!isPicking || scanMutation.isPending}
                     leftIcon={<ScanLine size={17} />}
-                    onClick={() => triggerScan(line.barcode)}
+                    onClick={() => triggerScan(line.barcode || line.sku, line.issueDetailId)}
                   >
                     Quét nhanh +1
                   </Button>

@@ -62,6 +62,8 @@ public class IssueServiceTests
             => Task.FromResult(PagedResult<IssueDto>.Create([], query.NormalizedPage, query.NormalizedPageSize, 0));
         public Task<InventoryIssue?> GetByIdWithDetailsAsync(long issueId, CancellationToken cancellationToken = default)
             => Task.FromResult(Issues.FirstOrDefault(i => i.IssueId == issueId));
+        public Task<InventoryIssue?> GetByIdWithDetailsForUpdateAsync(long issueId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(issueId, cancellationToken);
         public Task<IssueDto?> GetDtoByIdAsync(long issueId, CancellationToken cancellationToken = default)
         {
             var i = Issues.FirstOrDefault(x => x.IssueId == issueId);
@@ -90,6 +92,8 @@ public class IssueServiceTests
             });
         }
         public Task<bool> ExistsForSellerOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default)
+            => Task.FromResult(Issues.Where(i => i.SellerOrderId.HasValue && sellerOrderIds.Contains(i.SellerOrderId.Value)).ToList());
         public Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
@@ -116,10 +120,10 @@ public class IssueServiceTests
         public Task<SellerOrderDetailDto?> GetSellerOrderDetailAsync(long sellerId, long sellerOrderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<SellerOrder?> GetSellerOrderWithOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Order>> GetExpiredPendingOrdersAsync(DateTime utcNow, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) => Task.FromResult(new List<SellerOrder>());
-        public Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult(new List<InventoryIssue>());
         public Task<OrderStatusCountsDto> GetCustomerOrderStatusCountsAsync(long customerId, CancellationToken cancellationToken = default) => Task.FromResult(new OrderStatusCountsDto());
         public Task<SellerOrderStatusCountsDto> GetSellerOrderStatusCountsAsync(long sellerId, CancellationToken cancellationToken = default) => Task.FromResult(new SellerOrderStatusCountsDto());
+        public Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) => Task.FromResult<List<SellerOrder>>([]);
+        public Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult<List<InventoryIssue>>([]);
     }
 
     private static (IssueService Service, InMemoryIssueRepo Repo, SpyInventoryLedger Ledger, StubCurrentUser User) CreateSut()
@@ -240,5 +244,37 @@ public class IssueServiceTests
         Assert.Equal(IssueStatuses.Cancelled, result.Status);
         Assert.Equal(ReservationStatuses.Released, issue.Details.Single().Reservation!.Status);
         Assert.Equal(SellerOrderStatuses.Pending, issue.SellerOrder!.Status);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_ThrowsInvalidStatusTransition_WhenLinkedSellerOrderCancelled()
+    {
+        var (service, repo, ledger, _) = CreateSut();
+        var issue = BuildIssue(IssueStatuses.Packed, qty: 2, picked: 2);
+        issue.SellerOrder!.Status = SellerOrderStatuses.Cancelled;
+        issue.SellerOrder.Order.OrderStatus = OrderStatuses.Cancelled;
+        issue.Details.Single().Reservation!.Status = ReservationStatuses.Released;
+        repo.Issues.Add(issue);
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.DispatchAsync(1));
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
+        Assert.Equal(409, ex.HttpStatus);
+        Assert.Empty(ledger.DispatchedCalls);
+        Assert.Equal(SellerOrderStatuses.Cancelled, issue.SellerOrder.Status);
+    }
+
+    [Fact]
+    public async Task DispatchAsync_ThrowsBusinessRuleViolation_WhenReservationAlreadyReleased()
+    {
+        var (service, repo, ledger, _) = CreateSut();
+        var issue = BuildIssue(IssueStatuses.Packed, qty: 2, picked: 2);
+        issue.Details.Single().Reservation!.Status = ReservationStatuses.Released;
+        repo.Issues.Add(issue);
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.DispatchAsync(1));
+        Assert.Equal(ErrorCodes.BusinessRuleViolation, ex.Code);
+        Assert.Equal(409, ex.HttpStatus);
+        Assert.Empty(ledger.DispatchedCalls);
+        Assert.Equal(IssueStatuses.Packed, issue.Status);
     }
 }

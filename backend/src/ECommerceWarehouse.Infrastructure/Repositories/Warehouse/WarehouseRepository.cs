@@ -55,6 +55,9 @@ public class WarehouseRepository : IWarehouseRepository
                 OwnerSellerId = w.OwnerSellerId,
                 OwnerSellerName = w.OwnerSeller != null ? w.OwnerSeller.BusinessName : null,
                 Address = w.Address,
+                Province = w.Province,
+                Latitude = w.Latitude,
+                Longitude = w.Longitude,
                 IsActive = w.IsActive,
                 LocationCount = w.Locations.Count,
                 CreatedAt = w.CreatedAt,
@@ -69,6 +72,18 @@ public class WarehouseRepository : IWarehouseRepository
             .Include(w => w.OwnerSeller)
             .Include(w => w.Locations)
             .FirstOrDefaultAsync(w => w.WarehouseId == warehouseId, cancellationToken);
+
+    public async Task<bool> WarehouseHasStockOrActiveReservationsAsync(long warehouseId, CancellationToken cancellationToken = default)
+    {
+        var hasStock = await _context.Inventories
+            .AsNoTracking()
+            .AnyAsync(i => i.WarehouseId == warehouseId && (i.QuantityOnHand > 0 || i.QuantityReserved > 0), cancellationToken);
+        if (hasStock) return true;
+
+        return await _context.StockReservations
+            .AsNoTracking()
+            .AnyAsync(r => r.WarehouseId == warehouseId && r.Status == Domain.Constants.ReservationStatuses.Active, cancellationToken);
+    }
 
     public async Task<bool> SellerExistsAsync(long sellerId, CancellationToken cancellationToken = default)
         => await _context.Sellers.AsNoTracking().AnyAsync(s => s.SellerId == sellerId, cancellationToken);
