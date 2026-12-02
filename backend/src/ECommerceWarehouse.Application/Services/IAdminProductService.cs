@@ -21,5 +21,10 @@ public interface IAdminProductService
         long productId,
         RejectProductRequestDto request,
         CancellationToken cancellationToken = default);
+
+    Task<AdminProductDetailDto> HideAsync(
+        long productId,
+        RejectProductRequestDto request,
+        CancellationToken cancellationToken = default);
 }
 

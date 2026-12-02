@@ -1,6 +1,8 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { FormField } from "@/components/ui/FormField";
+import { Input } from "@/components/ui/Input";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import type { SellerModerationAction } from "@/features/admin/components/SellerModerationConfirmDialog";
 import type { SellerProfile } from "@/types/seller";
@@ -10,6 +12,7 @@ export interface SellerDetailDrawerProps {
   seller: SellerProfile | null;
   onClose: () => void;
   onAction: (action: SellerModerationAction, seller: SellerProfile) => void;
+  onUpdateCommission?: (sellerId: number, commissionRate: number) => Promise<void>;
   isMutating?: boolean;
   disableEscape?: boolean;
 }
@@ -44,12 +47,23 @@ export const SellerDetailDrawer: React.FC<SellerDetailDrawerProps> = ({
   seller,
   onClose,
   onAction,
+  onUpdateCommission,
   isMutating = false,
   disableEscape = false,
 }) => {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const [commissionDraft, setCommissionDraft] = useState<string | null>(null);
+  const [commissionError, setCommissionError] = useState<string | null>(null);
+  const [prevSellerId, setPrevSellerId] = useState<number | null>(null);
+
+  const currentSellerId = seller?.sellerId ?? null;
+  if (currentSellerId !== prevSellerId) {
+    setPrevSellerId(currentSellerId);
+    setCommissionDraft(null);
+    setCommissionError(null);
+  }
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -135,6 +149,55 @@ export const SellerDetailDrawer: React.FC<SellerDetailDrawerProps> = ({
               { label: "Mô tả", value: seller.description || "Không có mô tả.", full: true },
             ]}
           />
+
+          {onUpdateCommission && seller.status !== "Rejected" && (
+            <div className="ew-drawer__section">
+              <h3 className="ew-drawer__section-title">Cấu hình tỷ lệ hoa hồng (%)</h3>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
+                <div style={{ flex: 1 }}>
+                  <FormField
+                    label="Mức hoa hồng (%)"
+                    error={commissionError ?? undefined}
+                  >
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={commissionDraft ?? String(seller.commissionRate)}
+                      disabled={isMutating}
+                      hasError={Boolean(commissionError)}
+                      onChange={(e) => {
+                        setCommissionDraft(e.target.value);
+                        if (commissionError) setCommissionError(null);
+                      }}
+                    />
+                  </FormField>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  style={{ marginTop: "26px" }}
+                  disabled={isMutating}
+                  onClick={() => {
+                    const raw = commissionDraft ?? String(seller.commissionRate);
+                    const parsed = Number(raw);
+                    if (!raw.trim() || !Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+                      setCommissionError("Phải từ 0% đến 100%.");
+                      return;
+                    }
+                    setCommissionError(null);
+                    void onUpdateCommission(
+                      seller.sellerId,
+                      Math.round(parsed * 100) / 100
+                    ).then(() => setCommissionDraft(null));
+                  }}
+                >
+                  Lưu hoa hồng
+                </Button>
+              </div>
+            </div>
+          )}
 
           <DetailSection
             title="Tài khoản đăng ký"

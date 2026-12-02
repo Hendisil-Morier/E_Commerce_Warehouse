@@ -11,48 +11,50 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
 import { ROUTES } from "@/constants/routes";
 import { useSellerShopsQuery } from "@/features/seller/hooks/useSellerCatalog";
-import { useMySeller } from "@/features/seller/hooks/useSellerRegistration";
-import { useToast } from "@/hooks/useToast";
+import {
+  useMySeller,
+  useUpdateMySellerMutation,
+} from "@/features/seller/hooks/useSellerRegistration";
 import { useAuthStore } from "@/stores/authStore";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 export const SellerProfilePage: React.FC = () => {
-  const toast = useToast();
   const authUser = useAuthStore((s) => s.user);
   const sellerQuery = useMySeller();
   const shopsQuery = useSellerShopsQuery();
+  const updateMutation = useUpdateMySellerMutation();
 
+  const [businessNameDraft, setBusinessNameDraft] = useState<string | null>(null);
+  const [taxCodeDraft, setTaxCodeDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
-  const [contactPhoneDraft, setContactPhoneDraft] = useState<string | null>(null);
-  const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [businessNameError, setBusinessNameError] = useState<string | null>(null);
 
   const profile = sellerQuery.data;
+  const businessName = businessNameDraft ?? profile?.businessName ?? "";
+  const taxCode = taxCodeDraft ?? profile?.taxCode ?? "";
   const description = descriptionDraft ?? profile?.description ?? "";
-  const contactPhone =
-    contactPhoneDraft ?? profile?.user?.phoneNumber ?? authUser?.phoneNumber ?? "";
+
+  const isDirty =
+    businessNameDraft !== null || taxCodeDraft !== null || descriptionDraft !== null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedPhone = contactPhone.trim();
-    if (trimmedPhone && !/^0\d{9,10}$/.test(trimmedPhone)) {
-      const msg = "Số điện thoại liên hệ phải bắt đầu bằng 0 và gồm 10–11 chữ số.";
-      setPhoneError(msg);
-      toast.error(msg);
+    const trimmedName = businessName.trim();
+    if (!trimmedName) {
+      setBusinessNameError("Tên doanh nghiệp / hộ kinh doanh không được để trống.");
       return;
     }
 
-    setPhoneError(null);
-    setSaving(true);
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 250));
-      toast.info(
-        "Đã ghi nhận thông tin cập nhật cục bộ. Backend sẽ lưu chính thức khi bổ sung endpoint PUT /api/v1/sellers/me."
-      );
-    } finally {
-      setSaving(false);
-    }
+    setBusinessNameError(null);
+    await updateMutation.mutateAsync({
+      businessName: trimmedName,
+      taxCode: taxCode.trim() || null,
+      description: description.trim() || null,
+    });
+    setBusinessNameDraft(null);
+    setTaxCodeDraft(null);
+    setDescriptionDraft(null);
   };
 
   if (sellerQuery.isLoading) {
@@ -91,7 +93,7 @@ export const SellerProfilePage: React.FC = () => {
     <section>
       <PageHeader
         title="Hồ sơ người bán"
-        subtitle={`Mã hồ sơ #${profile.sellerId} · MST: ${profile.taxCode || "Chưa cập nhật"} · Dữ liệu trực tiếp từ GET /api/v1/sellers/me`}
+        subtitle={`Mã hồ sơ #${profile.sellerId} · MST: ${profile.taxCode || "Chưa cập nhật"}`}
         badge={<StatusBadge status={profile.status} domain="seller" size="md" />}
       />
 
@@ -102,6 +104,13 @@ export const SellerProfilePage: React.FC = () => {
         </div>
       )}
 
+      {profile.status === "Suspended" && (
+        <div className="ew-notice ew-notice--danger" style={{ marginBottom: "18px" }}>
+          <div className="ew-notice__head">Tài khoản người bán đang bị đình chỉ</div>
+          <div>{profile.rejectReason || "Vui lòng liên hệ quản trị viên sàn để biết thêm chi tiết."}</div>
+        </div>
+      )}
+
       <div className="ew-split-2">
         {/* Left: Thông tin bảng Sellers + Form cập nhật */}
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
@@ -109,7 +118,7 @@ export const SellerProfilePage: React.FC = () => {
             <div className="ew-card-head">
               <h2 className="ew-card-title">
                 <Building2 size={17} color="var(--color-primary)" aria-hidden="true" />
-                <span>Thông tin doanh nghiệp (Bảng Sellers)</span>
+                <span>Thông tin doanh nghiệp</span>
               </h2>
             </div>
             <div className="ew-card-body">
@@ -124,7 +133,15 @@ export const SellerProfilePage: React.FC = () => {
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Mức hoa hồng sàn (CommissionRate)</span>
-                  <span className="ew-info-val ks-tabular" style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--color-primary)" }}>
+                  <span
+                    className="ew-info-val ks-tabular"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      color: "var(--color-primary)",
+                    }}
+                  >
                     <Percent size={13} aria-hidden="true" />
                     <span>{profile.commissionRate}%</span>
                   </span>
@@ -147,45 +164,90 @@ export const SellerProfilePage: React.FC = () => {
             <div className="ew-card-head">
               <h2 className="ew-card-title">
                 <ShieldCheck size={17} color="var(--color-primary)" aria-hidden="true" />
-                <span>Cập nhật mô tả &amp; liên hệ vận hành</span>
+                <span>Cập nhật hồ sơ doanh nghiệp</span>
               </h2>
             </div>
             <form
               className="ew-card-body"
-              onSubmit={handleSave}
+              onSubmit={(e) => void handleSave(e)}
               style={{ display: "flex", flexDirection: "column", gap: "14px" }}
             >
               <FormField
-                label="Số điện thoại liên hệ vận hành"
-                error={phoneError ?? undefined}
-                hint="Định dạng Việt Nam: bắt đầu bằng 0, gồm 10–11 chữ số."
+                label="Tên doanh nghiệp / hộ kinh doanh"
+                htmlFor="seller-business-name"
+                required
+                error={businessNameError ?? undefined}
               >
                 <Input
-                  value={contactPhone}
-                  hasError={Boolean(phoneError)}
+                  id="seller-business-name"
+                  value={businessName}
+                  maxLength={200}
+                  disabled={updateMutation.isPending}
+                  hasError={Boolean(businessNameError)}
                   onChange={(e) => {
-                    setContactPhoneDraft(e.target.value);
-                    if (phoneError) setPhoneError(null);
+                    setBusinessNameDraft(e.target.value);
+                    if (businessNameError) setBusinessNameError(null);
                   }}
-                  placeholder="VD: 0988123456"
+                  placeholder="VD: Công ty TNHH Thương mại An Phát"
                 />
               </FormField>
 
-              <FormField label="Mô tả doanh nghiệp (Description)">
+              <FormField
+                label="Mã số thuế (TaxCode)"
+                htmlFor="seller-tax-code"
+                hint="Tối đa 50 ký tự (không bắt buộc nếu là hộ kinh doanh cá thể)."
+              >
+                <Input
+                  id="seller-tax-code"
+                  value={taxCode}
+                  maxLength={50}
+                  disabled={updateMutation.isPending}
+                  onChange={(e) => setTaxCodeDraft(e.target.value)}
+                  placeholder="VD: 0101234567"
+                />
+              </FormField>
+
+              <FormField
+                label="Mô tả doanh nghiệp (Description)"
+                htmlFor="seller-description"
+              >
                 <Textarea
+                  id="seller-description"
                   rows={4}
+                  maxLength={1000}
                   value={description}
+                  disabled={updateMutation.isPending}
                   onChange={(e) => setDescriptionDraft(e.target.value)}
                   placeholder="Giới thiệu ngành hàng, cam kết chất lượng của doanh nghiệp..."
                 />
               </FormField>
 
               <div className="ew-notice ew-notice--info">
-                Tên doanh nghiệp và Mã số thuế đã được khóa sau khi Admin xét duyệt (<code>Approved</code>). Biểu mẫu này sẵn sàng nối với <code>PUT /api/v1/sellers/me</code> khi Backend bổ sung.
+                Tỷ lệ hoa hồng sàn (<strong>{profile.commissionRate}%</strong>) do Quản trị viên cấu hình khi xét duyệt hoặc điều chỉnh hợp đồng.
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button type="submit" variant="primary" loading={saving}>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                {isDirty && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={updateMutation.isPending}
+                    onClick={() => {
+                      setBusinessNameDraft(null);
+                      setTaxCodeDraft(null);
+                      setDescriptionDraft(null);
+                      setBusinessNameError(null);
+                    }}
+                  >
+                    Hoàn tác
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={updateMutation.isPending}
+                  disabled={!isDirty}
+                >
                   Lưu thay đổi hồ sơ
                 </Button>
               </div>
@@ -193,13 +255,13 @@ export const SellerProfilePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Tài khoản liên kết + Danh sách Shop (API thật) */}
+        {/* Right: Tài khoản liên kết + Danh sách Shop */}
         <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
           <div className="ew-card">
             <div className="ew-card-head">
               <h2 className="ew-card-title">
                 <User size={17} color="var(--color-primary)" aria-hidden="true" />
-                <span>Tài khoản chủ sở hữu (Users)</span>
+                <span>Tài khoản chủ sở hữu</span>
               </h2>
             </div>
             <div className="ew-card-body">
@@ -236,7 +298,10 @@ export const SellerProfilePage: React.FC = () => {
                 Quản lý shop
               </Link>
             </div>
-            <div className="ew-card-body" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div
+              className="ew-card-body"
+              style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+            >
               {shopsQuery.isLoading ? (
                 <Skeleton lines={3} height={18} />
               ) : (shopsQuery.data ?? []).length === 0 ? (

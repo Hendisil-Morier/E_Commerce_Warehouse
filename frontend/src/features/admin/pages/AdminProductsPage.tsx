@@ -14,6 +14,7 @@ import type { ProductModerationTarget } from "@/features/admin/components/Produc
 import {
   useAdminProductsQuery,
   useApproveAdminProductMutation,
+  useHideAdminProductMutation,
   useRejectAdminProductMutation,
 } from "@/features/admin/hooks/useAdminProducts";
 import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
@@ -82,7 +83,9 @@ export const AdminProductsPage: React.FC = () => {
 
   const approveMutation = useApproveAdminProductMutation();
   const rejectMutation = useRejectAdminProductMutation();
-  const isModerating = approveMutation.isPending || rejectMutation.isPending;
+  const hideMutation = useHideAdminProductMutation();
+  const isModerating =
+    approveMutation.isPending || rejectMutation.isPending || hideMutation.isPending;
 
   const categoryOptions = useMemo(
     () => [
@@ -121,6 +124,11 @@ export const AdminProductsPage: React.FC = () => {
 
     if (moderationTarget.action === "approve") {
       await approveMutation.mutateAsync(moderationTarget.productId);
+    } else if (moderationTarget.action === "hide") {
+      await hideMutation.mutateAsync({
+        productId: moderationTarget.productId,
+        reason: reason?.trim() ?? "",
+      });
     } else {
       await rejectMutation.mutateAsync({
         productId: moderationTarget.productId,

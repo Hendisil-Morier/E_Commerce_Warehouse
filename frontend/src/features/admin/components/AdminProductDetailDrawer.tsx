@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Image as ImageIcon, Store, X } from "lucide-react";
+import { Check, EyeOff, Image as ImageIcon, Store, X } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -107,11 +107,17 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
             />
           ) : detail ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-              {detail.productStatus === "Rejected" && detail.rejectReason && (
-                <div className="ew-banner ew-banner--danger" role="alert">
-                  <strong>Lý do từ chối:</strong> {detail.rejectReason}
-                </div>
-              )}
+              {(detail.productStatus === "Rejected" || detail.productStatus === "Inactive") &&
+                detail.rejectReason && (
+                  <div className="ew-banner ew-banner--danger" role="alert">
+                    <strong>
+                      {detail.productStatus === "Inactive"
+                        ? "Lý do ẩn vi phạm:"
+                        : "Lý do từ chối:"}
+                    </strong>{" "}
+                    {detail.rejectReason}
+                  </div>
+                )}
 
               <div className="ew-preview-gallery">
                 <div className="ew-preview-gallery__main">
@@ -250,6 +256,19 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
               onClick={() => onRequestAction(detail, "approve")}
             >
               Duyệt hiển thị sàn
+            </Button>
+          </footer>
+        )}
+
+        {detail?.productStatus === "Active" && (
+          <footer className="ew-drawer__footer">
+            <Button
+              variant="danger"
+              leftIcon={<EyeOff size={16} />}
+              disabled={isActionPending}
+              onClick={() => onRequestAction(detail, "hide")}
+            >
+              Ẩn sản phẩm vi phạm
             </Button>
           </footer>
         )}

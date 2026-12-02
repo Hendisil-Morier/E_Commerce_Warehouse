@@ -248,4 +248,35 @@ public class AdminProductServiceTests
 
         await Assert.ThrowsAsync<NotFoundException>(() => service.GetAdminProductByIdAsync(9999));
     }
+
+    [Fact]
+    public async Task Hide_ActiveProductWithReason_TransitionsToInactiveAndStoresReason()
+    {
+        var (service, _) = CreateSut();
+
+        var hidden = await service.HideAsync(3, new RejectProductRequestDto { Reason = "  Vi phạm thương hiệu  " });
+
+        Assert.Equal("Inactive", hidden.ProductStatus);
+        Assert.Equal("Vi phạm thương hiệu", hidden.RejectReason);
+    }
+
+    [Fact]
+    public async Task Hide_NonActiveProduct_ThrowsInvalidStatusTransition()
+    {
+        var (service, _) = CreateSut();
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() =>
+            service.HideAsync(1, new RejectProductRequestDto { Reason = "Không hợp lệ" }));
+
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
+    }
+
+    [Fact]
+    public async Task Hide_WithoutReason_ThrowsValidationException()
+    {
+        var (service, _) = CreateSut();
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            service.HideAsync(3, new RejectProductRequestDto { Reason = "  " }));
+    }
 }

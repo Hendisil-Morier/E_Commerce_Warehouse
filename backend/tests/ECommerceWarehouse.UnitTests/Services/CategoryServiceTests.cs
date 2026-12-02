@@ -81,6 +81,35 @@ public class CategoryServiceTests
     }
 
     [Fact]
+    public async Task UpdateCategoryAsync_ThrowsBusinessException_WhenParentIsDescendant()
+    {
+        var repo = new InMemoryCategoryRepository();
+        repo.Categories.Add(new Category { CategoryId = 1, CategoryName = "Electronics", IsActive = true });
+        repo.Categories.Add(new Category
+        {
+            CategoryId = 2,
+            CategoryName = "Phones",
+            ParentCategoryId = 1,
+            IsActive = true
+        });
+        repo.Categories.Add(new Category
+        {
+            CategoryId = 3,
+            CategoryName = "Smartphones",
+            ParentCategoryId = 2,
+            IsActive = true
+        });
+        var service = new CategoryService(repo, new StubUnitOfWork());
+
+        await Assert.ThrowsAsync<BusinessException>(() =>
+            service.UpdateCategoryAsync(1, new UpdateCategoryRequestDto
+            {
+                CategoryName = "Electronics",
+                ParentCategoryId = 3
+            }));
+    }
+
+    [Fact]
     public async Task UpdateCategoryStatusAsync_ThrowsBusinessException_WhenHidingCategoryWithActiveProducts()
     {
         var repo = new InMemoryCategoryRepository();

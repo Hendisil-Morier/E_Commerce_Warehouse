@@ -21,6 +21,7 @@ public class SellerService : ISellerService
     private readonly IValidator<RejectSellerRequestDto> _rejectValidator;
     private readonly IValidator<SuspendSellerRequestDto> _suspendValidator;
     private readonly IValidator<SellerListQueryDto> _listQueryValidator;
+    private readonly IValidator<ApproveSellerRequestDto> _approveValidator;
 
     public SellerService(
         ISellerRepository sellerRepository,
@@ -29,7 +30,8 @@ public class SellerService : ISellerService
         IValidator<RegisterSellerRequestDto> registerValidator,
         IValidator<RejectSellerRequestDto> rejectValidator,
         IValidator<SuspendSellerRequestDto> suspendValidator,
-        IValidator<SellerListQueryDto> listQueryValidator)
+        IValidator<SellerListQueryDto> listQueryValidator,
+        IValidator<ApproveSellerRequestDto>? approveValidator = null)
     {
         _sellerRepository = sellerRepository;
         _unitOfWork = unitOfWork;
@@ -38,6 +40,7 @@ public class SellerService : ISellerService
         _rejectValidator = rejectValidator;
         _suspendValidator = suspendValidator;
         _listQueryValidator = listQueryValidator;
+        _approveValidator = approveValidator ?? new ApproveSellerRequestValidator();
     }
 
     public async Task<SellerSubmissionResult> RegisterOrResubmitAsync(
@@ -137,8 +140,16 @@ public class SellerService : ISellerService
             pagedSellers.TotalItems);
     }
 
-    public async Task<SellerDto> ApproveAsync(long sellerId, CancellationToken cancellationToken = default)
+    public async Task<SellerDto> ApproveAsync(
+        long sellerId,
+        ApproveSellerRequestDto? request = null,
+        CancellationToken cancellationToken = default)
     {
+        if (request != null)
+        {
+            await _approveValidator.ValidateAndThrowAsync(request, cancellationToken);
+        }
+
         var seller = await GetSellerForTransitionAsync(sellerId, SellerStatus.Pending, "duyệt", cancellationToken);
 
         var sellerRoles = await _unitOfWork.Repository<Role>().FindAsync(r => r.RoleName == RoleNames.Seller);
@@ -160,6 +171,11 @@ public class SellerService : ISellerService
                     RoleId = sellerRole.RoleId,
                     AssignedAt = utcNow
                 });
+            }
+
+            if (request?.CommissionRate.HasValue == true)
+            {
+                seller.CommissionRate = Math.Round(request.CommissionRate.Value, 2, MidpointRounding.AwayFromZero);
             }
 
             seller.Status = SellerStatus.Approved;

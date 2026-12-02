@@ -192,6 +192,30 @@ export interface RejectProductRequest {
   reason: string;
 }
 
+export interface AdminCategoryDto {
+  categoryId: number;
+  parentCategoryId: number | null;
+  categoryName: string;
+  description: string | null;
+  isActive: boolean;
+}
+
+export interface CreateCategoryRequest {
+  parentCategoryId: number | null;
+  categoryName: string;
+  description: string | null;
+}
+
+export interface UpdateCategoryRequest {
+  parentCategoryId: number | null;
+  categoryName: string;
+  description: string | null;
+}
+
+export interface UpdateCategoryStatusRequest {
+  isActive: boolean;
+}
+
 export interface PublicProductQuery {
   categoryId?: number | "";
   shopId?: number | "";

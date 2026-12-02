@@ -14,6 +14,7 @@ import {
   useApproveSellerMutation,
   useRejectSellerMutation,
   useSuspendSellerMutation,
+  useUpdateSellerCommissionMutation,
 } from "@/features/admin/hooks/useAdminSellers";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import type { SelectOption } from "@/types/common";
@@ -71,21 +72,33 @@ export const AdminSellersPage: React.FC = () => {
   const approveMutation = useApproveSellerMutation(moderationCallbacks);
   const rejectMutation = useRejectSellerMutation(moderationCallbacks);
   const suspendMutation = useSuspendSellerMutation(moderationCallbacks);
+  const commissionMutation = useUpdateSellerCommissionMutation((sellerId, commissionRate) => {
+    setSelectedSeller((prev) =>
+      prev?.sellerId === sellerId ? { ...prev, commissionRate } : prev
+    );
+  });
 
   const isMutating =
-    approveMutation.isPending || rejectMutation.isPending || suspendMutation.isPending;
+    approveMutation.isPending ||
+    rejectMutation.isPending ||
+    suspendMutation.isPending ||
+    commissionMutation.isPending;
 
-  const handleConfirmAction = async (reason?: string) => {
+  const handleConfirmAction = async (reason?: string, commissionRate?: number) => {
     if (!dialogTarget) return;
     const { action, seller } = dialogTarget;
 
     if (action === "approve") {
-      await approveMutation.mutateAsync(seller.sellerId);
+      await approveMutation.mutateAsync({ sellerId: seller.sellerId, commissionRate });
     } else if (action === "reject") {
       await rejectMutation.mutateAsync({ sellerId: seller.sellerId, reason: reason ?? "" });
     } else {
       await suspendMutation.mutateAsync({ sellerId: seller.sellerId, reason });
     }
+  };
+
+  const handleUpdateCommission = async (sellerId: number, commissionRate: number) => {
+    await commissionMutation.mutateAsync({ sellerId, commissionRate });
   };
 
   return (
@@ -136,6 +149,7 @@ export const AdminSellersPage: React.FC = () => {
         seller={selectedSeller}
         onClose={() => setSelectedSeller(null)}
         onAction={(action, seller) => setDialogTarget({ action, seller })}
+        onUpdateCommission={handleUpdateCommission}
         isMutating={isMutating}
         disableEscape={Boolean(dialogTarget)}
       />

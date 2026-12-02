@@ -120,6 +120,28 @@ public class CategoryService : ICategoryService
 
             _ = await _categoryRepository.GetByIdAsync(request.ParentCategoryId.Value, cancellationToken)
                 ?? throw new NotFoundException("Category", request.ParentCategoryId.Value);
+
+            var allCategories = await _categoryRepository.GetAllAsNoTrackingAsync(cancellationToken);
+            var parentId = request.ParentCategoryId.Value;
+
+            while (parentId != 0)
+            {
+                if (parentId == categoryId)
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        "Không thể chọn danh mục con hoặc cháu làm danh mục cha.",
+                        409);
+                }
+
+                var parent = allCategories.FirstOrDefault(c => c.CategoryId == parentId);
+                if (parent?.ParentCategoryId == null)
+                {
+                    break;
+                }
+
+                parentId = parent.ParentCategoryId.Value;
+            }
         }
 
         category.ParentCategoryId = request.ParentCategoryId;

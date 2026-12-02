@@ -109,15 +109,15 @@ Cách dùng: mỗi lần làm xong một việc, đánh dấu ở mục tương 
 | Màn hình | Trạng thái | Bước |
 |---|---|---|
 | Khung layout, menu, phân quyền route | [x] | 1 |
-| S1 Tổng quan | [ ] | 9 |
-| S2 Shop | [x] | 4 |
+| S1 Tổng quan | [x] | 9 (TV2 - Vương nối API thật `seller/dashboard`, `seller/orders`, `seller/products`) |
+| S2 Shop | [x] | 4 (+ chặn UI `SELLER_NOT_APPROVED`) |
 | S3 Danh sách sản phẩm | [x] | 4 |
 | S4 Tạo/sửa sản phẩm và biến thể | [x] | 4 |
 | S5 Danh sách đơn hàng | [ ] | 6 |
 | S6 Chi tiết đơn con | [ ] | 6 |
 | S7 Tồn kho (chỉ xem) | [ ] | 9 |
 | S8 Trả hàng | [ ] | 8 |
-| S9 Hồ sơ | [ ] | 9 |
+| S9 Hồ sơ | [x] | 9 (TV2 - Vương nối API `PUT /api/v1/sellers/me`) |
 
 ### Warehouse (`/warehouse`)
 | Màn hình | Trạng thái | Bước |
@@ -138,13 +138,13 @@ Cách dùng: mỗi lần làm xong một việc, đánh dấu ở mục tương 
 |---|---|---|
 | Khung layout, menu, phân quyền route | [x] | 1 |
 | A1 Tổng quan | [ ] | 9 |
-| A2 Duyệt seller | [x] | 3 |
-| A3 Duyệt sản phẩm | [x] | 4 |
+| A2 Duyệt seller | [x] | 3 (+ cấu hình `CommissionRate` khi duyệt & trong chi tiết) |
+| A3 Duyệt sản phẩm | [x] | 4 (+ Ẩn sản phẩm vi phạm `POST /admin/products/{id}/hide`) |
 | A4 Đơn hàng (chỉ xem) | [ ] | 9 |
 | A5 Trả hàng | [ ] | 8 |
 | A6 Hoàn tiền | [ ] | 8 |
 | A7 Người dùng | [x] | 10 (TV1 - Nam hoàn thiện) |
-| A8 Danh mục | [ ] | 10 |
+| A8 Danh mục | [x] | 10 (TV2 - Vương nối API CRUD + bật/tắt `admin/categories`) |
 
 ### Hạ tầng Frontend
 | Việc | Trạng thái | Bước |
@@ -188,6 +188,8 @@ Mỗi lần làm xong một việc, thêm một dòng ở **trên cùng** (mới
 
 | Ngày | Việc đã làm | Nhánh / PR |
 |---|---|---|
+| 2026-12-02 | **Hoàn tất chống vòng lặp danh mục (A8):** Bổ sung validation backend khi cập nhật danh mục để chặn chọn chính danh mục con/cháu làm danh mục cha; bổ sung lọc danh mục con/cháu trong modal FE, thêm unit test cho trường hợp này. | `feature/vuong` |
+| 2026-12-01 | **TV2 – Vương (Hoàn thiện S1, S9, S2, A2, A3, A8):** Gỡ toàn bộ mock data/giả lập local trên nhánh `feature/vuong`: nối `S1` (`SellerDashboardPage`) vào `GET /api/v1/seller/dashboard`, `seller/orders`, `seller/products`; nối `S9` (`SellerProfilePage`) vào `PUT /api/v1/sellers/me`; bổ sung chặn UI `SELLER_NOT_APPROVED` cho `S2` (`SellerShopsPage`); bổ sung cấu hình `CommissionRate` khi duyệt & cập nhật trong drawer cho `A2` (`ApproveSellerRequestDto`, `AdminSellersController`, `SellerModerationConfirmDialog`, `SellerDetailDrawer`); bổ sung nghiệp vụ Ẩn sản phẩm vi phạm (`Active -> Inactive` kèm lý do) cho `A3` (`POST /api/v1/admin/products/{id}/hide`, `AdminProductService`, `AdminProductsTable`/`Drawer`/`Dialog`); nối `A8` (`AdminCategoriesPage`, `useAdminCategories.ts`) vào API `GET/POST/PUT/PATCH /api/v1/admin/categories`; bổ sung unit tests cho BE và verify `dotnet test` + `pnpm run build`. | `feature/vuong` |
 | 2026-11-25 | **FE Giỏ hàng (Cart):** Tạo `types/cart.ts`, `cartService.ts`, `useCart.ts`, cập nhật `endpoints.ts`; nối nút "Thêm vào giỏ hàng" / "Mua ngay" ở `ProductDetailPage.tsx`; thay badge số lượng giỏ hàng động trên `Header.tsx`; xây dựng `CartPage.tsx` (/cart) nhóm theo Shop kèm cảnh báo tồn khả dụng và đăng ký route bảo vệ role `Customer` trong `AppRouter.tsx`. | `feature/namnh-full` |
 | 2026-11-23 | **TV1 – Nam (Task 52 - Admin Users & RBAC A7):** Hoàn thiện trọn vẹn BE & FE Quản lý người dùng và Phân quyền vai trò: `AdminUsersController` (`GET /api/v1/admin/users`, `GET .../roles`, `GET .../{id}`, `PUT .../status`, `PUT .../roles`), `IUserRepository`/`UserRepository`, `IAdminUserService`/`AdminUserService` (bảo vệ chống Admin tự khóa tài khoản hoặc tự tước quyền Admin của chính mình, phân quyền trong transaction); 9 unit tests mới (`AdminUserServiceTests` pass 100%); xây dựng trang `AdminUsersPage.tsx` (/admin/users) với bảng người dùng, bộ lọc tìm kiếm & vai trò, modal phân quyền RBAC đa vai trò và drawer chi tiết; build FE/BE đạt 0 lỗi 0 cảnh báo. | `feature/namnh-full` |
 | 2026-11-23 | **TV1 – Nam (Task 11 & Task 12):** Hoàn thiện BE & FE Hồ sơ cá nhân, Đổi mật khẩu và Sổ địa chỉ: `UsersController` (`GET/PUT /api/v1/users/me`, `PUT /users/me/password`), `UserAddressesController` (CRUD địa chỉ 4 cấp, đảm bảo toàn vẹn 1 địa chỉ mặc định duy nhất trong transaction); DTOs & FluentValidators; viết 10 unit tests (`UserServiceTests`, `UserAddressServiceTests`); xây dựng trang `ProfilePage.tsx` (/profile) 3 tab; FE & BE build sạch 100%. | `feature/namnh-full` |

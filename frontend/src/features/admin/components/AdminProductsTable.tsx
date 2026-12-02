@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Eye, Image as ImageIcon, X } from "lucide-react";
+import { Check, Eye, EyeOff, Image as ImageIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Table } from "@/components/ui/Table";
@@ -8,7 +8,7 @@ import type { AdminProductListItemDto } from "@/types/catalog";
 import { formatPriceRange } from "@/utils/catalogHelpers";
 import { formatDate, resolveAssetUrl } from "@/utils/formatters";
 
-export type ProductModerationAction = "approve" | "reject";
+export type ProductModerationAction = "approve" | "reject" | "hide";
 
 export interface AdminProductsTableProps {
   items: AdminProductListItemDto[];
@@ -104,6 +104,7 @@ export const AdminProductsTable: React.FC<AdminProductsTableProps> = ({
       width: "250px",
       render: (item) => {
         const isPending = item.productStatus === "PendingReview";
+        const isActive = item.productStatus === "Active";
         return (
           <div className="ew-table-actions">
             <Button
@@ -132,6 +133,16 @@ export const AdminProductsTable: React.FC<AdminProductsTableProps> = ({
                   Từ chối
                 </Button>
               </>
+            )}
+            {isActive && (
+              <Button
+                size="sm"
+                variant="danger"
+                leftIcon={<EyeOff size={14} />}
+                onClick={() => onRequestAction(item, "hide")}
+              >
+                Ẩn vi phạm
+              </Button>
             )}
           </div>
         );

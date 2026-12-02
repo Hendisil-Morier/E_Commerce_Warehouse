@@ -37,17 +37,21 @@ public class AdminSellersController : ControllerBase
     }
 
     /// <summary>
-    /// Duyệt hồ sơ người bán (Pending -> Approved) và gán vai trò Seller
+    /// Duyệt hồ sơ người bán (Pending -> Approved), gán vai trò Seller và tùy chọn cấu hình CommissionRate
     /// </summary>
     [HttpPost("{id:long}/approve")]
     [ProducesResponseType(typeof(SellerDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<SellerDto>> Approve(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<SellerDto>> Approve(
+        long id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ApproveSellerRequestDto? request,
+        CancellationToken cancellationToken)
     {
-        var result = await _sellerService.ApproveAsync(id, cancellationToken);
+        var result = await _sellerService.ApproveAsync(id, request, cancellationToken);
         return Ok(result);
     }
 

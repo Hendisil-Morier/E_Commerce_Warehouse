@@ -13,9 +13,15 @@ export const API_ENDPOINTS = {
     APPROVE: (sellerId: number) => `/api/v1/admin/sellers/${sellerId}/approve`,
     REJECT: (sellerId: number) => `/api/v1/admin/sellers/${sellerId}/reject`,
     SUSPEND: (sellerId: number) => `/api/v1/admin/sellers/${sellerId}/suspend`,
+    COMMISSION: (sellerId: number) => `/api/v1/admin/sellers/${sellerId}/commission`,
   },
   CATEGORIES: {
     BASE: "/api/v1/categories",
+  },
+  ADMIN_CATEGORIES: {
+    BASE: "/api/v1/admin/categories",
+    BY_ID: (categoryId: number) => `/api/v1/admin/categories/${categoryId}`,
+    STATUS: (categoryId: number) => `/api/v1/admin/categories/${categoryId}/status`,
   },
   PRODUCTS: {
     BASE: "/api/v1/products",
@@ -45,6 +51,14 @@ export const API_ENDPOINTS = {
     BY_ID: (productId: number) => `/api/v1/admin/products/${productId}`,
     APPROVE: (productId: number) => `/api/v1/admin/products/${productId}/approve`,
     REJECT: (productId: number) => `/api/v1/admin/products/${productId}/reject`,
+    HIDE: (productId: number) => `/api/v1/admin/products/${productId}/hide`,
+  },
+  SELLER_DASHBOARD: {
+    BASE: "/api/v1/seller/dashboard",
+  },
+  SELLER_ORDERS: {
+    BASE: "/api/v1/seller/orders",
+    BY_ID: (sellerOrderId: number) => `/api/v1/seller/orders/${sellerOrderId}`,
   },
   PUBLIC_PRODUCTS: {
     BASE: "/api/v1/products",

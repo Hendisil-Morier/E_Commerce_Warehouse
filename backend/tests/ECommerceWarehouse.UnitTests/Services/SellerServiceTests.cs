@@ -530,5 +530,47 @@ public class SellerServiceTests
         Assert.Equal(409, ex.HttpStatus);
         Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
     }
+
+    [Fact]
+    public async Task ApproveAsync_WithCustomCommissionRate_SetsRateAndAssignsRole()
+    {
+        var (service, sellerRepo, _, usersRepo, _, userRolesRepo, _) = CreateSut();
+        var user = usersRepo.Items.Single(u => u.UserId == 10);
+
+        sellerRepo.Sellers.Add(new DomainSeller
+        {
+            SellerId = 60,
+            UserId = 10,
+            BusinessName = "Shop Hoa Hồng Riêng",
+            CommissionRate = 5.00m,
+            Status = SellerStatus.Pending,
+            User = user
+        });
+
+        var dto = await service.ApproveAsync(60, new ApproveSellerRequestDto { CommissionRate = 8.756m });
+
+        Assert.Equal("Approved", dto.Status);
+        Assert.Equal(8.76m, dto.CommissionRate);
+        Assert.Single(userRolesRepo.Items, ur => ur.UserId == 10 && ur.RoleId == 2);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_InvalidCommissionRate_ThrowsValidationException()
+    {
+        var (service, sellerRepo, _, usersRepo, _, _, _) = CreateSut();
+        var user = usersRepo.Items.Single(u => u.UserId == 10);
+
+        sellerRepo.Sellers.Add(new DomainSeller
+        {
+            SellerId = 61,
+            UserId = 10,
+            BusinessName = "Invalid Commission",
+            Status = SellerStatus.Pending,
+            User = user
+        });
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            service.ApproveAsync(61, new ApproveSellerRequestDto { CommissionRate = 120m }));
+    }
 }
 

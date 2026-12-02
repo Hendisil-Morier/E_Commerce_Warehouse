@@ -11,7 +11,9 @@ import type { TableColumn } from "@/components/ui/Table";
 import { ROUTES } from "@/constants/routes";
 import { ShopFormModal } from "@/features/seller/components/ShopFormModal";
 import { useSellerShopsQuery } from "@/features/seller/hooks/useSellerCatalog";
+import { useMySeller } from "@/features/seller/hooks/useSellerRegistration";
 import type { ShopDto } from "@/types/catalog";
+import { getErrorCode } from "@/utils/errorHandler";
 import { formatDate, resolveAssetUrl } from "@/utils/formatters";
 
 type ShopStatusFilter = "all" | "active" | "inactive";
@@ -34,14 +36,22 @@ export const SellerShopsPage: React.FC = () => {
     return undefined;
   }, [statusFilter]);
 
+  const sellerQuery = useMySeller();
   const shopsQuery = useSellerShopsQuery(isActiveParam);
 
+  const sellerProfile = sellerQuery.data;
+  const isSellerBlocked =
+    (sellerQuery.isSuccess && sellerProfile?.status !== "Approved") ||
+    getErrorCode(shopsQuery.error) === "SELLER_NOT_APPROVED";
+
   const openCreateModal = () => {
+    if (isSellerBlocked) return;
     setEditingShop(null);
     setModalOpen(true);
   };
 
   const openEditModal = (shop: ShopDto) => {
+    if (isSellerBlocked) return;
     setEditingShop(shop);
     setModalOpen(true);
   };
@@ -111,6 +121,7 @@ export const SellerShopsPage: React.FC = () => {
             variant="secondary"
             size="sm"
             leftIcon={<Pencil size={14} />}
+            disabled={isSellerBlocked}
             onClick={() => openEditModal(shop)}
           >
             Sửa
@@ -136,11 +147,25 @@ export const SellerShopsPage: React.FC = () => {
         title="Quản lý gian hàng (Shop)"
         subtitle="Tạo gian hàng để đăng bán sản phẩm, cập nhật logo và bật/tắt trạng thái hiển thị."
         actions={
-          <Button leftIcon={<Plus size={16} />} onClick={openCreateModal}>
+          <Button
+            leftIcon={<Plus size={16} />}
+            disabled={isSellerBlocked}
+            onClick={openCreateModal}
+          >
             Tạo shop mới
           </Button>
         }
       />
+
+      {isSellerBlocked && (
+        <div className="ew-banner ew-banner--warning" role="alert">
+          <Store size={18} style={{ flexShrink: 0 }} />
+          <div>
+            <strong>Hồ sơ người bán chưa ở trạng thái Đã duyệt (SELLER_NOT_APPROVED).</strong>{" "}
+            Bạn chưa thể tạo hoặc chỉnh sửa gian hàng cho đến khi tài khoản Seller được kích hoạt.
+          </div>
+        </div>
+      )}
 
       <section className="ew-card" style={{ padding: "18px 20px" }}>
         <div className="ew-toolbar">
@@ -177,9 +202,11 @@ export const SellerShopsPage: React.FC = () => {
             emptyTitle="Bạn chưa có gian hàng nào"
             emptyDescription="Hãy tạo gian hàng đầu tiên trước khi thêm sản phẩm lên sàn."
             emptyAction={
-              <Button leftIcon={<Plus size={16} />} onClick={openCreateModal}>
-                Tạo shop đầu tiên
-              </Button>
+              !isSellerBlocked ? (
+                <Button leftIcon={<Plus size={16} />} onClick={openCreateModal}>
+                  Tạo shop đầu tiên
+                </Button>
+              ) : undefined
             }
           />
         </section>

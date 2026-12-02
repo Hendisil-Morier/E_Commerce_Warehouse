@@ -2,10 +2,12 @@ import { API_ENDPOINTS } from "@/constants/endpoints";
 import axiosClient from "@/lib/axios";
 import type { PagedResult } from "@/types/api";
 import type {
+  AdminCategoryDto,
   AdminProductDetailDto,
   AdminProductListItemDto,
   AdminProductQuery,
   CategoryTreeDto,
+  CreateCategoryRequest,
   CreateProductRequest,
   CreateShopRequest,
   ImageUploadResponseDto,
@@ -19,6 +21,8 @@ import type {
   SellerProductListItemDto,
   SellerProductQuery,
   ShopDto,
+  UpdateCategoryRequest,
+  UpdateCategoryStatusRequest,
   UpdateProductRequest,
   UpdateShopRequest,
   UpsertVariantRequest,
@@ -221,8 +225,57 @@ export const catalogService = {
     payload: RejectProductRequest
   ): Promise<AdminProductDetailDto> {
     const response = await axiosClient.post<AdminProductDetailDto>(
-      API_ENDPOINTS.ADMIN_PRODUCTS.REJECT(productId)
-    , payload);
+      API_ENDPOINTS.ADMIN_PRODUCTS.REJECT(productId),
+      payload
+    );
+    return unwrapData(response.data);
+  },
+
+  async hideAdminProduct(
+    productId: number,
+    payload: RejectProductRequest
+  ): Promise<AdminProductDetailDto> {
+    const response = await axiosClient.post<AdminProductDetailDto>(
+      API_ENDPOINTS.ADMIN_PRODUCTS.HIDE(productId),
+      payload
+    );
+    return unwrapData(response.data);
+  },
+
+  async getAdminCategories(): Promise<AdminCategoryDto[]> {
+    const response = await axiosClient.get<AdminCategoryDto[]>(
+      API_ENDPOINTS.ADMIN_CATEGORIES.BASE
+    );
+    return unwrapData(response.data);
+  },
+
+  async createAdminCategory(payload: CreateCategoryRequest): Promise<AdminCategoryDto> {
+    const response = await axiosClient.post<AdminCategoryDto>(
+      API_ENDPOINTS.ADMIN_CATEGORIES.BASE,
+      payload
+    );
+    return unwrapData(response.data);
+  },
+
+  async updateAdminCategory(
+    categoryId: number,
+    payload: UpdateCategoryRequest
+  ): Promise<AdminCategoryDto> {
+    const response = await axiosClient.put<AdminCategoryDto>(
+      API_ENDPOINTS.ADMIN_CATEGORIES.BY_ID(categoryId),
+      payload
+    );
+    return unwrapData(response.data);
+  },
+
+  async updateAdminCategoryStatus(
+    categoryId: number,
+    payload: UpdateCategoryStatusRequest
+  ): Promise<AdminCategoryDto> {
+    const response = await axiosClient.patch<AdminCategoryDto>(
+      API_ENDPOINTS.ADMIN_CATEGORIES.STATUS(categoryId),
+      payload
+    );
     return unwrapData(response.data);
   },
 };
