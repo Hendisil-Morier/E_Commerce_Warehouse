@@ -89,6 +89,9 @@ public class UserAddressService : IUserAddressService
                     _unitOfWork.Repository<UserAddress>().Update(oldAddr);
                 }
 
+                // Lưu pha 1 để giải phóng ràng buộc địa chỉ mặc định duy nhất trước khi thêm địa chỉ mặc định mới
+                await _unitOfWork.SaveChangesAsync(ct);
+
                 await _unitOfWork.Repository<UserAddress>().AddAsync(newAddress);
                 await _unitOfWork.SaveChangesAsync(ct);
             }, cancellationToken);
@@ -128,6 +131,8 @@ public class UserAddressService : IUserAddressService
                     oldAddr.UpdatedAt = now;
                     _unitOfWork.Repository<UserAddress>().Update(oldAddr);
                 }
+
+                await _unitOfWork.SaveChangesAsync(ct);
 
                 address.RecipientName = request.RecipientName.Trim();
                 address.PhoneNumber = cleanPhone;
@@ -186,11 +191,12 @@ public class UserAddressService : IUserAddressService
             {
                 await _unitOfWork.ExecuteInTransactionAsync(async ct =>
                 {
+                    _unitOfWork.Repository<UserAddress>().Remove(address);
+                    await _unitOfWork.SaveChangesAsync(ct);
+
                     nextDefault.IsDefault = true;
                     nextDefault.UpdatedAt = DateTime.UtcNow;
                     _unitOfWork.Repository<UserAddress>().Update(nextDefault);
-
-                    _unitOfWork.Repository<UserAddress>().Remove(address);
                     await _unitOfWork.SaveChangesAsync(ct);
                 }, cancellationToken);
                 return;
@@ -224,6 +230,8 @@ public class UserAddressService : IUserAddressService
                 oldAddr.UpdatedAt = now;
                 _unitOfWork.Repository<UserAddress>().Update(oldAddr);
             }
+
+            await _unitOfWork.SaveChangesAsync(ct);
 
             address.IsDefault = true;
             address.UpdatedAt = now;
