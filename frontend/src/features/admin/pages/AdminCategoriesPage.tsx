@@ -110,7 +110,7 @@ export const AdminCategoriesPage: React.FC = () => {
           label: `${"— ".repeat(Math.max(0, r.level - 1))}${r.categoryName}`,
         })),
     ],
-    [rows, editingRow]
+    [rows, editingRow, categoriesQuery.data]
   );
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
