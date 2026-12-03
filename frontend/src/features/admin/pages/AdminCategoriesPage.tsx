@@ -19,7 +19,6 @@ import {
 } from "@/features/admin/hooks/useAdminCategories";
 import type { AdminCategoryDto } from "@/types/catalog";
 import { getErrorMessage } from "@/utils/errorHandler";
-
 interface FlatCategoryRow extends AdminCategoryDto {
   level: number;
 }

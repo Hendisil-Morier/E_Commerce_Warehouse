@@ -1,5 +1,6 @@
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.Application.Services.AI;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -30,7 +31,10 @@ public static class DependencyInjection
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<ISellerOrderService, SellerOrderService>();
         services.AddScoped<IIssueService, IssueService>();
+        services.AddScoped<ITrackingPositionService, TrackingPositionService>();
+        services.AddScoped<ITrackingEventWriter, TrackingEventWriter>();
         services.AddScoped<IShipmentService, ShipmentService>();
+        services.AddScoped<IShippingRateService, ShippingRateService>();
         services.AddScoped<IReturnService, ReturnService>();
         services.AddScoped<IRefundService, RefundService>();
         services.AddScoped<IStockCountService, StockCountService>();
@@ -38,7 +42,23 @@ public static class DependencyInjection
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IWishlistService, WishlistService>();
+        services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISettlementService, SettlementService>();
+        services.AddScoped<IPromotionService, PromotionService>();
+        services.AddScoped<IChatService, ChatService>();
+
+        // AI & Thuật toán thông minh 0-token
+        services.AddScoped<ISellerProductAiService, SellerProductAiService>();
+        services.AddScoped<IAdminProductModerationAiService, AdminProductModerationAiService>();
+        services.AddScoped<IStorefrontChatService, StorefrontChatService>();
+        services.AddScoped<IProductRecommendationService, ProductRecommendationService>();
+        services.AddScoped<IWarehouseIntelligenceService, WarehouseIntelligenceService>();
+
+        // AI Cá nhân hóa & Customer Intelligence
+        services.AddScoped<IUserTasteProfileService, UserTasteProfileService>();
+        services.AddScoped<IPersonalizedRecommendationService, PersonalizedRecommendationService>();
+        services.AddScoped<IBehaviorTrackingService, BehaviorTrackingService>();
+        services.AddScoped<ICustomerIntelligenceService, CustomerIntelligenceService>();
         return services;
     }
 }

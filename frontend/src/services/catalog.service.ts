@@ -1,5 +1,6 @@
 import { API_ENDPOINTS } from "@/constants/endpoints";
 import axiosClient from "@/lib/axios";
+import { getLocalRecentProductIds, getOrCreateSessionId } from "@/utils/behaviorTracker";
 import type { PagedResult } from "@/types/api";
 import type {
   AdminCategoryDto,
@@ -64,9 +65,20 @@ export const catalogService = {
   async getPublicProducts(
     query: PublicProductQuery
   ): Promise<PagedResult<PublicProductListItemDto>> {
+    const isPersonalizedSort =
+      query.sort === "personalized" || query.sort === "relevance";
+    const recentIds = isPersonalizedSort ? getLocalRecentProductIds() : [];
+    const params = cleanParams({
+      ...query,
+      ...(recentIds.length > 0 ? { recentProductIds: recentIds.slice(0, 15).join(",") } : {}),
+    });
+
     const response = await axiosClient.get<PagedResult<PublicProductListItemDto>>(
       API_ENDPOINTS.PRODUCTS.BASE,
-      { params: cleanParams(query) }
+      {
+        params,
+        headers: isPersonalizedSort ? { "X-Session-Id": getOrCreateSessionId() } : undefined,
+      }
     );
     return unwrapData(response.data);
   },

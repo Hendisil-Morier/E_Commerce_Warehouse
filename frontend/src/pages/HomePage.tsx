@@ -1,4 +1,5 @@
 import React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -21,10 +22,13 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { ProductCard } from "@/components/common/ProductCard";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ROUTES } from "@/constants/routes";
+import { FlashSaleBanner } from "@/features/catalog/components/FlashSaleBanner";
+import { RecommendationShelf } from "@/features/catalog/components/RecommendationShelf";
 import {
   usePublicCategories,
   usePublicProducts,
 } from "@/features/catalog/hooks/usePublicCatalog";
+import { aiService } from "@/services/ai.service";
 import { useAuthStore } from "@/stores/authStore";
 import { hasRole, ROLES } from "@/utils/roleUtils";
 
@@ -60,6 +64,32 @@ export const HomePage: React.FC = () => {
     page: 1,
     pageSize: 8,
     sort: "-createdAt",
+  });
+
+  const {
+    data: forYouData,
+    isLoading: isForYouLoading,
+    isError: isForYouError,
+    error: forYouError,
+    refetch: refetchForYou,
+  } = useQuery({
+    queryKey: ["recommendations", "for-you", user?.userId ?? "guest", 8],
+    queryFn: () => aiService.getForYouRecommendations(8),
+    staleTime: 2 * 60 * 1000,
+    retry: 1,
+  });
+
+  const {
+    data: recentlyViewedData,
+    isLoading: isRecentlyViewedLoading,
+    isError: isRecentlyViewedError,
+    error: recentlyViewedError,
+    refetch: refetchRecentlyViewed,
+  } = useQuery({
+    queryKey: ["recommendations", "recently-viewed", user?.userId ?? "guest", 8],
+    queryFn: () => aiService.getRecentlyViewedProducts(8),
+    staleTime: 60 * 1000,
+    retry: 1,
   });
 
   const activeCategories = categories.filter((c) => c.isActive).slice(0, 6);
@@ -138,7 +168,10 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. Guarantees Strip */}
+      {/* 2. Flash Sale Banner */}
+      <FlashSaleBanner />
+
+      {/* 3. Guarantees Strip */}
       <section className="ks-guarantees-bar" aria-label="Cam kết dịch vụ">
         <div className="ks-guarantee-item">
           <span className="ks-guarantee-icon" aria-hidden="true">
@@ -232,6 +265,48 @@ export const HomePage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* 3b. Personalized Recommendations: For You (Hybrid AI 0-Token) */}
+      <RecommendationShelf
+        title={
+          forYouData?.isPersonalized
+            ? "Gợi ý dành riêng cho bạn"
+            : "Sản phẩm phổ biến & được yêu thích"
+        }
+        subtitle={
+          forYouData?.isPersonalized
+            ? "Cá nhân hóa từ lịch sử mua sắm, giỏ hàng, danh sách yêu thích và hành vi xem của bạn"
+            : "Tổng hợp các sản phẩm bán chạy, đánh giá tốt và đang có sẵn tại Kho Sàn+"
+        }
+        source={forYouData?.isPersonalized ? "for_you" : "popular_fallback"}
+        items={forYouData?.items ?? []}
+        isLoading={isForYouLoading}
+        isError={isForYouError}
+        error={forYouError}
+        onRetry={() => void refetchForYou()}
+        tags={forYouData?.topInterestCategories}
+        headerRight={
+          <Link to={`${ROUTES.PRODUCTS}?sort=personalized`} className="ks-section-link">
+            <span>Khám phá thêm theo sở thích</span>
+            <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        }
+        skeletonCount={4}
+      />
+
+      {/* 3c. Recently Viewed Products */}
+      <RecommendationShelf
+        title="Sản phẩm bạn vừa xem"
+        subtitle="Tiếp tục xem lại những sản phẩm bạn đã quan tâm gần đây"
+        source="recently_viewed"
+        items={recentlyViewedData?.items ?? []}
+        isLoading={isRecentlyViewedLoading}
+        isError={isRecentlyViewedError}
+        error={recentlyViewedError}
+        onRetry={() => void refetchRecentlyViewed()}
+        hideWhenEmpty
+        skeletonCount={4}
+      />
 
       {/* 4. Live Active Products Grid */}
       <section aria-label="Sản phẩm mới lên kệ">

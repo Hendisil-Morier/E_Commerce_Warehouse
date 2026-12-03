@@ -1,6 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
+import { AnalyticsChartsPanel } from "@/components/common/AnalyticsChartsPanel";
 import {
   AlertTriangle,
   ArrowRight,
@@ -188,13 +189,13 @@ export const SellerDashboardPage: React.FC = () => {
         <button
           type="button"
           className="ew-kpi-card ew-kpi-card--interactive"
-          onClick={() => navigate(`${ROUTES.SELLER_ORDERS}?status=Preparing`)}
+          onClick={() => navigate(ROUTES.SELLER_ORDERS)}
         >
           <span className="ew-kpi-label">Đơn đang chuẩn bị</span>
           <span className="ew-kpi-value ew-kpi-value--primary ks-tabular">
             {isPreparingLoading ? "…" : preparingCount}
           </span>
-          <span className="ew-kpi-sub">Confirmed / Preparing / ReadyToShip</span>
+          <span className="ew-kpi-sub">{dashboard?.completedOrders ?? 0} đơn hoàn tất</span>
         </button>
 
         <button
@@ -242,7 +243,6 @@ export const SellerDashboardPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Quick Access Strip */}
       <div className="ew-quick-grid" aria-label="Lối tắt nghiệp vụ Kênh người bán">
         <button
           type="button"
@@ -311,9 +311,7 @@ export const SellerDashboardPage: React.FC = () => {
         </button>
       </div>
 
-      {/* 2-Column Operational Summary */}
       <div className="ew-split-2">
-        {/* Left: Danh sách việc cần làm */}
         <div className="ew-card">
           <div className="ew-card-head">
             <h2 className="ew-card-title">
@@ -482,6 +480,8 @@ export const SellerDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <AnalyticsChartsPanel scope="seller" />
     </section>
   );
 };

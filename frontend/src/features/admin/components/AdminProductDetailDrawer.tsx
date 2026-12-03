@@ -4,6 +4,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { AdminProductAiModerationCard } from "@/features/admin/components/AdminProductAiModerationCard";
 import type { ProductModerationAction } from "@/features/admin/components/AdminProductsTable";
 import { useAdminProductDetailQuery } from "@/features/admin/hooks/useAdminProducts";
 import type { AdminProductDetailDto } from "@/types/catalog";
@@ -17,7 +18,8 @@ export interface AdminProductDetailDrawerProps {
   onClose: () => void;
   onRequestAction: (
     detail: AdminProductDetailDto,
-    action: ProductModerationAction
+    action: ProductModerationAction,
+    initialReason?: string
   ) => void;
 }
 
@@ -118,6 +120,14 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
                     {detail.rejectReason}
                   </div>
                 )}
+
+              <AdminProductAiModerationCard
+                productId={detail.productId}
+                canReject={detail.productStatus === "PendingReview"}
+                onUseRejectReason={(reason) =>
+                  onRequestAction(detail, "reject", reason)
+                }
+              />
 
               <div className="ew-preview-gallery">
                 <div className="ew-preview-gallery__main">

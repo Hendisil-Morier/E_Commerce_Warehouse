@@ -43,6 +43,9 @@ public class RefundServiceTests
         public Task<Refund?> GetByIdWithDetailsAsync(long refundId, CancellationToken cancellationToken = default)
             => Task.FromResult(Refunds.FirstOrDefault(r => r.RefundId == refundId));
 
+        public Task<Refund?> GetByIdWithDetailsForUpdateAsync(long refundId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(refundId, cancellationToken);
+
         public Task<RefundDto?> GetDtoByIdAsync(long refundId, CancellationToken cancellationToken = default)
         {
             var r = Refunds.FirstOrDefault(x => x.RefundId == refundId);
@@ -64,6 +67,12 @@ public class RefundServiceTests
 
         public Task<decimal> GetTotalNonRejectedRefundsForPaymentAsync(long paymentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Refunds.Where(r => r.PaymentId == paymentId && r.RefundStatus != RefundStatuses.Rejected).Sum(r => r.Amount));
+
+        public Task<decimal> GetTotalCompletedRefundsForPaymentAsync(long paymentId, long? excludeRefundId = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(Refunds.Where(r => r.PaymentId == paymentId && r.RefundStatus == RefundStatuses.Completed && (!excludeRefundId.HasValue || r.RefundId != excludeRefundId.Value)).Sum(r => r.Amount));
+
+        public Task<bool> IsSellerOrderFullyReturnedAsync(long sellerOrderId, long completingReturnRequestId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
 
         public Task<bool> ExistsForReturnRequestAsync(long returnRequestId, CancellationToken cancellationToken = default)
             => Task.FromResult(Refunds.Any(r => r.ReturnRequestId == returnRequestId && r.RefundStatus != RefundStatuses.Rejected));
@@ -115,5 +124,64 @@ public class RefundServiceTests
         Assert.Equal(PaymentStatuses.Refunded, payment.PaymentStatus);
         Assert.Equal(ReturnStatuses.Completed, rr.Status);
         Assert.Equal(SellerOrderStatuses.Returned, so.Status);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_PendingRefund_TransitionsToApprovedAndReturnsDto()
+    {
+        var (service, repo) = CreateSut();
+        var order = new Order { OrderId = 1, OrderCode = "ORD-1" };
+        var payment = new Payment { PaymentId = 10, OrderId = 1, Amount = 100_000m, PaymentStatus = PaymentStatuses.Paid, Order = order };
+        repo.Payments.Add(payment);
+        repo.Refunds.Add(new Refund { RefundId = 1, PaymentId = 10, Payment = payment, Amount = 40_000m, RefundStatus = RefundStatuses.Pending });
+
+        var dto = await service.ApproveAsync(1);
+
+        Assert.Equal(RefundStatuses.Approved, dto.RefundStatus);
+        Assert.Equal(1, dto.ApprovedBy);
+    }
+
+    [Fact]
+    public async Task RejectAsync_PendingOrApprovedRefund_TransitionsToRejected()
+    {
+        var (service, repo) = CreateSut();
+        var order = new Order { OrderId = 1, OrderCode = "ORD-1" };
+        var payment = new Payment { PaymentId = 10, OrderId = 1, Amount = 100_000m, PaymentStatus = PaymentStatuses.Paid, Order = order };
+        repo.Payments.Add(payment);
+        repo.Refunds.Add(new Refund { RefundId = 1, PaymentId = 10, Payment = payment, Amount = 40_000m, RefundStatus = RefundStatuses.Pending });
+
+        var dto = await service.RejectAsync(1, new RejectRefundRequestDto { Reason = "Không hợp lệ" });
+
+        Assert.Equal(RefundStatuses.Rejected, dto.RefundStatus);
+        Assert.Equal(1, dto.ApprovedBy);
+    }
+
+    [Fact]
+    public async Task RejectAsync_CompletedRefund_ThrowsInvalidStatusTransition()
+    {
+        var (service, repo) = CreateSut();
+        var order = new Order { OrderId = 1, OrderCode = "ORD-1" };
+        var payment = new Payment { PaymentId = 10, OrderId = 1, Amount = 100_000m, PaymentStatus = PaymentStatuses.Refunded, Order = order };
+        repo.Payments.Add(payment);
+        repo.Refunds.Add(new Refund { RefundId = 1, PaymentId = 10, Payment = payment, Amount = 100_000m, RefundStatus = RefundStatuses.Completed });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() =>
+            service.RejectAsync(1, new RejectRefundRequestDto { Reason = "Thử từ chối sau khi hoàn tất" }));
+
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_PendingRefund_ThrowsInvalidStatusTransition()
+    {
+        var (service, repo) = CreateSut();
+        var order = new Order { OrderId = 1, OrderCode = "ORD-1" };
+        var payment = new Payment { PaymentId = 10, OrderId = 1, Amount = 100_000m, PaymentStatus = PaymentStatuses.Paid, Order = order };
+        repo.Payments.Add(payment);
+        repo.Refunds.Add(new Refund { RefundId = 1, PaymentId = 10, Payment = payment, Amount = 50_000m, RefundStatus = RefundStatuses.Pending });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.CompleteAsync(1));
+
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
     }
 }

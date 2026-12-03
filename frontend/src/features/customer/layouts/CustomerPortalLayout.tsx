@@ -2,7 +2,9 @@ import React from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   ChevronRight,
+  Heart,
   MapPin,
+  MessageCircle,
   Package,
   ShieldCheck,
   Store,
@@ -20,6 +22,8 @@ function getInitials(fullName: string | undefined): string {
 }
 
 function getSectionTitle(pathname: string): string {
+  if (pathname.startsWith(ROUTES.ACCOUNT_MESSAGES)) return "Tin nhắn với Gian hàng";
+  if (pathname.startsWith(ROUTES.ACCOUNT_WISHLIST)) return "Sản phẩm yêu thích";
   if (pathname.startsWith(ROUTES.ACCOUNT_ADDRESSES)) return "Sổ địa chỉ nhận hàng";
   if (pathname.startsWith(ROUTES.ACCOUNT)) return "Hồ sơ cá nhân";
   return "Đơn hàng của tôi";
@@ -93,6 +97,30 @@ export const CustomerPortalLayout: React.FC = () => {
                 <span className="ks-sidebar-link-left">
                   <MapPin size={18} aria-hidden="true" />
                   <span>Sổ địa chỉ nhận hàng</span>
+                </span>
+              </NavLink>
+
+              <NavLink
+                to={ROUTES.ACCOUNT_WISHLIST}
+                className={({ isActive }) =>
+                  `ks-sidebar-link ${isActive ? "ks-sidebar-link--active" : ""}`
+                }
+              >
+                <span className="ks-sidebar-link-left">
+                  <Heart size={18} aria-hidden="true" />
+                  <span>Sản phẩm yêu thích</span>
+                </span>
+              </NavLink>
+
+              <NavLink
+                to={ROUTES.ACCOUNT_MESSAGES}
+                className={({ isActive }) =>
+                  `ks-sidebar-link ${isActive ? "ks-sidebar-link--active" : ""}`
+                }
+              >
+                <span className="ks-sidebar-link-left">
+                  <MessageCircle size={18} aria-hidden="true" />
+                  <span>Tin nhắn với Shop</span>
                 </span>
               </NavLink>
 

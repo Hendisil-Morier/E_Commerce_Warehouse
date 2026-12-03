@@ -8,6 +8,7 @@ public interface IInventoryRepository
 {
     Task<Inventory?> GetByLocationAndVariantAsync(long locationId, long variantId, CancellationToken cancellationToken = default);
     Task<Inventory?> GetByIdAsync(long inventoryId, CancellationToken cancellationToken = default);
+    Task<WarehouseLocation?> GetLocationByIdAsync(long locationId, CancellationToken cancellationToken = default);
     Task AddInventoryAsync(Inventory inventory, CancellationToken cancellationToken = default);
     Task AddStockMovementAsync(StockMovement movement, CancellationToken cancellationToken = default);
 
@@ -22,6 +23,7 @@ public interface IInventoryRepository
         long? restrictedSellerId = null,
         CancellationToken cancellationToken = default);
 
+    Task<bool> IsVariantPubliclyAvailableAsync(long variantId, CancellationToken cancellationToken = default);
     Task<VariantAvailabilityDto> GetVariantAvailabilityAsync(long variantId, CancellationToken cancellationToken = default);
 
     Task<PagedResult<StockMovementDto>> GetPagedMovementsAsync(

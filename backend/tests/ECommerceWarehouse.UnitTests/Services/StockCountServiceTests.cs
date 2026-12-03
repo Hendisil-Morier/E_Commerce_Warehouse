@@ -22,8 +22,8 @@ public class StockCountServiceTests
 
     private sealed class StubCurrentUser : ICurrentUser
     {
-        public long? UserId => 50;
-        public IReadOnlyList<string> Roles => [RoleNames.WarehouseManager];
+        public long? UserId { get; set; } = 50;
+        public IReadOnlyList<string> Roles { get; set; } = [RoleNames.WarehouseManager];
         public long? SellerId => null;
         public bool IsAuthenticated => true;
         public bool IsInRole(string role) => Roles.Contains(role);
@@ -87,6 +87,8 @@ public class StockCountServiceTests
 
         public Task<StockCount?> GetByIdWithDetailsAsync(long stockCountId, CancellationToken cancellationToken = default)
             => Task.FromResult(Counts.FirstOrDefault(x => x.StockCountId == stockCountId));
+        public Task<StockCount?> GetByIdWithDetailsForUpdateAsync(long stockCountId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(stockCountId, cancellationToken);
         public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default)
             => Task.FromResult(Warehouses.Contains(warehouseId));
         public Task<HashSet<long>> GetValidLocationIdsInWarehouseAsync(long warehouseId, IReadOnlyCollection<long> locationIds, CancellationToken cancellationToken = default)
@@ -110,11 +112,12 @@ public class StockCountServiceTests
     {
         var repo = new InMemoryStockCountRepo();
         var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 50 };
         var service = new StockCountService(
             repo,
             ledger,
             new StubUnitOfWork(),
-            new StubCurrentUser(),
+            currentUser,
             new CreateStockCountRequestValidator(),
             new RecordStockCountRequestValidator());
 
@@ -133,9 +136,43 @@ public class StockCountServiceTests
         });
         Assert.Equal(StockCountStatuses.PendingApproval, recorded.Status);
 
+        currentUser.UserId = 51;
         var approved = await service.ApproveAsync(created.StockCountId);
         Assert.Equal(StockCountStatuses.Approved, approved.Status);
         Assert.Single(ledger.Adjustments);
         Assert.Equal((10L, 100L, -3), ledger.Adjustments[0]);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_ThrowsSelfApprovalNotAllowed_WhenCreatorApprovesOwnCount()
+    {
+        var repo = new InMemoryStockCountRepo();
+        var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 50 };
+        var service = new StockCountService(
+            repo,
+            ledger,
+            new StubUnitOfWork(),
+            currentUser,
+            new CreateStockCountRequestValidator(),
+            new RecordStockCountRequestValidator());
+
+        var created = await service.CreateAsync(new CreateStockCountRequestDto
+        {
+            WarehouseId = 1,
+            Items = [new CreateStockCountItemDto { LocationId = 10, VariantId = 100 }]
+        });
+
+        await service.RecordAsync(created.StockCountId, new RecordStockCountRequestDto
+        {
+            SubmitForApproval = true,
+            Items = [new RecordStockCountItemDto { StockCountDetailId = created.Details[0].StockCountDetailId, CountedQuantity = 17, Reason = "Hao hụt" }]
+        });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ApproveAsync(created.StockCountId));
+        Assert.Equal(ErrorCodes.SelfApprovalNotAllowed, ex.Code);
+        Assert.Equal(409, ex.HttpStatus);
+        Assert.Empty(ledger.Adjustments);
+        Assert.Equal(StockCountStatuses.PendingApproval, repo.Counts[0].Status);
     }
 }

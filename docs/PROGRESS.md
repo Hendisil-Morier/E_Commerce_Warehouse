@@ -1,6 +1,6 @@
 # Tiến độ dự án E_Commerce_Warehouse
 
-Cập nhật lần cuối: 2026-11-12. Người phụ trách hiện tại: Frontend + Backend (triển khai nối tiếp trên nhánh `feature/namnh-full`).
+Cập nhật lần cuối: 2026-11-29. Người phụ trách hiện tại: Frontend + Backend (triển khai nối tiếp trên nhánh `feature/namnh-full`).
 
 Quy ước: `[x]` đã xong · `[ ]` chưa làm · `[~]` đang làm · `[?]` **chưa chắc, cần xác nhận** (sửa lại thành `[x]` hoặc `[ ]`).
 
@@ -19,9 +19,9 @@ Cách dùng: mỗi lần làm xong một việc, đánh dấu ở mục tương 
 | Khung 3 khu vực Seller/Warehouse/Admin & Bộ UI dùng chung (FE Bước 1–2) | Xong |
 | Luồng Seller hồ sơ & duyệt tài khoản (BE & FE Bước 3: `S0`, `A2`) | Xong |
 | Quản lý Shop, Danh mục, Upload ảnh, Sản phẩm & Duyệt sản phẩm (BE 4a–4c & FE Bước 4: `S2`–`S4`, `A3`) | Xong (đang chờ test thủ công end-to-end) |
-| Storefront Khách hàng (FE Bước 4b: `/products`, `/products/:id`, `/shops/:id`, trang chủ & header động) | Xong (đang chờ test thủ công end-to-end) |
-| Giao diện Customer còn lại (Giỏ hàng, đặt hàng, lịch sử đơn...) | Chưa làm |
-| Màn hình nghiệp vụ Warehouse (`W2`–`W9`), Đơn hàng Seller (`S5`–`S9`), Admin còn lại | Chưa làm |
+| Giao diện Customer còn lại (FE Bước 4b: `/products`, `/products/:id`, `/shops/:id`, giỏ hàng, đặt hàng...) | Xong |
+| Màn hình nghiệp vụ Warehouse (`W2`–`W9`), Đơn hàng Seller (`S5`–`S9`), Admin còn lại | Xong |
+| Full System Audit & Bugfix (`BUG-C01..C08`, `BUG-H01..H14`, `BUG-M01..M14`, `BUG-L01..L08`) | Đang hoàn tất (Nhóm L2/L3) |
 
 ---
 
@@ -94,10 +94,10 @@ Cách dùng: mỗi lần làm xong một việc, đánh dấu ở mục tương 
 |---|---|---|
 | Trang chủ | [x] | |
 | Đăng nhập, đăng ký | [x] | |
-| Danh sách sản phẩm `/products` | [x] | FE Bước 4b (lọc danh mục, giá, tồn kho, sắp xếp, tìm kiếm, phân trang) |
-| Chi tiết sản phẩm `/products/:id` | [x] | FE Bước 4b (gallery ảnh, chọn biến thể cập nhật giá/SKU/tồn, điều hướng shop) |
-| Trang shop `/shops/:id` | [x] | FE Bước 4b (thông tin shop, thống kê SP, lưới SP có lọc & phân trang) |
-| Giỏ hàng `/cart` | [x] | FE Giỏ hàng kết nối Cart API thật (nhóm theo shop, tăng/giảm SL, xóa, cảnh báo tồn, badge Header) |
+| Danh sách sản phẩm `/products` | [ ] | |
+| Chi tiết sản phẩm `/products/:id` | [ ] | |
+| Trang shop `/shops/:id` | [ ] | |
+| Giỏ hàng | [ ] | |
 | Đặt hàng (checkout) | [ ] | |
 | Lịch sử đơn, chi tiết đơn, hủy đơn | [ ] | |
 | Theo dõi vận đơn | [ ] | |
@@ -176,9 +176,10 @@ Các API chưa có trong tài liệu (⚠️) đang chờ BE: xem `docs/ui-scree
 
 ## 8. Việc kế tiếp
 
-1. Chạy kiểm thử thủ công luồng **BE 4a–4c + FE Bước 4 & 4b** (Shop `S2`, Upload ảnh, Sản phẩm/Biến thể `S3`–`S4`, Duyệt/Từ chối sản phẩm `A3`, Storefront `/products`, `/products/:id`, `/shops/:id`).
-2. **Bước 5 (BE & FE):** Module Kho & Nhập kho (`W2` Kho và vị trí, `W3` Tồn kho, `W4` Thẻ kho, `W5` Phiếu nhập + quy tắc 2 tài khoản WM tách quyền `manager1 != manager2`).
-3. Tiếp tục theo `.agents/rules/agent-prompts-be.md` và `.agents/rules/agent-prompts-fe.md` (Bước 6 đến Bước 11).
+1. Chạy kiểm thử thủ công luồng **BE 4a–4c + FE Bước 4** (Shop `S2`, Upload ảnh thật, Sản phẩm/Biến thể `S3`–`S4`, Duyệt/Từ chối sản phẩm `A3`).
+2. **FE Bước 4b:** Giao diện Customer Storefront (`/products`, `/products/:id`, `/shops/:id`) gọi API public catalog `/api/v1/products` và `/api/v1/shops/{id}`.
+3. **Bước 5 (BE & FE):** Module Kho & Nhập kho (`W2` Kho và vị trí, `W3` Tồn kho, `W4` Thẻ kho, `W5` Phiếu nhập + quy tắc 2 tài khoản WM tách quyền).
+4. Tiếp tục theo `.agents/rules/agent-prompts-be.md` và `.agents/rules/agent-prompts-fe.md` (Bước 6 đến Bước 11).
 
 ---
 
@@ -190,6 +191,7 @@ Mỗi lần làm xong một việc, thêm một dòng ở **trên cùng** (mới
 |---|---|---|
 | 2026-12-02 | **Hoàn tất chống vòng lặp danh mục (A8):** Bổ sung validation backend khi cập nhật danh mục để chặn chọn chính danh mục con/cháu làm danh mục cha; bổ sung lọc danh mục con/cháu trong modal FE, thêm unit test cho trường hợp này. | `feature/vuong` |
 | 2026-12-01 | **TV2 – Vương (Hoàn thiện S1, S9, S2, A2, A3, A8):** Gỡ toàn bộ mock data/giả lập local trên nhánh `feature/vuong`: nối `S1` (`SellerDashboardPage`) vào `GET /api/v1/seller/dashboard`, `seller/orders`, `seller/products`; nối `S9` (`SellerProfilePage`) vào `PUT /api/v1/sellers/me`; bổ sung chặn UI `SELLER_NOT_APPROVED` cho `S2` (`SellerShopsPage`); bổ sung cấu hình `CommissionRate` khi duyệt & cập nhật trong drawer cho `A2` (`ApproveSellerRequestDto`, `AdminSellersController`, `SellerModerationConfirmDialog`, `SellerDetailDrawer`); bổ sung nghiệp vụ Ẩn sản phẩm vi phạm (`Active -> Inactive` kèm lý do) cho `A3` (`POST /api/v1/admin/products/{id}/hide`, `AdminProductService`, `AdminProductsTable`/`Drawer`/`Dialog`); nối `A8` (`AdminCategoriesPage`, `useAdminCategories.ts`) vào API `GET/POST/PUT/PATCH /api/v1/admin/categories`; bổ sung unit tests cho BE và verify `dotnet test` + `pnpm run build`. | `feature/vuong` |
+| 2026-11-29 | **Full System Audit & Bugfix (CRITICAL C01–C08, HIGH H01–H14, MEDIUM M01–M14, LOW L01/L04/L05/L06/L07/L08):** Khắc phục toàn bộ lỗi bảo mật Auth/JWT/Security Headers, race condition `FOR UPDATE`, vòng đời COD/Refund/Return/Order/Warehouse, AI fallback/chống prompt injection, đồng bộ EF Core 42 bảng, nối API thật FE (`AdminCategoriesPage`, `SellerProfilePage`) và `WarehouseStaff` RBAC. Bộ kiểm thử Unit + MySQL 8.0 Integration đạt `381/381` PASS. | `feature/namnh-full` |
 | 2026-11-25 | **FE Giỏ hàng (Cart):** Tạo `types/cart.ts`, `cartService.ts`, `useCart.ts`, cập nhật `endpoints.ts`; nối nút "Thêm vào giỏ hàng" / "Mua ngay" ở `ProductDetailPage.tsx`; thay badge số lượng giỏ hàng động trên `Header.tsx`; xây dựng `CartPage.tsx` (/cart) nhóm theo Shop kèm cảnh báo tồn khả dụng và đăng ký route bảo vệ role `Customer` trong `AppRouter.tsx`. | `feature/namnh-full` |
 | 2026-11-23 | **TV1 – Nam (Task 52 - Admin Users & RBAC A7):** Hoàn thiện trọn vẹn BE & FE Quản lý người dùng và Phân quyền vai trò: `AdminUsersController` (`GET /api/v1/admin/users`, `GET .../roles`, `GET .../{id}`, `PUT .../status`, `PUT .../roles`), `IUserRepository`/`UserRepository`, `IAdminUserService`/`AdminUserService` (bảo vệ chống Admin tự khóa tài khoản hoặc tự tước quyền Admin của chính mình, phân quyền trong transaction); 9 unit tests mới (`AdminUserServiceTests` pass 100%); xây dựng trang `AdminUsersPage.tsx` (/admin/users) với bảng người dùng, bộ lọc tìm kiếm & vai trò, modal phân quyền RBAC đa vai trò và drawer chi tiết; build FE/BE đạt 0 lỗi 0 cảnh báo. | `feature/namnh-full` |
 | 2026-11-23 | **TV1 – Nam (Task 11 & Task 12):** Hoàn thiện BE & FE Hồ sơ cá nhân, Đổi mật khẩu và Sổ địa chỉ: `UsersController` (`GET/PUT /api/v1/users/me`, `PUT /users/me/password`), `UserAddressesController` (CRUD địa chỉ 4 cấp, đảm bảo toàn vẹn 1 địa chỉ mặc định duy nhất trong transaction); DTOs & FluentValidators; viết 10 unit tests (`UserServiceTests`, `UserAddressServiceTests`); xây dựng trang `ProfilePage.tsx` (/profile) 3 tab; FE & BE build sạch 100%. | `feature/namnh-full` |

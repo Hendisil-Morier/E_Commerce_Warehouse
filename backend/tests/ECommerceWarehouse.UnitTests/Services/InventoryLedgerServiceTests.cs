@@ -34,6 +34,7 @@ public class InventoryLedgerServiceTests
     private sealed class InMemoryInventoryRepository : IInventoryRepository
     {
         public List<Inventory> Inventories { get; } = [];
+        public List<WarehouseLocation> Locations { get; } = [];
         public List<StockMovement> Movements { get; } = [];
         public int AtomicReserveRowsAffected { get; set; } = 1;
         public long? LastCapturedRestrictedSellerId { get; private set; }
@@ -43,6 +44,9 @@ public class InventoryLedgerServiceTests
 
         public Task<Inventory?> GetByIdAsync(long inventoryId, CancellationToken cancellationToken = default)
             => Task.FromResult(Inventories.FirstOrDefault(i => i.InventoryId == inventoryId));
+
+        public Task<WarehouseLocation?> GetLocationByIdAsync(long locationId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Locations.FirstOrDefault(l => l.LocationId == locationId));
 
         public Task AddInventoryAsync(Inventory inventory, CancellationToken cancellationToken = default)
         {
@@ -75,6 +79,9 @@ public class InventoryLedgerServiceTests
             LastCapturedRestrictedSellerId = restrictedSellerId;
             return Task.FromResult(PagedResult<InventoryItemDto>.Create([], query.NormalizedPage, query.NormalizedPageSize, 0));
         }
+
+        public Task<bool> IsVariantPubliclyAvailableAsync(long variantId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
 
         public Task<VariantAvailabilityDto> GetVariantAvailabilityAsync(long variantId, CancellationToken cancellationToken = default)
             => Task.FromResult(new VariantAvailabilityDto { VariantId = variantId });

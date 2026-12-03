@@ -87,6 +87,13 @@ public class ShipmentServiceTests
             return Task.CompletedTask;
         }
 
+        public Task AddTrackingEventAsync(ShipmentTrackingEvent trackingEvent, CancellationToken cancellationToken = default)
+        {
+            var target = Shipments.FirstOrDefault(s => s.ShipmentId == trackingEvent.ShipmentId);
+            target?.TrackingEvents.Add(trackingEvent);
+            return Task.CompletedTask;
+        }
+
         public List<Domain.Entities.Warehouse.InventoryReceipt> ReturnReceipts { get; } = [];
         public Task<List<CarrierDto>> GetAllCarriersAsync(CancellationToken cancellationToken = default) => Task.FromResult<List<CarrierDto>>([]);
         public Task<Carrier?> GetCarrierByIdForUpdateAsync(int carrierId, CancellationToken cancellationToken = default) => Task.FromResult<Carrier?>(null);
@@ -123,6 +130,10 @@ public class ShipmentServiceTests
         public Task<SellerOrderDetailDto?> GetSellerOrderDetailAsync(long sellerId, long sellerOrderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<SellerOrder?> GetSellerOrderWithOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Order>> GetExpiredPendingOrdersAsync(DateTime utcNow, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderStatusCountsDto> GetCustomerOrderStatusCountsAsync(long customerId, CancellationToken cancellationToken = default) => Task.FromResult(new OrderStatusCountsDto());
+        public Task<SellerOrderStatusCountsDto> GetSellerOrderStatusCountsAsync(long sellerId, CancellationToken cancellationToken = default) => Task.FromResult(new SellerOrderStatusCountsDto());
+        public Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) => Task.FromResult<List<SellerOrder>>([]);
+        public Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult<List<InventoryIssue>>([]);
     }
 
     private static (ShipmentService Service, StubShipmentRepo Repo, StubCurrentUser User) CreateSut()
@@ -169,6 +180,43 @@ public class ShipmentServiceTests
         Assert.Equal(ShippingStatuses.Delivered, updated.ShippingStatus);
         Assert.Equal(SellerOrderStatuses.Delivered, so.Status);
         Assert.Equal(OrderStatuses.Completed, order.OrderStatus);
+    }
+
+    [Fact]
+    public async Task UpdateShipmentStatusAsync_DeliveredCodOrder_MarksCodPaymentAsPaid()
+    {
+        var (service, repo, _) = CreateSut();
+        var codPayment = new Payment
+        {
+            PaymentId = 50,
+            OrderId = 1,
+            PaymentMethod = PaymentMethods.COD,
+            PaymentStatus = PaymentStatuses.Pending,
+            Amount = 250_000m
+        };
+        var order = new Order
+        {
+            OrderId = 1,
+            CustomerId = 100,
+            OrderCode = "ORD-COD-DELIVER",
+            OrderStatus = OrderStatuses.Shipped,
+            Payments = [codPayment]
+        };
+        var so = new SellerOrder { SellerOrderId = 10, OrderId = 1, Status = SellerOrderStatuses.Shipped, Order = order };
+        order.SellerOrders.Add(so);
+        repo.Shipments.Add(new Shipment
+        {
+            ShipmentId = 10,
+            SellerOrderId = 10,
+            TrackingNumber = "GHN-COD-1",
+            ShippingStatus = ShippingStatuses.InTransit,
+            SellerOrder = so
+        });
+
+        await service.UpdateShipmentStatusAsync(10, new UpdateShipmentStatusRequestDto { Status = ShippingStatuses.Delivered });
+
+        Assert.Equal(PaymentStatuses.Paid, codPayment.PaymentStatus);
+        Assert.NotNull(codPayment.PaidAt);
     }
 
     [Fact]

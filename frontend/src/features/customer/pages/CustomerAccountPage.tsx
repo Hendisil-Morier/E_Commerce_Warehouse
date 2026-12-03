@@ -21,6 +21,7 @@ import {
   useUpdateMyProfile,
 } from "@/features/customer/hooks/useUserProfile";
 import { useToast } from "@/hooks/useToast";
+import { AddressMapPicker } from "@/features/customer/components/AddressMapPicker";
 import { useAuthStore } from "@/stores/authStore";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { getUserRoles, hasRole, ROLE_LABELS, ROLES } from "@/utils/roleUtils";
@@ -73,6 +74,8 @@ export const CustomerAccountPage: React.FC = () => {
   const [district, setDistrict] = useState("");
   const [ward, setWard] = useState("");
   const [streetAddress, setStreetAddress] = useState("");
+  const [addrLatitude, setAddrLatitude] = useState<number | null>(null);
+  const [addrLongitude, setAddrLongitude] = useState<number | null>(null);
 
   const handleCreateAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +87,8 @@ export const CustomerAccountPage: React.FC = () => {
         district: district.trim(),
         ward: ward.trim(),
         streetAddress: streetAddress.trim(),
+        latitude: addrLatitude,
+        longitude: addrLongitude,
         isDefault: addresses.length === 0,
       });
       setShowAddModal(false);
@@ -93,6 +98,8 @@ export const CustomerAccountPage: React.FC = () => {
       setDistrict("");
       setWard("");
       setStreetAddress("");
+      setAddrLatitude(null);
+      setAddrLongitude(null);
       toast.success("Đã thêm địa chỉ nhận hàng.");
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -508,6 +515,16 @@ export const CustomerAccountPage: React.FC = () => {
               </FormField>
               <FormField label="Địa chỉ chi tiết" required>
                 <Input required value={streetAddress} onChange={(e) => setStreetAddress(e.target.value)} placeholder="Số 1 Xuân Thủy" />
+              </FormField>
+              <FormField label="Vị trí trên bản đồ">
+                <AddressMapPicker
+                  latitude={addrLatitude}
+                  longitude={addrLongitude}
+                  onChange={(lat, lng) => {
+                    setAddrLatitude(lat);
+                    setAddrLongitude(lng);
+                  }}
+                />
               </FormField>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "6px" }}>
                 <Button type="button" variant="secondary" onClick={() => setShowAddModal(false)}>

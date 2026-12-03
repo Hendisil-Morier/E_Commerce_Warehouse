@@ -24,10 +24,13 @@ public class WarehouseServiceTests
         public List<Warehouse> Warehouses { get; } = [];
         public List<WarehouseLocation> Locations { get; } = [];
         public HashSet<long> LocationsWithStock { get; } = [];
+        public HashSet<long> WarehousesWithStock { get; } = [];
 
         public Task<PagedResult<WarehouseDto>> GetPagedAsync(WarehouseQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Warehouse?> GetByIdAsync(long warehouseId, CancellationToken cancellationToken = default)
             => Task.FromResult(Warehouses.FirstOrDefault(w => w.WarehouseId == warehouseId));
+        public Task<bool> WarehouseHasStockOrActiveReservationsAsync(long warehouseId, CancellationToken cancellationToken = default)
+            => Task.FromResult(WarehousesWithStock.Contains(warehouseId));
         public Task<bool> SellerExistsAsync(long sellerId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task AddWarehouseAsync(Warehouse warehouse, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<List<WarehouseLocationDto>> GetLocationsAsync(long warehouseId, CancellationToken cancellationToken = default) => throw new NotImplementedException();

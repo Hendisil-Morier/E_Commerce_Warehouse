@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   Plus,
   ShieldCheck,
   Store,
+  Truck,
 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -25,6 +27,7 @@ import {
 } from "@/features/customer/hooks/useAddresses";
 import { useCheckoutMutation } from "@/features/customer/hooks/useOrders";
 import { useToast } from "@/hooks/useToast";
+import { orderService } from "@/services/order.service";
 import type { PaymentMethod } from "@/types/order";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, resolveAssetUrl } from "@/utils/formatters";
@@ -68,6 +71,10 @@ export const CheckoutPage: React.FC = () => {
   const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
   const [note, setNote] = useState("");
+  const [platformVoucherInput, setPlatformVoucherInput] = useState("");
+  const [appliedPlatformVoucher, setAppliedPlatformVoucher] = useState("");
+  const [shopVoucherInputs, setShopVoucherInputs] = useState<Record<number, string>>({});
+  const [appliedShopVouchers, setAppliedShopVouchers] = useState<Record<number, string>>({});
   const [idempotencyKey] = useState(() =>
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()
@@ -117,6 +124,36 @@ export const CheckoutPage: React.FC = () => {
       ),
     [checkoutShops]
   );
+
+  const checkoutItemIds = useMemo(
+    () => checkoutShops.flatMap((s) => s.items.map((i) => i.cartItemId)),
+    [checkoutShops]
+  );
+
+  const previewQuery = useQuery({
+    queryKey: [
+      "checkout",
+      "preview",
+      effectiveAddressId,
+      checkoutItemIds,
+      appliedPlatformVoucher,
+      appliedShopVouchers,
+    ],
+    queryFn: () =>
+      orderService.previewCheckout({
+        addressId: effectiveAddressId!,
+        cartItemIds: checkoutItemIds,
+        platformVoucherCode: appliedPlatformVoucher || undefined,
+        shopVoucherCodes:
+          Object.keys(appliedShopVouchers).length > 0 ? appliedShopVouchers : undefined,
+      }),
+    enabled: Boolean(effectiveAddressId) && checkoutItemIds.length > 0,
+    retry: false,
+  });
+
+  const shippingFee = previewQuery.data?.totalShippingFee ?? 0;
+  const discountAmount = previewQuery.data?.totalDiscountAmount ?? 0;
+  const grandTotal = previewQuery.data?.totalAmount ?? (totalAmount + shippingFee - discountAmount);
 
   const totalQty = useMemo(
     () =>
@@ -169,6 +206,9 @@ export const CheckoutPage: React.FC = () => {
             selectedCartItemIds && selectedCartItemIds.length > 0
               ? selectedCartItemIds
               : null,
+          platformVoucherCode: appliedPlatformVoucher || null,
+          shopVoucherCodes:
+            Object.keys(appliedShopVouchers).length > 0 ? appliedShopVouchers : null,
         },
         idempotencyKey,
       });
@@ -508,12 +548,129 @@ export const CheckoutPage: React.FC = () => {
                 <strong>{totalQty} sản phẩm</strong>
               </div>
               <div className="ks-summary-row ks-tabular">
-                <span>Phí vận chuyển</span>
-                <strong>Miễn phí</strong>
+                <span>Tạm tính tiền hàng</span>
+                <strong>{formatCurrency(totalAmount)}</strong>
               </div>
+              <div className="ks-summary-row ks-tabular">
+                <span>Phí vận chuyển</span>
+                <strong>
+                  {previewQuery.isLoading
+                    ? "Đang tính..."
+                    : shippingFee === 0
+                    ? "Miễn phí"
+                    : formatCurrency(shippingFee)}
+                </strong>
+              </div>
+              {discountAmount > 0 && (
+                <div className="ks-summary-row ks-tabular" style={{ color: "#059669" }}>
+                  <span>
+                    Giảm giá voucher
+                    {previewQuery.data && (
+                      <> (Sàn: {formatCurrency(previewQuery.data.platformDiscountAmount)} · Shop: {formatCurrency(previewQuery.data.shopDiscountAmount)})</>
+                    )}
+                  </span>
+                  <strong>-{formatCurrency(discountAmount)}</strong>
+                </div>
+              )}
+
+              {/* Nhập mã Voucher Sàn & Mã Voucher từng Shop */}
+              <div
+                style={{
+                  border: "1px dashed var(--color-border)",
+                  borderRadius: "10px",
+                  padding: "10px 12px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                }}
+              >
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--color-dark)" }}>
+                  Mã giảm giá (tối đa 1 mã Sàn + 1 mã/Shop)
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <Input
+                    value={platformVoucherInput}
+                    onChange={(e) => setPlatformVoucherInput(e.target.value.toUpperCase())}
+                    placeholder="Mã giảm giá toàn sàn..."
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setAppliedPlatformVoucher(platformVoucherInput.trim().toUpperCase())}
+                  >
+                    Áp dụng
+                  </Button>
+                </div>
+
+                {checkoutShops.map((shop) => (
+                  <div key={shop.shopId} style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                    <Input
+                      value={shopVoucherInputs[shop.shopId] ?? ""}
+                      onChange={(e) =>
+                        setShopVoucherInputs((prev) => ({
+                          ...prev,
+                          [shop.shopId]: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      placeholder={`Mã của ${shop.shopName}...`}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const code = (shopVoucherInputs[shop.shopId] ?? "").trim().toUpperCase();
+                        setAppliedShopVouchers((prev) => {
+                          const next = { ...prev };
+                          if (code) next[shop.shopId] = code;
+                          else delete next[shop.shopId];
+                          return next;
+                        });
+                      }}
+                    >
+                      Áp dụng
+                    </Button>
+                  </div>
+                ))}
+
+                {previewQuery.isError && (
+                  <div style={{ fontSize: "12px", color: "#dc2626" }}>
+                    {getErrorMessage(previewQuery.error)}
+                  </div>
+                )}
+              </div>
+
+              {previewQuery.data && previewQuery.data.sellerQuotes.length > 0 && (
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "8px",
+                    padding: "10px 12px",
+                    fontSize: "12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: "6px", color: "var(--color-dark)" }}>
+                    <Truck size={14} /> Định tuyến kho tối ưu
+                  </div>
+                  {previewQuery.data.sellerQuotes.map((q) => (
+                    <div key={q.sellerId} style={{ color: "var(--color-muted)", lineHeight: 1.45 }}>
+                      <strong style={{ color: "var(--color-dark)" }}>{q.warehouseName}</strong>
+                      {q.warehouseProvince ? ` (${q.warehouseProvince})` : ""} · {q.zoneName}
+                      {q.distanceKm < 5000 ? ` · ~${q.distanceKm} km` : ""} ·{" "}
+                      {q.isFreeShip ? "Miễn phí ship" : formatCurrency(q.shippingFee)} · Dự kiến {q.estimatedDaysMin}–{q.estimatedDaysMax} ngày
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="ks-summary-row ks-summary-total ks-tabular">
                 <span>Tổng thanh toán</span>
-                <span className="ks-summary-total-price">{formatCurrency(totalAmount)}</span>
+                <span className="ks-summary-total-price">{formatCurrency(grandTotal)}</span>
               </div>
 
               <Button

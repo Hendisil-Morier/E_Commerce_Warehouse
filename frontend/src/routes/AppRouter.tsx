@@ -39,6 +39,11 @@ const CheckoutPage = lazy(() =>
     default: m.CheckoutPage,
   }))
 );
+const VnPayReturnPage = lazy(() =>
+  import("@/features/customer/pages/VnPayReturnPage").then((m) => ({
+    default: m.VnPayReturnPage,
+  }))
+);
 const CustomerPortalLayout = lazy(() =>
   import("@/features/customer/layouts/CustomerPortalLayout").then((m) => ({
     default: m.CustomerPortalLayout,
@@ -59,6 +64,21 @@ const CustomerAccountPage = lazy(() =>
     default: m.CustomerAccountPage,
   }))
 );
+const CustomerWishlistPage = lazy(() =>
+  import("@/features/customer/pages/CustomerWishlistPage").then((m) => ({
+    default: m.CustomerWishlistPage,
+  }))
+);
+const DirectChatPage = lazy(() =>
+  import("@/features/chat/pages/DirectChatPage").then((m) => ({
+    default: m.DirectChatPage,
+  }))
+);
+const NotificationsPage = lazy(() =>
+  import("@/features/notifications/pages/NotificationsPage").then((m) => ({
+    default: m.NotificationsPage,
+  }))
+);
 
 // Auth
 const LoginPage = lazy(() =>
@@ -66,6 +86,12 @@ const LoginPage = lazy(() =>
 );
 const RegisterPage = lazy(() =>
   import("@/features/auth/pages/RegisterPage").then((m) => ({ default: m.RegisterPage }))
+);
+const ForgotPasswordPage = lazy(() =>
+  import("@/features/auth/pages/ForgotPasswordPage").then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ChangePasswordPage = lazy(() =>
+  import("@/features/auth/pages/ChangePasswordPage").then((m) => ({ default: m.ChangePasswordPage }))
 );
 
 // Seller (S0–S9)
@@ -114,6 +140,16 @@ const SellerReturnsPage = lazy(() =>
     default: m.SellerReturnsPage,
   }))
 );
+const SellerFinancePage = lazy(() =>
+  import("@/features/seller/pages/SellerFinancePage").then((m) => ({
+    default: m.SellerFinancePage,
+  }))
+);
+const SellerVouchersPage = lazy(() =>
+  import("@/features/seller/pages/SellerVouchersPage").then((m) => ({
+    default: m.SellerVouchersPage,
+  }))
+);
 const SellerProfilePage = lazy(() =>
   import("@/features/seller/pages/SellerProfilePage").then((m) => ({
     default: m.SellerProfilePage,
@@ -144,6 +180,16 @@ const WarehouseInventoryPage = lazy(() =>
 const WarehouseStockMovementsPage = lazy(() =>
   import("@/features/warehouse/pages/WarehouseStockMovementsPage").then((m) => ({
     default: m.WarehouseStockMovementsPage,
+  }))
+);
+const WarehouseStockTransfersPage = lazy(() =>
+  import("@/features/warehouse/pages/WarehouseStockTransfersPage").then((m) => ({
+    default: m.WarehouseStockTransfersPage,
+  }))
+);
+const WarehouseStockCountsPage = lazy(() =>
+  import("@/features/warehouse/pages/WarehouseStockCountsPage").then((m) => ({
+    default: m.WarehouseStockCountsPage,
   }))
 );
 const WarehouseReceiptsPage = lazy(() =>
@@ -223,6 +269,26 @@ const AdminRefundsPage = lazy(() =>
     default: m.AdminRefundsPage,
   }))
 );
+const AdminSettlementsPage = lazy(() =>
+  import("@/features/admin/pages/AdminSettlementsPage").then((m) => ({
+    default: m.AdminSettlementsPage,
+  }))
+);
+const AdminCarriersPage = lazy(() =>
+  import("@/features/admin/pages/AdminCarriersPage").then((m) => ({
+    default: m.AdminCarriersPage,
+  }))
+);
+const AdminReviewsPage = lazy(() =>
+  import("@/features/admin/pages/AdminReviewsPage").then((m) => ({
+    default: m.AdminReviewsPage,
+  }))
+);
+const AdminPromotionsPage = lazy(() =>
+  import("@/features/admin/pages/AdminPromotionsPage").then((m) => ({
+    default: m.AdminPromotionsPage,
+  }))
+);
 const AdminUsersPage = lazy(() =>
   import("@/features/admin/pages/AdminUsersPage").then((m) => ({
     default: m.AdminUsersPage,
@@ -257,6 +323,7 @@ const router = createBrowserRouter([
       { path: ROUTES.PRODUCTS, element: withSuspense(<PublicProductsPage />) },
       { path: ROUTES.PRODUCT_DETAIL, element: withSuspense(<ProductDetailPage />) },
       { path: ROUTES.SHOP_DETAIL, element: withSuspense(<ShopDetailPage />) },
+      { path: ROUTES.VNPAY_RETURN, element: withSuspense(<VnPayReturnPage />) },
       {
         element: <ProtectedRoute allowedRoles={[ROLES.CUSTOMER]} />,
         children: [
@@ -292,6 +359,22 @@ const router = createBrowserRouter([
                 path: ROUTES.ACCOUNT_ADDRESSES,
                 element: withSuspense(<CustomerAccountPage />),
               },
+              {
+                path: ROUTES.ACCOUNT_WISHLIST,
+                element: withSuspense(<CustomerWishlistPage />),
+              },
+              {
+                path: ROUTES.ACCOUNT_MESSAGES,
+                element: withSuspense(<DirectChatPage mode="customer" />),
+              },
+              {
+                path: ROUTES.CHANGE_PASSWORD,
+                element: withSuspense(<ChangePasswordPage />),
+              },
+              {
+                path: ROUTES.NOTIFICATIONS,
+                element: withSuspense(<NotificationsPage />),
+              },
             ],
           },
         ],
@@ -320,7 +403,11 @@ const router = createBrowserRouter([
           { path: "orders/:id", element: withSuspense(<SellerOrderDetailPage />) },
           { path: "inventory", element: withSuspense(<SellerInventoryPage />) },
           { path: "returns", element: withSuspense(<SellerReturnsPage />) },
+          { path: "finance", element: withSuspense(<SellerFinancePage />) },
+          { path: "vouchers", element: withSuspense(<SellerVouchersPage />) },
+          { path: "messages", element: withSuspense(<DirectChatPage mode="seller" />) },
           { path: "profile", element: withSuspense(<SellerProfilePage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -328,7 +415,11 @@ const router = createBrowserRouter([
 
   // 3. Khu vực Warehouse (/warehouse)
   {
-    element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE_MANAGER]} />,
+    element: (
+      <ProtectedRoute
+        allowedRoles={[ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF]}
+      />
+    ),
     children: [
       {
         path: ROUTES.WAREHOUSE,
@@ -338,7 +429,12 @@ const router = createBrowserRouter([
           { path: "warehouses", element: withSuspense(<WarehousesPage />) },
           { path: "warehouses/:id/locations", element: withSuspense(<WarehouseLocationsPage />) },
           { path: "inventory", element: withSuspense(<WarehouseInventoryPage />) },
-          { path: "stock-movements", element: withSuspense(<WarehouseStockMovementsPage />) },
+          {
+            element: <ProtectedRoute allowedRoles={[ROLES.WAREHOUSE_MANAGER]} />,
+            children: [
+              { path: "stock-movements", element: withSuspense(<WarehouseStockMovementsPage />) },
+            ],
+          },
           { path: "receipts", element: withSuspense(<WarehouseReceiptsPage />) },
           { path: "receipts/new", element: withSuspense(<WarehouseReceiptCreatePage />) },
           { path: "receipts/:id", element: withSuspense(<WarehouseReceiptDetailPage />) },
@@ -346,8 +442,11 @@ const router = createBrowserRouter([
           { path: "issues/:id", element: withSuspense(<WarehouseIssueDetailPage />) },
           { path: "issues/:id/pick", element: withSuspense(<WarehouseIssuePickPage />) },
           { path: "issues/:id/pack", element: withSuspense(<WarehouseIssuePackPage />) },
+          { path: "stock-transfers", element: withSuspense(<WarehouseStockTransfersPage />) },
+          { path: "stock-counts", element: withSuspense(<WarehouseStockCountsPage />) },
           { path: "shipments", element: withSuspense(<WarehouseShipmentsPage />) },
           { path: "returns", element: withSuspense(<WarehouseReturnsPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -367,8 +466,13 @@ const router = createBrowserRouter([
           { path: "orders", element: withSuspense(<AdminOrdersPage />) },
           { path: "returns", element: withSuspense(<AdminReturnsPage />) },
           { path: "refunds", element: withSuspense(<AdminRefundsPage />) },
+          { path: "settlements", element: withSuspense(<AdminSettlementsPage />) },
+          { path: "carriers", element: withSuspense(<AdminCarriersPage />) },
+          { path: "reviews", element: withSuspense(<AdminReviewsPage />) },
+          { path: "promotions", element: withSuspense(<AdminPromotionsPage />) },
           { path: "users", element: withSuspense(<AdminUsersPage />) },
           { path: "categories", element: withSuspense(<AdminCategoriesPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -380,6 +484,7 @@ const router = createBrowserRouter([
     children: [
       { path: ROUTES.LOGIN, element: withSuspense(<LoginPage />) },
       { path: ROUTES.REGISTER, element: withSuspense(<RegisterPage />) },
+      { path: ROUTES.FORGOT_PASSWORD, element: withSuspense(<ForgotPasswordPage />) },
     ],
   },
   { path: ROUTES.FORBIDDEN, element: <ForbiddenPage /> },

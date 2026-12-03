@@ -1,3 +1,4 @@
+using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Review;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
@@ -26,6 +27,17 @@ public class ReviewsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _reviewService.GetProductReviewsAsync(productId, query, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpGet("api/v1/admin/reviews")]
+    [Authorize(Policy = RoleNames.Admin)]
+    [ProducesResponseType(typeof(PagedResult<AdminReviewDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAdminReviews(
+        [FromQuery] AdminReviewQueryDto query,
+        CancellationToken cancellationToken)
+    {
+        var result = await _reviewService.GetAdminReviewsAsync(query, cancellationToken);
         return Ok(result);
     }
 

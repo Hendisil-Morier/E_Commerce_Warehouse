@@ -8,6 +8,8 @@ export interface UserAddressDto {
   ward: string;
   streetAddress: string;
   fullAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   isDefault: boolean;
   createdAt: string;
   updatedAt: string | null;
@@ -20,5 +22,7 @@ export interface CreateAddressRequest {
   district: string;
   ward: string;
   streetAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   isDefault: boolean;
 }

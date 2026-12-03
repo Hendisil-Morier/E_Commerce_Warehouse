@@ -26,4 +26,11 @@ public class AdminDashboardController : ControllerBase
         var result = await _dashboardService.GetAdminDashboardAsync(cancellationToken);
         return Ok(result);
     }
+
+    [HttpGet("analytics")]
+    [ProducesResponseType(typeof(TimeSeriesAnalyticsDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAnalytics(
+        [FromQuery] int days = 30,
+        CancellationToken cancellationToken = default)
+        => Ok(await _dashboardService.GetAdminAnalyticsAsync(days, cancellationToken));
 }

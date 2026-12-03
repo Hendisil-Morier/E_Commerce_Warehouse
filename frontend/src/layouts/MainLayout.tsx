@@ -2,6 +2,7 @@ import React from "react";
 import { Link, Outlet } from "react-router-dom";
 import { Warehouse } from "lucide-react";
 import { ROUTES } from "@/constants/routes";
+import { ChatbotWidget } from "@/features/chat/components/ChatbotWidget";
 import { Header } from "./Header";
 
 export const MainLayout: React.FC = () => {
@@ -111,6 +112,8 @@ export const MainLayout: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      <ChatbotWidget />
     </div>
   );
 };

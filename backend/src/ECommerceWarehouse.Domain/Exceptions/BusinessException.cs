@@ -8,12 +8,19 @@ public class BusinessException : Exception
 {
     public string Code { get; }
     public int HttpStatus { get; }
+    public IReadOnlyDictionary<string, object?>? Extensions { get; }
 
-    public BusinessException(string code, string message, int httpStatus = 409, Exception? innerException = null)
+    public BusinessException(
+        string code,
+        string message,
+        int httpStatus = 409,
+        Exception? innerException = null,
+        IReadOnlyDictionary<string, object?>? extensions = null)
         : base(message, innerException)
     {
         Code = code;
         HttpStatus = httpStatus;
+        Extensions = extensions;
     }
 
     public static BusinessException InsufficientStock(string? message = null)
@@ -60,5 +67,17 @@ public class BusinessException : Exception
 
     public static BusinessException Unauthorized(string? message = null)
         => new(ErrorCodes.Unauthorized, message ?? "Bạn chưa đăng nhập hoặc phiên đã hết hạn.", httpStatus: 401);
+
+    public static BusinessException AiRateLimited(string? message = null)
+        => new(ErrorCodes.AiRateLimited, message ?? "Bạn đang gửi yêu cầu AI quá nhanh, vui lòng thử lại sau ít giây.", httpStatus: 429);
+
+    public static BusinessException AiServiceUnavailable(string? message = null, Exception? inner = null)
+        => new(ErrorCodes.AiServiceUnavailable, message ?? "Dịch vụ AI tạm thời không khả dụng, vui lòng thử lại sau.", httpStatus: 503, innerException: inner);
+
+    public static BusinessException AiInvalidResponse(string? message = null, Exception? inner = null)
+        => new(ErrorCodes.AiInvalidResponse, message ?? "Dịch vụ AI trả về dữ liệu không hợp lệ, vui lòng thử lại.", httpStatus: 502, innerException: inner);
+
+    public static BusinessException AiFeatureDisabled(string? message = null)
+        => new(ErrorCodes.AiFeatureDisabled, message ?? "Tính năng AI hiện chưa được cấu hình hoặc đang tạm tắt.", httpStatus: 503);
 }
 

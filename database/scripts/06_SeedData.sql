@@ -7,14 +7,15 @@
  Chạy sau   : 05_TriggersAndViews.sql
 
  DANH SÁCH MỤC:
-   1. Vai trò (Roles)
+   1. Vai trò (Roles — bao gồm CustomerSupport dự phòng cho giai đoạn sau)
    2. Hãng vận chuyển (Carriers)
-   3. Danh mục gốc (Categories)
+   3. Danh mục gốc & danh mục con (Categories)
    4. Kho sàn mặc định và các khu vực/vị trí (Warehouses, WarehouseLocations)
+   5. Dữ liệu demo môi trường phát triển (tài khoản mẫu, sản phẩm, tồn kho, đơn hàng)
 
- KHÔNG seed tài khoản người dùng ở đây vì PasswordHash phải do ứng dụng sinh (BCrypt/PBKDF2).
- Hãy tạo tài khoản Admin đầu tiên bằng code (DataSeeder khi khởi động API) hoặc endpoint đăng ký,
- sau đó gán vai trò 'Admin' trong UserRoles.
+ LƯU Ý BẢO MẬT:
+   - Tài khoản mẫu trong file này chỉ dành cho môi trường phát triển / kiểm thử.
+   - Khi khởi động WebAPI, DataSeeder cũng tự chuẩn hóa mật khẩu hash PBKDF2 từ cấu hình môi trường.
 
  Script an toàn khi chạy lại nhiều lần (dùng INSERT IGNORE / kiểm tra tồn tại).
 ================================================================================
@@ -72,10 +73,15 @@ WHERE NOT EXISTS (
 --    - Khu KHÔNG bán được: INBOUND (hàng mới về chờ cất), RETURNS (hàng khách trả chờ kiểm),
 --      DAMAGED (hàng hỏng chờ xử lý). Hàng hoàn chỉ được chuyển sang kệ bán sau khi kiểm tra đạt.
 -- ============================================================================
-INSERT INTO Warehouses (WarehouseName, WarehouseType, OwnerSellerId, Address)
-SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Hà Nội (cập nhật địa chỉ thực tế)'
+INSERT INTO Warehouses (WarehouseName, WarehouseType, OwnerSellerId, Address, Latitude, Longitude)
+SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Hà Nội (cập nhật địa chỉ thực tế)', 21.028511, 105.804817
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM Warehouses WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform');
+
+UPDATE Warehouses
+SET Latitude = COALESCE(Latitude, 21.028511),
+    Longitude = COALESCE(Longitude, 105.804817)
+WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform';
 
 SET @platform_wh := (SELECT WarehouseId FROM Warehouses
                      WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform' LIMIT 1);
@@ -1206,6 +1212,40 @@ WHERE inv.LocationId = @loc_sellable
       SELECT 1 FROM StockMovements sm
       WHERE sm.LocationId = inv.LocationId AND sm.VariantId = inv.VariantId
   );
+
+-- Bổ sung sự kiện hành trình mặc định cho các vận đơn mẫu (nếu có)
+INSERT INTO ShipmentTrackingEvents (ShipmentId, Milestone, Title, Description, LocationName, EventTime)
+SELECT
+    s.ShipmentId,
+    CASE s.ShippingStatus
+        WHEN 'Delivered' THEN 'Delivered'
+        WHEN 'InTransit' THEN 'OutForDelivery'
+        WHEN 'PickedUp'  THEN 'PickedUp'
+        WHEN 'Failed'    THEN 'Failed'
+        WHEN 'Returned'  THEN 'Returned'
+        ELSE 'Preparing'
+    END,
+    CASE s.ShippingStatus
+        WHEN 'Delivered' THEN 'Giao hàng thành công'
+        WHEN 'InTransit' THEN 'Đơn hàng đang trên đường giao tới bạn'
+        WHEN 'PickedUp'  THEN 'Đơn vị vận chuyển đã lấy hàng'
+        WHEN 'Failed'    THEN 'Giao hàng không thành công'
+        WHEN 'Returned'  THEN 'Đơn hàng đang được hoàn về kho'
+        ELSE 'Đơn hàng đang được chuẩn bị tại kho'
+    END,
+    CASE
+        WHEN s.ShippingStatus = 'Failed' AND s.FailedReason IS NOT NULL THEN s.FailedReason
+        WHEN s.TrackingNumber IS NOT NULL THEN CONCAT('Mã vận đơn: ', s.TrackingNumber)
+        ELSE NULL
+    END,
+    w.WarehouseName,
+    COALESCE(s.DeliveredAt, s.ShippedAt, s.CreatedAt)
+FROM Shipments s
+INNER JOIN SellerOrders so ON so.SellerOrderId = s.SellerOrderId
+LEFT JOIN Warehouses w ON w.WarehouseId = so.WarehouseId
+WHERE NOT EXISTS (
+    SELECT 1 FROM ShipmentTrackingEvents e WHERE e.ShipmentId = s.ShipmentId
+);
 
 -- Khôi phục chế độ kiểm tra an toàn sau khi hoàn tất seed
 SET SQL_SAFE_UPDATES = 1;

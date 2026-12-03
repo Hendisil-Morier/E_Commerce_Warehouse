@@ -5,6 +5,8 @@ using ECommerceWarehouse.Application.DTOs.Warehouse;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Warehouse;
+using ECommerceWarehouse.Domain.Exceptions;
+using FluentValidation;
 
 namespace ECommerceWarehouse.UnitTests.Services;
 
@@ -21,8 +23,8 @@ public class StockTransferServiceTests
 
     private sealed class StubCurrentUser : ICurrentUser
     {
-        public long? UserId => 60;
-        public IReadOnlyList<string> Roles => [RoleNames.WarehouseManager];
+        public long? UserId { get; set; } = 60;
+        public IReadOnlyList<string> Roles { get; set; } = [RoleNames.WarehouseManager];
         public long? SellerId => null;
         public bool IsAuthenticated => true;
         public bool IsInRole(string role) => Roles.Contains(role);
@@ -91,6 +93,8 @@ public class StockTransferServiceTests
 
         public Task<StockTransfer?> GetByIdWithDetailsAsync(long transferId, CancellationToken cancellationToken = default)
             => Task.FromResult(Transfers.FirstOrDefault(x => x.TransferId == transferId));
+        public Task<StockTransfer?> GetByIdWithDetailsForUpdateAsync(long transferId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(transferId, cancellationToken);
         public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default)
             => Task.FromResult(warehouseId is 1 or 2);
         public Task<HashSet<long>> GetValidLocationIdsInWarehouseAsync(long warehouseId, IReadOnlyCollection<long> locationIds, CancellationToken cancellationToken = default)
@@ -112,11 +116,12 @@ public class StockTransferServiceTests
     {
         var repo = new InMemoryStockTransferRepo();
         var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 60 };
         var service = new StockTransferService(
             repo,
             ledger,
             new StubUnitOfWork(),
-            new StubCurrentUser(),
+            currentUser,
             new CreateStockTransferRequestValidator(),
             new ReceiveStockTransferRequestValidator());
 
@@ -128,6 +133,7 @@ public class StockTransferServiceTests
         });
         Assert.Equal(StockTransferStatuses.Draft, created.Status);
 
+        currentUser.UserId = 61;
         var approved = await service.ApproveAsync(created.TransferId);
         Assert.Equal(StockTransferStatuses.Approved, approved.Status);
 
@@ -143,5 +149,114 @@ public class StockTransferServiceTests
         Assert.Equal(StockTransferStatuses.Received, received.Status);
         Assert.Single(ledger.Increased);
         Assert.Equal((20L, 100L, 5), ledger.Increased[0]);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_ThrowsSelfApprovalNotAllowed_WhenCreatorApprovesOwnTransfer()
+    {
+        var repo = new InMemoryStockTransferRepo();
+        var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 60 };
+        var service = new StockTransferService(
+            repo,
+            ledger,
+            new StubUnitOfWork(),
+            currentUser,
+            new CreateStockTransferRequestValidator(),
+            new ReceiveStockTransferRequestValidator());
+
+        var created = await service.CreateAsync(new CreateStockTransferRequestDto
+        {
+            SourceWarehouseId = 1,
+            DestinationWarehouseId = 2,
+            Items = [new CreateStockTransferItemDto { VariantId = 100, SourceLocationId = 10, DestinationLocationId = 20, Quantity = 5 }]
+        });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ApproveAsync(created.TransferId));
+        Assert.Equal(ErrorCodes.SelfApprovalNotAllowed, ex.Code);
+        Assert.Equal(409, ex.HttpStatus);
+        Assert.Equal(StockTransferStatuses.Draft, repo.Transfers[0].Status);
+    }
+
+    private sealed class PassThroughReceiveValidator : AbstractValidator<ReceiveStockTransferRequestDto> { }
+
+    [Fact]
+    public async Task ReceiveAsync_RejectsDuplicateTransferDetailId_WithoutInflatingInventory()
+    {
+        var repo = new InMemoryStockTransferRepo();
+        var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 60 };
+        var service = new StockTransferService(
+            repo,
+            ledger,
+            new StubUnitOfWork(),
+            currentUser,
+            new CreateStockTransferRequestValidator(),
+            new ReceiveStockTransferRequestValidator());
+
+        var created = await service.CreateAsync(new CreateStockTransferRequestDto
+        {
+            SourceWarehouseId = 1,
+            DestinationWarehouseId = 2,
+            Items = [new CreateStockTransferItemDto { VariantId = 100, SourceLocationId = 10, DestinationLocationId = 20, Quantity = 5 }]
+        });
+
+        currentUser.UserId = 61;
+        await service.ApproveAsync(created.TransferId);
+        await service.DispatchAsync(created.TransferId);
+
+        var detailId = created.Details[0].TransferDetailId;
+        await Assert.ThrowsAsync<ValidationException>(() => service.ReceiveAsync(created.TransferId, new ReceiveStockTransferRequestDto
+        {
+            Items =
+            [
+                new ReceiveStockTransferItemDto { TransferDetailId = detailId, ReceivedQuantity = 5 },
+                new ReceiveStockTransferItemDto { TransferDetailId = detailId, ReceivedQuantity = 5 }
+            ]
+        }));
+
+        Assert.Empty(ledger.Increased);
+        Assert.Equal(StockTransferStatuses.InTransit, repo.Transfers[0].Status);
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_DefenseInDepth_RejectsDuplicateDetailId_EvenWhenValidatorBypassed()
+    {
+        var repo = new InMemoryStockTransferRepo();
+        var ledger = new SpyLedger();
+        var currentUser = new StubCurrentUser { UserId = 60 };
+        var service = new StockTransferService(
+            repo,
+            ledger,
+            new StubUnitOfWork(),
+            currentUser,
+            new CreateStockTransferRequestValidator(),
+            new PassThroughReceiveValidator());
+
+        var created = await service.CreateAsync(new CreateStockTransferRequestDto
+        {
+            SourceWarehouseId = 1,
+            DestinationWarehouseId = 2,
+            Items = [new CreateStockTransferItemDto { VariantId = 100, SourceLocationId = 10, DestinationLocationId = 20, Quantity = 5 }]
+        });
+
+        currentUser.UserId = 61;
+        await service.ApproveAsync(created.TransferId);
+        await service.DispatchAsync(created.TransferId);
+
+        var detailId = created.Details[0].TransferDetailId;
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ReceiveAsync(created.TransferId, new ReceiveStockTransferRequestDto
+        {
+            Items =
+            [
+                new ReceiveStockTransferItemDto { TransferDetailId = detailId, ReceivedQuantity = 5 },
+                new ReceiveStockTransferItemDto { TransferDetailId = detailId, ReceivedQuantity = 5 }
+            ]
+        }));
+
+        Assert.Equal(ErrorCodes.ValidationError, ex.Code);
+        Assert.Equal(400, ex.HttpStatus);
+        Assert.Empty(ledger.Increased);
+        Assert.Equal(StockTransferStatuses.InTransit, repo.Transfers[0].Status);
     }
 }

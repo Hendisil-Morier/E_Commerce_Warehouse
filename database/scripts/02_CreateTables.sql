@@ -57,12 +57,14 @@ CREATE TABLE Users (
     PasswordHash  VARCHAR(500)  NOT NULL,                       -- chỉ lưu hash (BCrypt/PBKDF2), không lưu mật khẩu thô
     PhoneNumber   VARCHAR(20)   NULL,
     AvatarUrl     VARCHAR(1000) NULL,
+    GoogleSubject VARCHAR(64)   NULL,
     IsActive      BOOLEAN       NOT NULL DEFAULT TRUE,          -- FALSE = khóa tài khoản
     CreatedAt     DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt     DATETIME(3)   NULL,
     CONSTRAINT PK_Users PRIMARY KEY (UserId),
     CONSTRAINT UQ_Users_Email UNIQUE (Email),
-    CONSTRAINT UQ_Users_Username UNIQUE (Username)
+    CONSTRAINT UQ_Users_Username UNIQUE (Username),
+    CONSTRAINT UQ_Users_GoogleSubject UNIQUE (GoogleSubject)
 ) ENGINE=InnoDB;
 
 DROP TABLE IF EXISTS Roles;
@@ -97,6 +99,37 @@ CREATE TABLE RefreshTokens (
     ReplacedByHash   CHAR(64)     NULL,                         -- token mới thay thế khi xoay vòng (rotation)
     CONSTRAINT PK_RefreshTokens PRIMARY KEY (RefreshTokenId),
     CONSTRAINT UQ_RefreshTokens_Hash UNIQUE (TokenHash)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS PasswordResetOtps;
+-- Mã OTP 6 số đặt lại mật khẩu (băm HMAC-SHA256, hết hạn sau 5 phút, tối đa 5 lần thử).
+CREATE TABLE PasswordResetOtps (
+    OtpId         BIGINT       NOT NULL AUTO_INCREMENT,
+    UserId        BIGINT       NOT NULL,
+    Email         VARCHAR(255) NOT NULL,
+    OtpHash       VARCHAR(255) NOT NULL,
+    ExpiresAt     DATETIME(3)  NOT NULL,
+    AttemptCount  INT          NOT NULL DEFAULT 0,
+    IsUsed        TINYINT(1)   NOT NULL DEFAULT 0,
+    CreatedAt     DATETIME(3)  NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_PasswordResetOtps PRIMARY KEY (OtpId),
+    CONSTRAINT CK_PasswordResetOtps_Attempt CHECK (AttemptCount >= 0),
+    CONSTRAINT CK_PasswordResetOtps_IsUsed CHECK (IsUsed IN (0, 1))
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS EmailVerificationOtps;
+-- Mã OTP 6 số xác thực email khi đăng ký tài khoản (băm HMAC-SHA256, hết hạn sau 5 phút, tối đa 5 lần thử).
+CREATE TABLE EmailVerificationOtps (
+    OtpId         BIGINT       NOT NULL AUTO_INCREMENT,
+    Email         VARCHAR(255) NOT NULL,
+    OtpHash       VARCHAR(255) NOT NULL,
+    ExpiresAt     DATETIME(3)  NOT NULL,
+    AttemptCount  INT          NOT NULL DEFAULT 0,
+    IsUsed        TINYINT(1)   NOT NULL DEFAULT 0,
+    CreatedAt     DATETIME(3)  NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_EmailVerificationOtps PRIMARY KEY (OtpId),
+    CONSTRAINT CK_EmailVerificationOtps_Attempt CHECK (AttemptCount >= 0),
+    CONSTRAINT CK_EmailVerificationOtps_IsUsed CHECK (IsUsed IN (0, 1))
 ) ENGINE=InnoDB;
 
 DROP TABLE IF EXISTS Sellers;
@@ -161,6 +194,7 @@ CREATE TABLE Products (
     ProductName    VARCHAR(250)  NOT NULL,
     Description    TEXT          NULL,
     ProductStatus  VARCHAR(30)   NOT NULL DEFAULT 'Draft',
+    RejectReason   VARCHAR(500)  NULL,
     CreatedAt      DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt      DATETIME(3)   NULL,
     CONSTRAINT PK_Products PRIMARY KEY (ProductId),
@@ -219,12 +253,16 @@ CREATE TABLE UserAddresses (
     District       VARCHAR(100)  NOT NULL,
     Ward           VARCHAR(100)  NOT NULL,
     StreetAddress  VARCHAR(300)  NOT NULL,
+    Latitude       DECIMAL(9,6)  NULL,
+    Longitude      DECIMAL(9,6)  NULL,
     IsDefault      BOOLEAN       NOT NULL DEFAULT FALSE,
     DefaultFlag    TINYINT GENERATED ALWAYS AS (IF(IsDefault, 1, NULL)) STORED,
     CreatedAt      DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt      DATETIME(3)   NULL,
     CONSTRAINT PK_UserAddresses PRIMARY KEY (AddressId),
-    CONSTRAINT UQ_UserAddresses_OneDefault UNIQUE (UserId, DefaultFlag)
+    CONSTRAINT UQ_UserAddresses_OneDefault UNIQUE (UserId, DefaultFlag),
+    CONSTRAINT CK_UserAddresses_Lat CHECK (Latitude IS NULL OR (Latitude BETWEEN -90 AND 90)),
+    CONSTRAINT CK_UserAddresses_Lng CHECK (Longitude IS NULL OR (Longitude BETWEEN -180 AND 180))
 ) ENGINE=InnoDB;
 
 DROP TABLE IF EXISTS Carts;
@@ -290,6 +328,8 @@ CREATE TABLE Orders (
     ShippingDistrict       VARCHAR(100)  NOT NULL,
     ShippingWard           VARCHAR(100)  NOT NULL,
     ShippingStreetAddress  VARCHAR(300)  NOT NULL,
+    ShippingLatitude       DECIMAL(9,6)  NULL,
+    ShippingLongitude      DECIMAL(9,6)  NULL,
     Subtotal               DECIMAL(18,2) NOT NULL,
     ShippingFee            DECIMAL(18,2) NOT NULL DEFAULT 0,
     DiscountAmount         DECIMAL(18,2) NOT NULL DEFAULT 0,
@@ -298,6 +338,7 @@ CREATE TABLE Orders (
     ExpiresAt              DATETIME(3)   NULL,
     CancelReason           VARCHAR(500)  NULL,
     CancelledAt            DATETIME(3)   NULL,
+    CancelledBy            BIGINT        NULL,
     Note                   VARCHAR(500)  NULL,
     CreatedAt              DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt              DATETIME(3)   NULL,
@@ -324,13 +365,14 @@ CREATE TABLE SellerOrders (
     Status         VARCHAR(30)   NOT NULL DEFAULT 'Pending',
     CancelReason   VARCHAR(500)  NULL,
     CancelledAt    DATETIME(3)   NULL,
+    CancelledBy    BIGINT        NULL,
     CreatedAt      DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt      DATETIME(3)   NULL,
     RowVersion     TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     CONSTRAINT PK_SellerOrders PRIMARY KEY (SellerOrderId),
     CONSTRAINT UQ_SellerOrders_Order_Seller UNIQUE (OrderId, SellerId),
     CONSTRAINT CK_SellerOrders_Subtotal CHECK (Subtotal >= 0),
-    CONSTRAINT CK_SellerOrders_Status CHECK (Status IN ('Pending','Confirmed','Preparing','ReadyToShip','Shipped','Delivered','DeliveryFailed','Cancelled','Returned')),
+    CONSTRAINT CK_SellerOrders_Status CHECK (Status IN ('Pending','Confirmed','Preparing','ReadyToShip','Shipped','Delivered','Completed','DeliveryFailed','Cancelled','Returned')),
     CONSTRAINT CK_SellerOrders_Cancel CHECK (CancelledAt IS NULL OR Status = 'Cancelled')
 ) ENGINE=InnoDB;
 
@@ -419,6 +461,8 @@ CREATE TABLE Warehouses (
     WarehouseType  VARCHAR(20)   NOT NULL,
     OwnerSellerId  BIGINT        NULL,
     Address        VARCHAR(500)  NOT NULL,
+    Latitude       DECIMAL(9,6)  NULL,
+    Longitude      DECIMAL(9,6)  NULL,
     IsActive       BOOLEAN       NOT NULL DEFAULT TRUE,
     CreatedAt      DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
     UpdatedAt      DATETIME(3)   NULL,
@@ -426,7 +470,9 @@ CREATE TABLE Warehouses (
     CONSTRAINT CK_Warehouses_Type CHECK (WarehouseType IN ('Platform','Seller')),
     CONSTRAINT CK_Warehouse_Owner CHECK (
         (WarehouseType = 'Platform' AND OwnerSellerId IS NULL) OR
-        (WarehouseType = 'Seller'   AND OwnerSellerId IS NOT NULL))
+        (WarehouseType = 'Seller'   AND OwnerSellerId IS NOT NULL)),
+    CONSTRAINT CK_Warehouses_Lat CHECK (Latitude IS NULL OR (Latitude BETWEEN -90 AND 90)),
+    CONSTRAINT CK_Warehouses_Lng CHECK (Longitude IS NULL OR (Longitude BETWEEN -180 AND 180))
 ) ENGINE=InnoDB;
 
 DROP TABLE IF EXISTS WarehouseLocations;
@@ -723,17 +769,36 @@ CREATE TABLE Shipments (
     CarrierId       INT           NULL,
     TrackingNumber  VARCHAR(100)  NULL,
     ShippingStatus  VARCHAR(30)   NOT NULL DEFAULT 'Preparing',
-    CodAmount       DECIMAL(18,2) NOT NULL DEFAULT 0,
-    FailedReason    VARCHAR(500)  NULL,
-    ShippedAt       DATETIME(3)   NULL,
-    DeliveredAt     DATETIME(3)   NULL,
-    CreatedAt       DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
-    UpdatedAt       DATETIME(3)   NULL,
+    CodAmount           DECIMAL(18,2) NOT NULL DEFAULT 0,
+    DeliveryAttempts    INT           NOT NULL DEFAULT 0,
+    FailedReason        VARCHAR(500)  NULL,
+    ShippedAt           DATETIME(3)   NULL,
+    EstimatedDeliveryAt DATETIME(3)   NULL,
+    DeliveredAt         DATETIME(3)   NULL,
+    CreatedAt           DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    UpdatedAt           DATETIME(3)   NULL,
     CONSTRAINT PK_Shipments PRIMARY KEY (ShipmentId),
     CONSTRAINT UQ_Shipments_Carrier_Tracking UNIQUE (CarrierId, TrackingNumber),
     CONSTRAINT CK_Shipments_Status CHECK (ShippingStatus IN ('Preparing','PickedUp','InTransit','Delivered','Failed','Returned')),
     CONSTRAINT CK_Shipments_Cod CHECK (CodAmount >= 0),
+    CONSTRAINT CK_Shipments_Attempts CHECK (DeliveryAttempts >= 0),
     CONSTRAINT CK_Shipments_Delivered CHECK (ShippingStatus <> 'Delivered' OR DeliveredAt IS NOT NULL)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS ShipmentTrackingEvents;
+-- Nhật ký các chặng hành trình của kiện hàng (chuẩn theo dõi kiểu Shopee: lấy hàng, qua kho phân loại, đang giao, giao thành công).
+CREATE TABLE ShipmentTrackingEvents (
+    EventId       BIGINT         NOT NULL AUTO_INCREMENT,
+    ShipmentId    BIGINT         NOT NULL,
+    Milestone     VARCHAR(40)    NOT NULL,
+    Title         VARCHAR(200)   NOT NULL,
+    Description   VARCHAR(500)   NULL,
+    LocationName  VARCHAR(200)   NULL,
+    Latitude       DECIMAL(9,6)   NULL,
+    Longitude      DECIMAL(9,6)   NULL,
+    EventTime      DATETIME(3)    NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CreatedByUserId BIGINT        NULL,
+    CONSTRAINT PK_ShipmentTrackingEvents PRIMARY KEY (EventId)
 ) ENGINE=InnoDB;
 
 DROP TABLE IF EXISTS ReturnRequests;
@@ -839,6 +904,20 @@ CREATE TABLE SellerSettlementItems (
     CONSTRAINT UQ_SellerSettlementItems_SellerOrder UNIQUE (SellerOrderId),
     CONSTRAINT CK_SellerSettlementItems_Amounts CHECK (
         GrossAmount >= 0 AND RefundAmount >= 0 AND CommissionAmount >= 0 AND NetAmount >= 0)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS Notifications;
+-- Thông báo trong ứng dụng cho khách hàng, người bán, nhân viên kho và quản trị viên.
+CREATE TABLE Notifications (
+    NotificationId BIGINT        NOT NULL AUTO_INCREMENT,
+    UserId         BIGINT        NOT NULL,
+    Type           VARCHAR(50)   NOT NULL,
+    Title          VARCHAR(200)  NOT NULL,
+    Message        VARCHAR(1000) NOT NULL,
+    LinkUrl        VARCHAR(500)  NULL,
+    IsRead         TINYINT(1)    NOT NULL DEFAULT 0,
+    CreatedAt      DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    CONSTRAINT PK_Notifications PRIMARY KEY (NotificationId)
 ) ENGINE=InnoDB;
 
 -- Bật lại kiểm tra khóa ngoại.

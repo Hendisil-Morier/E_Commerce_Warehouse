@@ -2213,16 +2213,29 @@ export const useOperationsStore = create<OperationsState>()(
     const target = get().shipments.find((s) => s.shipmentId === shipmentId);
     if (!target) return { ok: false, message: "Không tìm thấy vận đơn." };
 
+    const attempts = target.deliveryAttempts ?? 0;
+    if (target.shippingStatus === "Failed" && nextStatus === "InTransit" && attempts >= 3) {
+      return {
+        ok: false,
+        code: "INVALID_STATUS_TRANSITION",
+        message: "Vận đơn đã giao thất bại 3/3 lần, vui lòng chuyển sang hoàn hàng về kho.",
+      };
+    }
+
     const now = new Date().toISOString();
     const updatedShipment: ShipmentRecordDto = {
       ...target,
       shippingStatus: nextStatus,
+      deliveryAttempts: nextStatus === "Failed" ? attempts + 1 : attempts,
       shippedAt:
         nextStatus === "PickedUp" || nextStatus === "InTransit"
           ? target.shippedAt ?? now
           : target.shippedAt,
       deliveredAt: nextStatus === "Delivered" ? now : target.deliveredAt,
-      failedReason: nextStatus === "Failed" ? failedReason?.trim() || "Khách không nghe máy" : target.failedReason,
+      failedReason:
+        nextStatus === "Failed"
+          ? failedReason?.trim() || "Khách không nghe máy"
+          : target.failedReason,
     };
 
     set((state) => ({
@@ -2233,6 +2246,7 @@ export const useOperationsStore = create<OperationsState>()(
         if (nextStatus === "PickedUp" || nextStatus === "InTransit") nextSoStatus = "Shipped";
         if (nextStatus === "Delivered") nextSoStatus = "Delivered";
         if (nextStatus === "Failed") nextSoStatus = "DeliveryFailed";
+        if (nextStatus === "Returned") nextSoStatus = "Returned";
         return {
           ...so,
           status: nextSoStatus,

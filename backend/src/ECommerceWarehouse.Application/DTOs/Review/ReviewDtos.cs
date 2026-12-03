@@ -7,6 +7,21 @@ public class ReviewQueryDto : PaginationQuery
 {
 }
 
+public class AdminReviewQueryDto : PaginationQuery
+{
+    public long? ProductId { get; set; }
+    public sbyte? Rating { get; set; }
+    public bool? IsVisible { get; set; }
+    public string? Search { get; set; }
+}
+
+public class AdminReviewDto : ReviewDto
+{
+    public long ProductId { get; set; }
+    public string ProductName { get; set; } = null!;
+    public string ShopName { get; set; } = null!;
+}
+
 public class ProductReviewsSummaryDto
 {
     public double AverageRating { get; set; }
@@ -26,6 +41,7 @@ public class ReviewDto
     public string? Comment { get; set; }
     public bool IsVisible { get; set; }
     public DateTime CreatedAt { get; set; }
+    public List<string> ImageUrls { get; set; } = [];
 }
 
 public class CreateReviewRequestDto
@@ -33,6 +49,7 @@ public class CreateReviewRequestDto
     public long OrderItemId { get; set; }
     public sbyte Rating { get; set; }
     public string? Comment { get; set; }
+    public List<string>? ImageUrls { get; set; }
 }
 
 public class UpdateReviewVisibilityRequestDto

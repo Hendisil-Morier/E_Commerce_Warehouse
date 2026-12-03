@@ -13,6 +13,9 @@ public class WarehouseConfiguration : IEntityTypeConfiguration<Warehouse>
         builder.Property(x => x.WarehouseName).HasMaxLength(200).IsRequired();
         builder.Property(x => x.WarehouseType).HasMaxLength(20).IsRequired();
         builder.Property(x => x.Address).HasMaxLength(500).IsRequired();
+        builder.Property(x => x.Province).HasMaxLength(100);
+        builder.Property(x => x.Latitude).HasPrecision(9, 6);
+        builder.Property(x => x.Longitude).HasPrecision(9, 6);
         builder.Property(x => x.CreatedAt).HasColumnType("datetime(3)");
         builder.Property(x => x.UpdatedAt).HasColumnType("datetime(3)");
 

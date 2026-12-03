@@ -3,8 +3,10 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { ROUTES } from "@/constants/routes";
 import { authService } from "@/services/authService";
+import { GoogleSignInButton } from "@/features/auth/components/GoogleSignInButton";
 import { useAuthStore } from "@/stores/authStore";
 import type { AuthResponse } from "@/types/auth";
+import { mergeGuestSessionAfterLogin } from "@/utils/behaviorTracker";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { getDefaultRouteForUser, hasRole, ROLES } from "@/utils/roleUtils";
 
@@ -50,6 +52,7 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const resetSuccessMessage = (location.state as { resetSuccessMessage?: string } | null)?.resetSuccessMessage;
 
   const redirectByRole = (userData: Pick<AuthResponse, "role" | "roles">) => {
     const fromState = (
@@ -80,6 +83,8 @@ export const LoginPage: React.FC = () => {
       setLoading(true);
       const data = await authService.login({ email: cleanEmail, password: cleanPass });
       setAuth(data);
+      // Đồng bộ lịch sử duyệt web ẩn danh sang tài khoản vừa đăng nhập (không chặn điều hướng)
+      void mergeGuestSessionAfterLogin();
       redirectByRole(data);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err));
@@ -105,6 +110,24 @@ export const LoginPage: React.FC = () => {
           Sử dụng tài khoản KHO SÀN+ để mua sắm, quản lý shop hoặc vận hành kho.
         </p>
       </div>
+
+      {resetSuccessMessage && !errorMessage && (
+        <div
+          role="status"
+          style={{
+            backgroundColor: "#f0fdfa",
+            border: "1px solid #99f6e4",
+            color: "#0f766e",
+            padding: "10px 14px",
+            borderRadius: "8px",
+            marginBottom: "18px",
+            fontSize: "0.85rem",
+            lineHeight: 1.5,
+          }}
+        >
+          {resetSuccessMessage}
+        </div>
+      )}
 
       {errorMessage && (
         <div
@@ -147,9 +170,22 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <div className="ew-field">
-          <label htmlFor={passwordId} className="ew-field__label">
-            Mật khẩu <span className="ew-field__required">*</span>
-          </label>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <label htmlFor={passwordId} className="ew-field__label" style={{ marginBottom: 0 }}>
+              Mật khẩu <span className="ew-field__required">*</span>
+            </label>
+            <Link
+              to={ROUTES.FORGOT_PASSWORD}
+              style={{
+                fontSize: "0.82rem",
+                color: "var(--color-primary)",
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              Quên mật khẩu?
+            </Link>
+          </div>
           <div className="ew-control-wrap">
             <input
               id={passwordId}
@@ -184,6 +220,12 @@ export const LoginPage: React.FC = () => {
         >
           {loading ? "Đang đăng nhập..." : "Đăng nhập"}
         </button>
+
+        <GoogleSignInButton
+          disabled={loading}
+          onSuccess={(authData) => redirectByRole(authData)}
+          onError={(msg) => setErrorMessage(msg)}
+        />
 
         <p
           style={{

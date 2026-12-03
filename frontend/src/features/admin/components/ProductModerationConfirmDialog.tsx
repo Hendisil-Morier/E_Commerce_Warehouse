@@ -7,6 +7,7 @@ export interface ProductModerationTarget {
   productName: string;
   shopName: string;
   action: ProductModerationAction;
+  initialReason?: string;
 }
 
 export interface ProductModerationConfirmDialogProps {
@@ -57,6 +58,7 @@ export const ProductModerationConfirmDialog: React.FC<
           ? "Ví dụ: Sản phẩm giả mạo thương hiệu, hình ảnh phản cảm hoặc hàng cấm..."
           : "Ví dụ: Ảnh sản phẩm mờ, thiếu thông số kích thước hoặc sai danh mục..."
       }
+      initialReason={target.initialReason}
       loading={loading}
       onClose={onCancel}
       onConfirm={onConfirm}

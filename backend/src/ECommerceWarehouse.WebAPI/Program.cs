@@ -1,10 +1,13 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using ECommerceWarehouse.Application;
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Domain.Exceptions;
 using ECommerceWarehouse.Infrastructure;
 using ECommerceWarehouse.Infrastructure.Data.Seed;
+using ECommerceWarehouse.Infrastructure.Services.AI;
 using ECommerceWarehouse.WebAPI.Extensions;
 using ECommerceWarehouse.WebAPI.Middlewares;
 using Microsoft.AspNetCore.Mvc;
@@ -50,6 +53,7 @@ builder.Services.AddControllers()
     });
 
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSignalR();
 
 // Cấu hình Swagger với nút Authorize cho JWT Bearer
 builder.Services.AddSwaggerGen(options =>
@@ -92,8 +96,53 @@ builder.Services.AddSwaggerGen(options =>
 builder.Services.AddApplication();
 
 // Đăng ký Infrastructure (DbContext, UnitOfWork, Repositories, AuthService, Storage...)
-builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment());
 builder.Services.AddHostedService<ECommerceWarehouse.WebAPI.BackgroundServices.OrderExpirationBackgroundService>();
+builder.Services.AddHostedService<ECommerceWarehouse.WebAPI.BackgroundServices.OrderAutoCompleteBackgroundService>();
+
+// Đăng ký MemoryCache, Typed HttpClient cho GeminiAiService và Rate Limiter cho các endpoint AI
+builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient<IAiService, GeminiAiService>((sp, client) =>
+{
+    var geminiOptions = sp.GetRequiredService<GeminiOptions>();
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(geminiOptions.TimeoutSeconds, 5, 60));
+});
+builder.Services.AddAiRateLimiting();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.ContentType = "application/problem+json; charset=utf-8";
+        var problem = new ProblemDetails
+        {
+            Type = "https://httpstatuses.com/429",
+            Title = "Quá nhiều yêu cầu",
+            Status = StatusCodes.Status429TooManyRequests,
+            Detail = "Bạn đã gửi quá nhiều yêu cầu đặt lại mật khẩu. Vui lòng thử lại sau ít phút."
+        };
+        problem.Extensions["code"] = ErrorCodes.OtpResendTooSoon;
+        problem.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+        await context.HttpContext.Response.WriteAsync(
+            JsonSerializer.Serialize(problem, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }),
+            cancellationToken);
+    };
+
+    options.AddPolicy("ForgotPasswordPolicy", httpContext =>
+    {
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ip,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
+});
 
 // Đăng ký JWT Bearer Authentication, Role Policies và ICurrentUser
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);
@@ -104,9 +153,13 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowFrontend", policy =>
     {
         policy
-            .WithOrigins("http://localhost:5173", "http://localhost:5174", "http://localhost:3000")
+            .SetIsOriginAllowed(origin =>
+                Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+                (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                 uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)))
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .AllowCredentials();
     });
 });
 
@@ -129,7 +182,8 @@ if (app.Environment.IsDevelopment())
     app.MapGet("/", () => Results.Redirect("/swagger"));
 }
 
-// Middleware xử lý lỗi toàn cục (ProblemDetails + code + traceId)
+// Middleware gắn HTTP Security Headers và xử lý lỗi toàn cục (ProblemDetails + code + traceId)
+app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 // CORS phải được áp dụng trước Authorization và StaticFiles
@@ -162,12 +216,16 @@ app.UseStaticFiles(new StaticFileOptions
 
 if (!app.Environment.IsDevelopment())
 {
+    app.UseHsts();
     app.UseHttpsRedirection();
 }
 
+app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<ECommerceWarehouse.WebAPI.Hubs.ChatHub>("/hubs/chat");
 
 app.Run();

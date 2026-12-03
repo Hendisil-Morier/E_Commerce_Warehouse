@@ -69,6 +69,12 @@ public class ReturnServiceTests
         public Task<SellerOrder?> GetSellerOrderForReturnAsync(long sellerOrderId, CancellationToken cancellationToken = default)
             => Task.FromResult(SellerOrders.FirstOrDefault(s => s.SellerOrderId == sellerOrderId));
 
+        public Task<SellerOrder?> GetSellerOrderForReturnForUpdateAsync(long sellerOrderId, CancellationToken cancellationToken = default)
+            => GetSellerOrderForReturnAsync(sellerOrderId, cancellationToken);
+
+        public Task<bool> IsSellerOrderSettledAsync(long sellerOrderId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+
         public Task<int> GetAlreadyReturnedQuantityAsync(long orderItemId, CancellationToken cancellationToken = default)
             => Task.FromResult(ReturnRequests
                 .Where(r => r.Status != ReturnStatuses.Rejected && r.Status != ReturnStatuses.Cancelled)
@@ -81,6 +87,9 @@ public class ReturnServiceTests
 
         public Task<ReturnRequest?> GetByIdWithDetailsAsync(long returnRequestId, CancellationToken cancellationToken = default)
             => Task.FromResult(ReturnRequests.FirstOrDefault(r => r.ReturnRequestId == returnRequestId));
+
+        public Task<ReturnRequest?> GetByIdWithDetailsForUpdateAsync(long returnRequestId, CancellationToken cancellationToken = default)
+            => GetByIdWithDetailsAsync(returnRequestId, cancellationToken);
 
         public Task<ReturnRequestDto?> GetDtoByIdAsync(long returnRequestId, CancellationToken cancellationToken = default)
         {
@@ -123,15 +132,34 @@ public class ReturnServiceTests
         public List<Refund> Refunds { get; } = [];
         public Task<PagedResult<Application.DTOs.Order.RefundDto>> GetPagedAsync(Application.DTOs.Order.RefundQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Refund?> GetByIdWithDetailsAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Refund?> GetByIdWithDetailsForUpdateAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Application.DTOs.Order.RefundDto?> GetDtoByIdAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Payment?> GetPaymentForUpdateAsync(long paymentId, CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
         public Task<decimal> GetTotalNonRejectedRefundsForPaymentAsync(long paymentId, CancellationToken cancellationToken = default) => Task.FromResult(0m);
+        public Task<decimal> GetTotalCompletedRefundsForPaymentAsync(long paymentId, long? excludeRefundId = null, CancellationToken cancellationToken = default) => Task.FromResult(0m);
+        public Task<bool> IsSellerOrderFullyReturnedAsync(long sellerOrderId, long completingReturnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<bool> ExistsForReturnRequestAsync(long returnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task AddAsync(Refund refund, CancellationToken cancellationToken = default)
         {
             refund.RefundId = Refunds.Count + 1;
             Refunds.Add(refund);
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubApprovedSellerResolver(StubCurrentUser user) : IApprovedSellerResolver
+    {
+        public Task<ECommerceWarehouse.Domain.Entities.Seller.Seller> RequireApprovedSellerAsync(CancellationToken cancellationToken = default)
+        {
+            if (!user.SellerId.HasValue)
+            {
+                throw BusinessException.SellerNotApproved("Tài khoản chưa có hồ sơ Seller.");
+            }
+            return Task.FromResult(new ECommerceWarehouse.Domain.Entities.Seller.Seller
+            {
+                SellerId = user.SellerId.Value,
+                Status = ECommerceWarehouse.Domain.Enums.SellerStatus.Approved
+            });
         }
     }
 
@@ -153,6 +181,7 @@ public class ReturnServiceTests
             returnRepo,
             refundRepo,
             ledger,
+            new StubApprovedSellerResolver(user),
             new StubUnitOfWork(),
             user,
             new ReturnQueryValidator(),

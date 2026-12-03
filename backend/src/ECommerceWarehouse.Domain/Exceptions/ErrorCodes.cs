@@ -18,6 +18,12 @@ public static class ErrorCodes
     public const string UsernameAlreadyExists = "USERNAME_ALREADY_EXISTS";
     public const string AccountLocked = "ACCOUNT_LOCKED";
     public const string InvalidRefreshToken = "INVALID_REFRESH_TOKEN";
+    public const string OtpInvalid = "OTP_INVALID";
+    public const string OtpExpired = "OTP_EXPIRED";
+    public const string OtpTooManyAttempts = "OTP_TOO_MANY_ATTEMPTS";
+    public const string OtpResendTooSoon = "OTP_RESEND_TOO_SOON";
+    public const string WrongCurrentPassword = "WRONG_CURRENT_PASSWORD";
+    public const string GoogleTokenInvalid = "GOOGLE_TOKEN_INVALID";
 
     // 3. Nghiệp vụ lõi
     public const string InsufficientStock = "INSUFFICIENT_STOCK";
@@ -43,5 +49,11 @@ public static class ErrorCodes
     public const string AdminCannotLockSelf = "ADMIN_CANNOT_LOCK_SELF";
     public const string AdminCannotRevokeOwnAdminRole = "ADMIN_CANNOT_REVOKE_OWN_ADMIN_ROLE";
     public const string InvalidRole = "INVALID_ROLE";
+
+    // 6. Dịch vụ AI
+    public const string AiRateLimited = "AI_RATE_LIMITED";
+    public const string AiServiceUnavailable = "AI_SERVICE_UNAVAILABLE";
+    public const string AiInvalidResponse = "AI_INVALID_RESPONSE";
+    public const string AiFeatureDisabled = "AI_FEATURE_DISABLED";
 }
 

@@ -114,6 +114,10 @@ public class SellerOrderServiceTests
             => Task.FromResult(SellerOrders.FirstOrDefault(x => x.SellerOrderId == sellerOrderId));
 
         public Task<List<Order>> GetExpiredPendingOrdersAsync(DateTime utcNow, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OrderStatusCountsDto> GetCustomerOrderStatusCountsAsync(long customerId, CancellationToken cancellationToken = default) => Task.FromResult(new OrderStatusCountsDto());
+        public Task<SellerOrderStatusCountsDto> GetSellerOrderStatusCountsAsync(long sellerId, CancellationToken cancellationToken = default) => Task.FromResult(new SellerOrderStatusCountsDto());
+        public Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) => Task.FromResult<List<SellerOrder>>([]);
+        public Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult<List<InventoryIssue>>([]);
     }
 
     private sealed class StubIssueRepo : IInventoryIssueRepository
@@ -121,9 +125,12 @@ public class SellerOrderServiceTests
         public List<InventoryIssue> Issues { get; } = [];
         public Task<PagedResult<IssueDto>> GetPagedAsync(IssueQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<InventoryIssue?> GetByIdWithDetailsAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<InventoryIssue?> GetByIdWithDetailsForUpdateAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<IssueDto?> GetDtoByIdAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> ExistsForSellerOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default)
             => Task.FromResult(Issues.Any(i => i.SellerOrderId == sellerOrderId));
+        public Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default)
+            => Task.FromResult(Issues.Where(i => i.SellerOrderId.HasValue && sellerOrderIds.Contains(i.SellerOrderId.Value)).ToList());
         public Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default)
         {
             issue.IssueId = Issues.Count + 1;
@@ -137,10 +144,15 @@ public class SellerOrderServiceTests
         public List<Refund> Refunds { get; } = [];
         public Task<PagedResult<RefundDto>> GetPagedAsync(RefundQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Refund?> GetByIdWithDetailsAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Refund?> GetByIdWithDetailsForUpdateAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<RefundDto?> GetDtoByIdAsync(long refundId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Payment?> GetPaymentForUpdateAsync(long paymentId, CancellationToken cancellationToken = default) => Task.FromResult<Payment?>(null);
         public Task<decimal> GetTotalNonRejectedRefundsForPaymentAsync(long paymentId, CancellationToken cancellationToken = default)
             => Task.FromResult(Refunds.Where(r => r.PaymentId == paymentId && r.RefundStatus != RefundStatuses.Rejected).Sum(r => r.Amount));
+        public Task<decimal> GetTotalCompletedRefundsForPaymentAsync(long paymentId, long? excludeRefundId = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(Refunds.Where(r => r.PaymentId == paymentId && r.RefundStatus == RefundStatuses.Completed && (!excludeRefundId.HasValue || r.RefundId != excludeRefundId.Value)).Sum(r => r.Amount));
+        public Task<bool> IsSellerOrderFullyReturnedAsync(long sellerOrderId, long completingReturnRequestId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
         public Task<bool> ExistsForReturnRequestAsync(long returnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task AddAsync(Refund refund, CancellationToken cancellationToken = default)
         {
@@ -152,6 +164,23 @@ public class SellerOrderServiceTests
 
     private static (SellerOrderService Service, StubOrderRepo Repo, SpyInventoryLedger Ledger, StubCurrentUser CurrentUser, StubIssueRepo IssueRepo) CreateSut()
         => CreateSutWithRefunds() is var t ? (t.Service, t.Repo, t.Ledger, t.CurrentUser, t.IssueRepo) : default;
+
+    private sealed class StubApprovedSellerResolver(StubCurrentUser currentUser) : IApprovedSellerResolver
+    {
+        public Task<ECommerceWarehouse.Domain.Entities.Seller.Seller> RequireApprovedSellerAsync(CancellationToken cancellationToken = default)
+        {
+            if (!currentUser.SellerId.HasValue)
+            {
+                throw BusinessException.SellerNotApproved("Tài khoản hiện tại chưa có hồ sơ Seller.");
+            }
+            return Task.FromResult(new ECommerceWarehouse.Domain.Entities.Seller.Seller
+            {
+                SellerId = currentUser.SellerId.Value,
+                UserId = currentUser.UserId ?? 1,
+                Status = ECommerceWarehouse.Domain.Enums.SellerStatus.Approved
+            });
+        }
+    }
 
     private static (SellerOrderService Service, StubOrderRepo Repo, SpyInventoryLedger Ledger, StubCurrentUser CurrentUser, StubIssueRepo IssueRepo, InMemoryRefundRepo RefundRepo) CreateSutWithRefunds()
     {
@@ -166,6 +195,7 @@ public class SellerOrderServiceTests
             refundRepo,
             issueRepo,
             ledger,
+            new StubApprovedSellerResolver(currentUser),
             new StubUnitOfWork(),
             currentUser,
             new SellerOrderQueryValidator(),
@@ -178,7 +208,13 @@ public class SellerOrderServiceTests
     public async Task ConfirmSellerOrderAsync_PendingOrder_ConfirmsAndUpdatesParentToProcessing()
     {
         var (service, repo, _, _, issueRepo) = CreateSut();
-        var order = new Order { OrderId = 1, OrderCode = "ORD-1", OrderStatus = OrderStatuses.Confirmed };
+        var order = new Order
+        {
+            OrderId = 1,
+            OrderCode = "ORD-1",
+            OrderStatus = OrderStatuses.Confirmed,
+            Payments = [new Payment { PaymentId = 1, OrderId = 1, PaymentMethod = PaymentMethods.COD, PaymentStatus = PaymentStatuses.Pending, Amount = 200_000m }]
+        };
         var so = new SellerOrder
         {
             SellerOrderId = 1,
@@ -200,6 +236,116 @@ public class SellerOrderServiceTests
         var createdIssue = Assert.Single(issueRepo.Issues);
         Assert.Equal(IssueStatuses.Draft, createdIssue.Status);
         Assert.Equal(99, createdIssue.Details.Single().ReservationId);
+    }
+
+    [Fact]
+    public async Task ConfirmSellerOrderAsync_UnpaidOnlineOrder_ThrowsInvalidStatusTransitionAndDoesNotCreateIssue()
+    {
+        var (service, repo, _, _, issueRepo) = CreateSut();
+        var order = new Order
+        {
+            OrderId = 10,
+            OrderCode = "ORD-UNPAID-10",
+            OrderStatus = OrderStatuses.PendingPayment,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(25),
+            Payments = [new Payment { PaymentId = 10, OrderId = 10, PaymentMethod = PaymentMethods.BankTransfer, PaymentStatus = PaymentStatuses.Pending, Amount = 150_000m }]
+        };
+        var so = new SellerOrder
+        {
+            SellerOrderId = 10,
+            OrderId = 10,
+            SellerId = 10,
+            WarehouseId = 1,
+            Status = SellerOrderStatuses.Pending,
+            Order = order,
+            Items = [new OrderItem { OrderItemId = 100, SellerOrderId = 10, VariantId = 101, Quantity = 1 }]
+        };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+        repo.Reservations.Add(new StockReservation { ReservationId = 100, OrderItemId = 100, WarehouseId = 1, LocationId = 3, VariantId = 101, Quantity = 1, Status = ReservationStatuses.Active });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ConfirmSellerOrderAsync(10));
+
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
+        Assert.Equal(SellerOrderStatuses.Pending, so.Status);
+        Assert.Equal(OrderStatuses.PendingPayment, order.OrderStatus);
+        Assert.Empty(issueRepo.Issues);
+    }
+
+    [Fact]
+    public async Task ConfirmSellerOrderAsync_ExpiredPendingPaymentOrder_ThrowsOrderExpired()
+    {
+        var (service, repo, _, _, issueRepo) = CreateSut();
+        var order = new Order
+        {
+            OrderId = 11,
+            OrderCode = "ORD-EXPIRED-11",
+            OrderStatus = OrderStatuses.PendingPayment,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(-5),
+            Payments = [new Payment { PaymentId = 11, OrderId = 11, PaymentMethod = PaymentMethods.EWallet, PaymentStatus = PaymentStatuses.Pending, Amount = 150_000m }]
+        };
+        var so = new SellerOrder { SellerOrderId = 11, OrderId = 11, SellerId = 10, WarehouseId = 1, Status = SellerOrderStatuses.Pending, Order = order };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ConfirmSellerOrderAsync(11));
+
+        Assert.Equal(ErrorCodes.OrderExpired, ex.Code);
+        Assert.Equal(SellerOrderStatuses.Pending, so.Status);
+        Assert.Empty(issueRepo.Issues);
+    }
+
+    [Fact]
+    public async Task ConfirmSellerOrderAsync_ConfirmedOrderWithoutValidPayment_ThrowsInvalidStatusTransition()
+    {
+        var (service, repo, _, _, issueRepo) = CreateSut();
+        var order = new Order
+        {
+            OrderId = 12,
+            OrderCode = "ORD-NOPAY-12",
+            OrderStatus = OrderStatuses.Confirmed,
+            Payments = [new Payment { PaymentId = 12, OrderId = 12, PaymentMethod = PaymentMethods.BankTransfer, PaymentStatus = PaymentStatuses.Pending, Amount = 150_000m }]
+        };
+        var so = new SellerOrder { SellerOrderId = 12, OrderId = 12, SellerId = 10, WarehouseId = 1, Status = SellerOrderStatuses.Pending, Order = order };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ConfirmSellerOrderAsync(12));
+
+        Assert.Equal(ErrorCodes.InvalidStatusTransition, ex.Code);
+        Assert.Empty(issueRepo.Issues);
+    }
+
+    [Fact]
+    public async Task ConfirmSellerOrderAsync_PaidOnlineOrder_ConfirmsSuccessfully()
+    {
+        var (service, repo, _, _, issueRepo) = CreateSut();
+        var order = new Order
+        {
+            OrderId = 13,
+            OrderCode = "ORD-PAID-ONLINE-13",
+            OrderStatus = OrderStatuses.Confirmed,
+            Payments = [new Payment { PaymentId = 13, OrderId = 13, PaymentMethod = PaymentMethods.BankTransfer, PaymentStatus = PaymentStatuses.Paid, Amount = 150_000m }]
+        };
+        var so = new SellerOrder
+        {
+            SellerOrderId = 13,
+            OrderId = 13,
+            SellerId = 10,
+            WarehouseId = 1,
+            Status = SellerOrderStatuses.Pending,
+            Order = order,
+            Items = [new OrderItem { OrderItemId = 130, SellerOrderId = 13, VariantId = 101, Quantity = 1 }]
+        };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+        repo.Reservations.Add(new StockReservation { ReservationId = 130, OrderItemId = 130, WarehouseId = 1, LocationId = 3, VariantId = 101, Quantity = 1, Status = ReservationStatuses.Active });
+
+        var result = await service.ConfirmSellerOrderAsync(13);
+
+        Assert.Equal(SellerOrderStatuses.Confirmed, result.Status);
+        Assert.Equal(OrderStatuses.Processing, order.OrderStatus);
+        Assert.Single(issueRepo.Issues);
     }
 
     [Fact]
@@ -264,7 +410,7 @@ public class SellerOrderServiceTests
             OrderId = 2,
             OrderCode = "ORD-PAID-2",
             OrderStatus = OrderStatuses.Confirmed,
-            Payments = [new Payment { PaymentId = 88, OrderId = 2, Amount = 500_000m, PaymentStatus = PaymentStatuses.Paid }]
+            Payments = [new Payment { PaymentId = 88, OrderId = 2, PaymentMethod = PaymentMethods.BankTransfer, Amount = 500_000m, PaymentStatus = PaymentStatuses.Paid }]
         };
         var so = new SellerOrder
         {
@@ -284,5 +430,75 @@ public class SellerOrderServiceTests
         Assert.Equal(300_000m, refundRepo.Refunds[0].Amount);
         Assert.Equal(RefundStatuses.Pending, refundRepo.Refunds[0].RefundStatus);
         Assert.Equal(88, refundRepo.Refunds[0].PaymentId);
+    }
+
+    [Fact]
+    public async Task CancelSellerOrderAsync_CodOrder_DoesNotCreateRefund()
+    {
+        var (service, repo, _, _, _, refundRepo) = CreateSutWithRefunds();
+        var order = new Order
+        {
+            OrderId = 3,
+            OrderCode = "ORD-COD-3",
+            OrderStatus = OrderStatuses.Confirmed,
+            Payments = [new Payment { PaymentId = 89, OrderId = 3, PaymentMethod = PaymentMethods.COD, Amount = 300_000m, PaymentStatus = PaymentStatuses.Paid }]
+        };
+        var so = new SellerOrder
+        {
+            SellerOrderId = 3,
+            OrderId = 3,
+            SellerId = 10,
+            Subtotal = 300_000m,
+            Status = SellerOrderStatuses.Pending,
+            Order = order
+        };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+
+        await service.CancelSellerOrderAsync(3, new CancelSellerOrderRequestDto { Reason = "Hết hàng COD" });
+
+        Assert.Equal(SellerOrderStatuses.Cancelled, so.Status);
+        Assert.Empty(refundRepo.Refunds);
+    }
+
+    [Fact]
+    public async Task CancelSellerOrderAsync_CancelsLinkedActiveInventoryIssues()
+    {
+        var (service, repo, _, _, issueRepo) = CreateSut();
+        var order = new Order
+        {
+            OrderId = 4,
+            OrderCode = "ORD-C06-4",
+            OrderStatus = OrderStatuses.Confirmed,
+            Payments = [new Payment { PaymentId = 90, OrderId = 4, PaymentMethod = PaymentMethods.COD, Amount = 300_000m, PaymentStatus = PaymentStatuses.Pending }]
+        };
+        var so = new SellerOrder
+        {
+            SellerOrderId = 4,
+            OrderId = 4,
+            SellerId = 10,
+            Subtotal = 300_000m,
+            Status = SellerOrderStatuses.Preparing,
+            Order = order
+        };
+        order.SellerOrders.Add(so);
+        repo.SellerOrders.Add(so);
+
+        var issue = new InventoryIssue
+        {
+            IssueId = 44,
+            WarehouseId = 1,
+            SellerOrderId = 4,
+            IssueCode = "PX-C06-44",
+            IssueType = IssueTypes.OrderFulfillment,
+            Status = IssueStatuses.Picking,
+            CreatedBy = 10
+        };
+        issueRepo.Issues.Add(issue);
+
+        await service.CancelSellerOrderAsync(4, new CancelSellerOrderRequestDto { Reason = "Shop hết hàng sau khi soạn" });
+
+        Assert.Equal(SellerOrderStatuses.Cancelled, so.Status);
+        Assert.Equal(IssueStatuses.Cancelled, issue.Status);
     }
 }

@@ -226,6 +226,12 @@ export const SellerProfilePage: React.FC = () => {
                 Tỷ lệ hoa hồng sàn (<strong>{profile.commissionRate}%</strong>) do Quản trị viên cấu hình khi xét duyệt hoặc điều chỉnh hợp đồng.
               </div>
 
+              {profile.status !== "Approved" && (
+                <div className="ew-notice ew-notice--warning">
+                  Hồ sơ người bán hiện đang ở trạng thái <strong>{profile.status}</strong>. Chỉ người bán đã được duyệt (<code>Approved</code>) mới có thể cập nhật hồ sơ.
+                </div>
+              )}
+
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
                 {isDirty && (
                   <Button
@@ -246,7 +252,7 @@ export const SellerProfilePage: React.FC = () => {
                   type="submit"
                   variant="primary"
                   loading={updateMutation.isPending}
-                  disabled={!isDirty}
+                  disabled={!isDirty || profile.status !== "Approved"}
                 >
                   Lưu thay đổi hồ sơ
                 </Button>

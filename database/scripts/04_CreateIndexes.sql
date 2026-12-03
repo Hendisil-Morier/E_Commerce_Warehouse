@@ -156,6 +156,10 @@ CREATE INDEX IX_Transfers_Destination_Status
 CREATE INDEX IX_Shipments_SellerOrder_Status
     ON Shipments (SellerOrderId, ShippingStatus);
 
+-- Nhật ký hành trình của một vận đơn, mới nhất trước.
+CREATE INDEX IX_TrackingEvents_Shipment_Time
+    ON ShipmentTrackingEvents (ShipmentId, EventTime DESC);
+
 -- Hàng đợi xử lý trả hàng theo trạng thái.
 CREATE INDEX IX_ReturnRequests_Status_Created
     ON ReturnRequests (Status, CreatedAt);
@@ -168,6 +172,14 @@ CREATE INDEX IX_ReturnRequests_Customer_Created
 CREATE INDEX IX_RefreshTokens_User_Expires
     ON RefreshTokens (UserId, ExpiresAt);
 
+-- Tra cứu OTP mới nhất theo email.
+CREATE INDEX IX_PasswordResetOtps_Email_Created
+    ON PasswordResetOtps (Email, CreatedAt);
+
+-- Tra cứu OTP xác thực đăng ký theo email.
+CREATE INDEX IX_EmailVerificationOtps_Email_Created
+    ON EmailVerificationOtps (Email, CreatedAt);
+
 -- Seller duyệt/ngừng: lọc hồ sơ seller theo trạng thái.
 CREATE INDEX IX_Sellers_Status
     ON Sellers (Status);
@@ -178,3 +190,11 @@ CREATE INDEX IX_SellerSettlements_Seller_Status_Created
 
 CREATE INDEX IX_SellerSettlementItems_Settlement
     ON SellerSettlementItems (SettlementId);
+
+-- Thông báo người dùng: lọc chưa đọc và sắp xếp mới nhất trước.
+CREATE INDEX IX_Notifications_UserId_IsRead_CreatedAt
+    ON Notifications (UserId, IsRead, CreatedAt DESC);
+
+-- Tìm kiếm đơn hàng theo tên sản phẩm trong OrderItems.
+CREATE INDEX IX_OrderItems_ProductNameSnapshot
+    ON OrderItems (ProductNameSnapshot);

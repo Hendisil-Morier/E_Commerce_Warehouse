@@ -135,6 +135,7 @@ export interface ShipmentRecordDto {
   trackingNumber: string;
   shippingStatus: ShippingStatus;
   codAmount: number;
+  deliveryAttempts?: number;
   recipientName: string;
   destinationProvince: string;
   failedReason: string | null;

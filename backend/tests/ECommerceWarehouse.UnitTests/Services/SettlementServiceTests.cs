@@ -104,10 +104,11 @@ public class SettlementServiceTests
             new EligibleSettlementOrderData { SellerOrderId = 102, OrderCode = "ORD-102", Subtotal = 500_000m, NonRejectedRefundAmount = 100_000m }
         ]);
 
+        var currentUser = new StubCurrentUser { UserId = 1 };
         var service = new SettlementService(
             repo,
             new StubUnitOfWork(),
-            new StubCurrentUser(),
+            currentUser,
             new GenerateSettlementRequestValidator(),
             new MarkSettlementPaidRequestValidator(),
             new UpdateSellerCommissionRequestValidator());
@@ -126,6 +127,7 @@ public class SettlementServiceTests
         Assert.Equal(140_000m, generated.CommissionAmount); // 10% of (1,500,000 - 100,000)
         Assert.Equal(1_260_000m, generated.NetPayoutAmount);
 
+        currentUser.UserId = 2;
         var approved = await service.ApproveSettlementAsync(generated.SettlementId);
         Assert.Equal(SettlementStatuses.Approved, approved.Status);
 
@@ -135,6 +137,41 @@ public class SettlementServiceTests
         });
         Assert.Equal(SettlementStatuses.Paid, paid.Status);
         Assert.Equal("VCB-999888", paid.PaymentReference);
+    }
+
+    [Fact]
+    public async Task ApproveSettlementAsync_ThrowsSelfApprovalNotAllowed_WhenCreatorApprovesOwnSettlement()
+    {
+        var repo = new InMemorySettlementRepo();
+        repo.Sellers.Add(new Seller { SellerId = 10, BusinessName = "Shop A", CommissionRate = 10m });
+        repo.EligibleOrders.Add(new EligibleSettlementOrderData
+        {
+            SellerOrderId = 101,
+            OrderCode = "ORD-101",
+            Subtotal = 1_000_000m,
+            NonRejectedRefundAmount = 0m
+        });
+
+        var currentUser = new StubCurrentUser { UserId = 1 };
+        var service = new SettlementService(
+            repo,
+            new StubUnitOfWork(),
+            currentUser,
+            new GenerateSettlementRequestValidator(),
+            new MarkSettlementPaidRequestValidator(),
+            new UpdateSellerCommissionRequestValidator());
+
+        var generated = await service.GenerateSettlementAsync(new GenerateSettlementRequestDto
+        {
+            SellerId = 10,
+            PeriodStart = DateTime.UtcNow.AddDays(-7),
+            PeriodEnd = DateTime.UtcNow
+        });
+
+        var ex = await Assert.ThrowsAsync<BusinessException>(() => service.ApproveSettlementAsync(generated.SettlementId));
+        Assert.Equal(ErrorCodes.SelfApprovalNotAllowed, ex.Code);
+        Assert.Equal(409, ex.HttpStatus);
+        Assert.Equal(SettlementStatuses.Pending, repo.Settlements[0].Status);
     }
 
     [Fact]

@@ -36,4 +36,23 @@ public class PaymentsController : ControllerBase
         var result = await _orderService.CreateCodPaymentAsync(orderId, request, cancellationToken);
         return Created($"/api/v1/orders/{orderId}/payments/{result.PaymentId}", result);
     }
+
+    /// <summary>
+    /// Callback thanh toán trực tuyến sandbox idempotent (chốt Paid & xác nhận đơn hàng, yêu cầu Customer chủ đơn hoặc Admin)
+    /// </summary>
+    [HttpPost("/api/v1/payments/callback/{provider}")]
+    [Authorize(Roles = $"{RoleNames.Customer},{RoleNames.Admin}")]
+    [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PaymentDto>> ProcessPaymentCallback(
+        string provider,
+        [FromBody] PaymentCallbackRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _orderService.ProcessPaymentCallbackAsync(provider, request, cancellationToken);
+        return Ok(result);
+    }
 }
