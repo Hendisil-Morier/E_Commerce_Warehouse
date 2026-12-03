@@ -11,11 +11,12 @@ public static class DataSeeder
     public static async Task SeedAsync(IServiceProvider serviceProvider)
     {
         using var scope = serviceProvider.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var logger = scope.ServiceProvider.GetService<ILogger<ApplicationDbContext>>();
+        var logger = scope.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger("DataSeeder");
 
         try
         {
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
             if (!await context.Database.CanConnectAsync())
             {
                 logger?.LogWarning("[DataSeeder] Không thể kết nối đến MySQL. Bỏ qua bước seed dữ liệu.");
