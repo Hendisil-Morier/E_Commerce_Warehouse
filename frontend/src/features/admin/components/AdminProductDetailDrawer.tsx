@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Image as ImageIcon, Store, X } from "lucide-react";
+import { Check, EyeOff, Image as ImageIcon, Store, X } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -13,6 +13,7 @@ import { formatCurrency, formatDate, resolveAssetUrl } from "@/utils/formatters"
 export interface AdminProductDetailDrawerProps {
   productId: number | null;
   isActionPending: boolean;
+  disableEscape?: boolean;
   onClose: () => void;
   onRequestAction: (
     detail: AdminProductDetailDto,
@@ -23,31 +24,34 @@ export interface AdminProductDetailDrawerProps {
 export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> = ({
   productId,
   isActionPending,
+  disableEscape = false,
   onClose,
   onRequestAction,
 }) => {
   const detailQuery = useAdminProductDetailQuery(productId);
-  const [selectedImageUrl, setSelectedImageUrl] = useState<string>("");
+  const [selectedImage, setSelectedImage] = useState<{
+    productId: number;
+    url: string;
+  } | null>(null);
 
   const detail = detailQuery.data;
+  const primaryImageUrl =
+    detail?.images.find((img) => img.isPrimary)?.imageUrl ??
+    detail?.images[0]?.imageUrl ??
+    "";
+  const selectedImageUrl =
+    detail && selectedImage?.productId === detail.productId
+      ? selectedImage.url
+      : primaryImageUrl;
 
   useEffect(() => {
-    if (!detail) {
-      setSelectedImageUrl("");
-      return;
-    }
-    const primary = detail.images.find((img) => img.isPrimary) ?? detail.images[0];
-    setSelectedImageUrl(primary?.imageUrl ?? "");
-  }, [detail]);
-
-  useEffect(() => {
-    if (productId === null) return;
+    if (productId === null || disableEscape) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleEsc);
     return () => window.removeEventListener("keydown", handleEsc);
-  }, [onClose, productId]);
+  }, [disableEscape, onClose, productId]);
 
   if (productId === null) return null;
 
@@ -103,11 +107,17 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
             />
           ) : detail ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-              {detail.productStatus === "Rejected" && detail.rejectReason && (
-                <div className="ew-banner ew-banner--danger" role="alert">
-                  <strong>Lý do từ chối:</strong> {detail.rejectReason}
-                </div>
-              )}
+              {(detail.productStatus === "Rejected" || detail.productStatus === "Inactive") &&
+                detail.rejectReason && (
+                  <div className="ew-banner ew-banner--danger" role="alert">
+                    <strong>
+                      {detail.productStatus === "Inactive"
+                        ? "Lý do ẩn vi phạm:"
+                        : "Lý do từ chối:"}
+                    </strong>{" "}
+                    {detail.rejectReason}
+                  </div>
+                )}
 
               <div className="ew-preview-gallery">
                 <div className="ew-preview-gallery__main">
@@ -129,7 +139,9 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
                         <button
                           key={img.imageId}
                           type="button"
-                          onClick={() => setSelectedImageUrl(img.imageUrl)}
+                          onClick={() =>
+                            setSelectedImage({ productId: detail.productId, url: img.imageUrl })
+                          }
                           className={`ew-preview-thumb ${
                             isSelected ? "ew-preview-thumb--active" : ""
                           }`}
@@ -244,6 +256,19 @@ export const AdminProductDetailDrawer: React.FC<AdminProductDetailDrawerProps> =
               onClick={() => onRequestAction(detail, "approve")}
             >
               Duyệt hiển thị sàn
+            </Button>
+          </footer>
+        )}
+
+        {detail?.productStatus === "Active" && (
+          <footer className="ew-drawer__footer">
+            <Button
+              variant="danger"
+              leftIcon={<EyeOff size={16} />}
+              disabled={isActionPending}
+              onClick={() => onRequestAction(detail, "hide")}
+            >
+              Ẩn sản phẩm vi phạm
             </Button>
           </footer>
         )}

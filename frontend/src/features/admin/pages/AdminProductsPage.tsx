@@ -14,6 +14,7 @@ import type { ProductModerationTarget } from "@/features/admin/components/Produc
 import {
   useAdminProductsQuery,
   useApproveAdminProductMutation,
+  useHideAdminProductMutation,
   useRejectAdminProductMutation,
 } from "@/features/admin/hooks/useAdminProducts";
 import { useCategoriesQuery } from "@/features/seller/hooks/useSellerCatalog";
@@ -41,6 +42,12 @@ const SORT_OPTIONS = [
   { value: "name_desc", label: "Tên Z → A" },
 ];
 
+const DEFAULT_ADMIN_PRODUCT_FILTERS = {
+  status: "PendingReview",
+  categoryId: "",
+  q: "",
+};
+
 export const AdminProductsPage: React.FC = () => {
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [moderationTarget, setModerationTarget] =
@@ -57,7 +64,7 @@ export const AdminProductsPage: React.FC = () => {
     setSort,
     resetFilters,
   } = useUrlFilters({
-    defaults: { status: "PendingReview", categoryId: "", q: "" },
+    defaults: DEFAULT_ADMIN_PRODUCT_FILTERS,
     defaultPageSize: 10,
     defaultSort: "updated",
   });
@@ -76,7 +83,9 @@ export const AdminProductsPage: React.FC = () => {
 
   const approveMutation = useApproveAdminProductMutation();
   const rejectMutation = useRejectAdminProductMutation();
-  const isModerating = approveMutation.isPending || rejectMutation.isPending;
+  const hideMutation = useHideAdminProductMutation();
+  const isModerating =
+    approveMutation.isPending || rejectMutation.isPending || hideMutation.isPending;
 
   const categoryOptions = useMemo(
     () => [
@@ -115,6 +124,11 @@ export const AdminProductsPage: React.FC = () => {
 
     if (moderationTarget.action === "approve") {
       await approveMutation.mutateAsync(moderationTarget.productId);
+    } else if (moderationTarget.action === "hide") {
+      await hideMutation.mutateAsync({
+        productId: moderationTarget.productId,
+        reason: reason?.trim() ?? "",
+      });
     } else {
       await rejectMutation.mutateAsync({
         productId: moderationTarget.productId,
@@ -219,6 +233,7 @@ export const AdminProductsPage: React.FC = () => {
       <AdminProductDetailDrawer
         productId={selectedProductId}
         isActionPending={isModerating}
+        disableEscape={Boolean(moderationTarget)}
         onClose={() => setSelectedProductId(null)}
         onRequestAction={openModerationFromDrawer}
       />

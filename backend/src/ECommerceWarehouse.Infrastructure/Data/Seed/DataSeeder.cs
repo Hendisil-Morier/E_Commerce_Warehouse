@@ -1,9 +1,6 @@
+using ECommerceWarehouse.Domain.Entities.Catalog;
 using ECommerceWarehouse.Domain.Entities.Identity;
-using ECommerceWarehouse.Domain.Entities.Seller;
-using ECommerceWarehouse.Domain.Enums;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -15,7 +12,6 @@ public static class DataSeeder
     {
         using var scope = serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var configuration = scope.ServiceProvider.GetService<IConfiguration>();
         var logger = scope.ServiceProvider.GetService<ILogger<ApplicationDbContext>>();
 
         try
@@ -43,99 +39,21 @@ public static class DataSeeder
                 await context.SaveChangesAsync();
             }
 
-            // 2. Lấy mật khẩu seed mẫu từ cấu hình dev (không ghi cứng mật khẩu thật trong code)
-            var seedPassword = configuration?["SeedSettings:DefaultPassword"];
-            if (string.IsNullOrWhiteSpace(seedPassword))
+            // 2. Seed Danh mục gốc nếu chưa có
+            if (!await context.Categories.AnyAsync())
             {
-                var env = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
-                if (!string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase))
+                var defaultCategories = new List<Category>
                 {
-                    logger?.LogInformation("[DataSeeder] Bỏ qua seed tài khoản mẫu ngoài môi trường Development.");
-                    return;
-                }
+                    new() { CategoryName = "Điện thoại & Phụ kiện", Description = "Điện thoại, ốp lưng, sạc, tai nghe", IsActive = true },
+                    new() { CategoryName = "Máy tính & Laptop", Description = "Laptop, linh kiện, phụ kiện máy tính", IsActive = true },
+                    new() { CategoryName = "Thời trang", Description = "Quần áo, giày dép, phụ kiện", IsActive = true },
+                    new() { CategoryName = "Nhà cửa & Đời sống", Description = "Đồ gia dụng, nội thất, dụng cụ", IsActive = true },
+                    new() { CategoryName = "Sức khỏe & Làm đẹp", Description = "Mỹ phẩm, chăm sóc cá nhân", IsActive = true },
+                    new() { CategoryName = "Thực phẩm & Đồ uống", Description = "Thực phẩm khô, đồ uống, đồ ăn vặt", IsActive = true },
+                };
 
-                // Hằng fallback chỉ dùng cho môi trường dev cục bộ khi chưa cấu hình SeedSettings
-                seedPassword = "DevSeed@123";
-            }
-
-            var allRoles = await context.Roles.ToDictionaryAsync(r => r.RoleName, r => r.RoleId);
-            var passwordHasher = new PasswordHasher<User>();
-
-            // 3. Seed 5 tài khoản mẫu cho 4 vai trò (bao gồm manager1 & manager2 cho nghiệp vụ tách quyền kho)
-            var demoUsers = new List<(string Email, string Username, string FullName, string RoleName)>
-            {
-                ("admin@gmail.com", "admin", "Quản trị viên Hệ thống", "Admin"),
-                ("manager1@gmail.com", "manager1", "Nguyễn Văn Kho 1 (Thủ kho 1)", "WarehouseManager"),
-                ("manager2@gmail.com", "manager2", "Trần Văn Kho 2 (Thủ kho 2)", "WarehouseManager"),
-                ("seller@gmail.com", "seller", "Trần Thị Shop (Người bán)", "Seller"),
-                ("customer@gmail.com", "customer", "Lê Hoàng Khách (Khách hàng)", "Customer"),
-            };
-
-            var createdCount = 0;
-            foreach (var (email, username, fullName, roleName) in demoUsers)
-            {
-                if (!await context.Users.AnyAsync(u => u.Email == email || u.Username == username))
-                {
-                    var user = new User
-                    {
-                        FullName = fullName,
-                        Email = email,
-                        Username = username,
-                        PhoneNumber = "0988123456",
-                        IsActive = true,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    user.PasswordHash = passwordHasher.HashPassword(user, seedPassword);
-
-                    await context.Users.AddAsync(user);
-                    await context.SaveChangesAsync();
-
-                    if (allRoles.TryGetValue(roleName, out var roleId))
-                    {
-                        await context.UserRoles.AddAsync(new UserRole
-                        {
-                            UserId = user.UserId,
-                            RoleId = roleId,
-                            AssignedAt = DateTime.UtcNow
-                        });
-                    }
-
-                    // Nếu là Seller thì tạo thêm bản ghi Seller & Shop mẫu
-                    if (roleName == "Seller")
-                    {
-                        var seller = new Seller
-                        {
-                            UserId = user.UserId,
-                            BusinessName = "Công ty TNHH Thiết Bị Số Modu+",
-                            TaxCode = "0109988776",
-                            Description = "Chuyên phân phối thiết bị công nghệ & gia dụng cao cấp.",
-                            Status = SellerStatus.Approved,
-                            ApprovedAt = DateTime.UtcNow,
-                            CommissionRate = 5.00m,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                        await context.Sellers.AddAsync(seller);
-                        await context.SaveChangesAsync();
-
-                        var shop = new Shop
-                        {
-                            SellerId = seller.SellerId,
-                            ShopName = "Modu Official Flagship Store",
-                            Description = "Gian hàng chính hãng thiết bị công nghệ và đời sống",
-                            IsActive = true,
-                            CreatedAt = DateTime.UtcNow
-                        };
-                        await context.Shops.AddAsync(shop);
-                    }
-
-                    await context.SaveChangesAsync();
-                    createdCount++;
-                }
-            }
-
-            if (createdCount > 0)
-            {
-                logger?.LogInformation("[DataSeeder] Đã nạp {Count} tài khoản mẫu mới vào CSDL.", createdCount);
+                await context.Categories.AddRangeAsync(defaultCategories);
+                await context.SaveChangesAsync();
             }
         }
         catch (Exception ex)

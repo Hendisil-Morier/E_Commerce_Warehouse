@@ -4,7 +4,11 @@ import { useToast } from "@/hooks/useToast";
 import { authService } from "@/services/authService";
 import { sellerService } from "@/services/seller.service";
 import { useAuthStore } from "@/stores/authStore";
-import type { RegisterSellerRequest, SellerStatus } from "@/types/seller";
+import type {
+  RegisterSellerRequest,
+  SellerStatus,
+  UpdateSellerProfileRequest,
+} from "@/types/seller";
 import { getErrorCode, getErrorMessage, isHttpStatus } from "@/utils/errorHandler";
 import { ROLES, hasRole } from "@/utils/roleUtils";
 
@@ -52,6 +56,25 @@ export function useRegisterSellerMutation() {
       if (getErrorCode(error) === "SELLER_ALREADY_EXISTS") {
         void queryClient.invalidateQueries({ queryKey: sellerKeys.me(userId) });
       }
+      toast.error(getErrorMessage(error));
+    },
+  });
+}
+
+export function useUpdateMySellerMutation() {
+  const queryClient = useQueryClient();
+  const userId = useAuthStore((state) => state.user?.userId);
+  const toast = useToast();
+
+  return useMutation({
+    mutationFn: (payload: UpdateSellerProfileRequest) =>
+      sellerService.updateMySeller(payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(sellerKeys.me(userId), updated);
+      void queryClient.invalidateQueries({ queryKey: sellerKeys.all });
+      toast.success("Đã cập nhật hồ sơ người bán thành công.");
+    },
+    onError: (error: unknown) => {
       toast.error(getErrorMessage(error));
     },
   });

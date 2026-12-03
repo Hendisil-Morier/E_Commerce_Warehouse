@@ -63,3 +63,23 @@ export function useRejectAdminProductMutation() {
   });
 }
 
+export function useHideAdminProductMutation() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  return useMutation({
+    mutationFn: ({ productId, reason }: { productId: number; reason: string }) =>
+      catalogService.hideAdminProduct(productId, { reason }),
+    onSuccess: (product) => {
+      toast.success(`Đã ẩn sản phẩm vi phạm "${product.productName}".`);
+      void queryClient.invalidateQueries({ queryKey: ADMIN_PRODUCTS_QUERY_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: adminProductDetailKey(product.productId),
+      });
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error));
+    },
+  });
+}
+

@@ -20,6 +20,25 @@ public static class DependencyInjection
         services.AddScoped<ISellerProductService, SellerProductService>();
         services.AddScoped<IAdminProductService, AdminProductService>();
         services.AddScoped<ICatalogProductService, CatalogProductService>();
+        services.AddScoped<ICartService, CartService>();
+        services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IUserAddressService, UserAddressService>();
+        services.AddScoped<IAdminUserService, AdminUserService>();
+        services.AddScoped<IInventoryLedgerService, InventoryLedgerService>();
+        services.AddScoped<IWarehouseService, WarehouseService>();
+        services.AddScoped<IReceiptService, ReceiptService>();
+        services.AddScoped<IOrderService, OrderService>();
+        services.AddScoped<ISellerOrderService, SellerOrderService>();
+        services.AddScoped<IIssueService, IssueService>();
+        services.AddScoped<IShipmentService, ShipmentService>();
+        services.AddScoped<IReturnService, ReturnService>();
+        services.AddScoped<IRefundService, RefundService>();
+        services.AddScoped<IStockCountService, StockCountService>();
+        services.AddScoped<IStockTransferService, StockTransferService>();
+        services.AddScoped<IDashboardService, DashboardService>();
+        services.AddScoped<IReviewService, ReviewService>();
+        services.AddScoped<IWishlistService, WishlistService>();
+        services.AddScoped<ISettlementService, SettlementService>();
         return services;
     }
 }

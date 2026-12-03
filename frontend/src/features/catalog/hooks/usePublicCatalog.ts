@@ -2,46 +2,44 @@ import { useQuery } from "@tanstack/react-query";
 import { catalogService } from "@/services/catalog.service";
 import type { PublicProductQuery } from "@/types/catalog";
 
-export const PUBLIC_PRODUCTS_QUERY_KEY = ["public", "products"] as const;
-export const publicProductDetailKey = (productId: number) =>
-  ["public", "product", productId] as const;
-export const publicShopDetailKey = (shopId: number) =>
-  ["public", "shop", shopId] as const;
+export const PUBLIC_CATALOG_QUERY_KEYS = {
+  categories: ["public", "categories"] as const,
+  products: (query: PublicProductQuery) => ["public", "products", query] as const,
+  productDetail: (productId: number) =>
+    ["public", "products", "detail", productId] as const,
+  shopDetail: (shopId: number) => ["public", "shops", "detail", shopId] as const,
+};
 
-export function usePublicProductsQuery(query?: PublicProductQuery) {
+export function usePublicCategories() {
   return useQuery({
-    queryKey: [...PUBLIC_PRODUCTS_QUERY_KEY, query],
-    queryFn: () => catalogService.getPublicProducts(query),
-  });
-}
-
-export function usePublicProductDetailQuery(productId: number | null) {
-  return useQuery({
-    queryKey: productId ? publicProductDetailKey(productId) : ["public", "product", "none"],
-    queryFn: () => catalogService.getPublicProductDetail(productId as number),
-    enabled: productId !== null && Number.isFinite(productId) && productId > 0,
-  });
-}
-
-export function usePublicShopDetailQuery(shopId: number | null) {
-  return useQuery({
-    queryKey: shopId ? publicShopDetailKey(shopId) : ["public", "shop", "none"],
-    queryFn: () => catalogService.getPublicShopById(shopId as number),
-    enabled: shopId !== null && Number.isFinite(shopId) && shopId > 0,
-  });
-}
-
-export function useCategoriesTree() {
-  return useQuery({
-    queryKey: ["public", "categories"],
+    queryKey: PUBLIC_CATALOG_QUERY_KEYS.categories,
     queryFn: () => catalogService.getCategories(),
     staleTime: 5 * 60 * 1000,
   });
 }
 
-// Backward-compatibility aliases
-export const usePublicProducts = usePublicProductsQuery;
-export const usePublicProductDetail = (productId: number) =>
-  usePublicProductDetailQuery(productId);
-export const usePublicShop = (shopId: number) =>
-  usePublicShopDetailQuery(shopId);
+export function usePublicProducts(query: PublicProductQuery) {
+  return useQuery({
+    queryKey: PUBLIC_CATALOG_QUERY_KEYS.products(query),
+    queryFn: () => catalogService.getPublicProducts(query),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function usePublicProductDetail(productId: number | null) {
+  return useQuery({
+    queryKey: PUBLIC_CATALOG_QUERY_KEYS.productDetail(productId ?? 0),
+    queryFn: () => catalogService.getPublicProductDetail(productId!),
+    enabled: productId !== null && Number.isFinite(productId) && productId > 0,
+  });
+}
+
+export function usePublicShopDetail(shopId: number | null) {
+  return useQuery({
+    queryKey: PUBLIC_CATALOG_QUERY_KEYS.shopDetail(shopId ?? 0),
+    queryFn: () => catalogService.getPublicShopDetail(shopId!),
+    enabled: shopId !== null && Number.isFinite(shopId) && shopId > 0,
+  });
+}
+
+export const useCategoriesTree = usePublicCategories;

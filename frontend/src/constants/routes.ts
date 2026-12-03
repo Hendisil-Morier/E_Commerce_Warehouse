@@ -8,7 +8,11 @@ export const ROUTES = {
   PRODUCT_DETAIL: "/products/:id",
   SHOP_DETAIL: "/shops/:id",
   CART: "/cart",
+  CHECKOUT: "/checkout",
   ORDERS: "/orders",
+  ORDER_DETAIL: "/orders/:id",
+  ACCOUNT: "/account",
+  ACCOUNT_ADDRESSES: "/account/addresses",
   BECOME_SELLER: "/become-seller",
 
   // Seller Area (/seller)
@@ -35,6 +39,7 @@ export const ROUTES = {
   WAREHOUSE_ISSUES: "/warehouse/issues",
   WAREHOUSE_ISSUE_DETAIL: "/warehouse/issues/:id",
   WAREHOUSE_ISSUE_PICK: "/warehouse/issues/:id/pick",
+  WAREHOUSE_ISSUE_PACK: "/warehouse/issues/:id/pack",
   WAREHOUSE_SHIPMENTS: "/warehouse/shipments",
   WAREHOUSE_RETURNS: "/warehouse/returns",
 

@@ -86,10 +86,37 @@ public class AdminProductService : IAdminProductService
         return product.ToAdminDetailDto();
     }
 
-    public async Task<AdminProductDetailDto> RejectAsync(
+    public Task<AdminProductDetailDto> RejectAsync(
         long productId,
         RejectProductRequestDto request,
         CancellationToken cancellationToken = default)
+        => TransitionWithReasonAsync(
+            productId,
+            ProductStatus.PendingReview,
+            ProductStatus.Rejected,
+            "từ chối",
+            request,
+            cancellationToken);
+
+    public Task<AdminProductDetailDto> HideAsync(
+        long productId,
+        RejectProductRequestDto request,
+        CancellationToken cancellationToken = default)
+        => TransitionWithReasonAsync(
+            productId,
+            ProductStatus.Active,
+            ProductStatus.Inactive,
+            "ẩn vi phạm",
+            request,
+            cancellationToken);
+
+    private async Task<AdminProductDetailDto> TransitionWithReasonAsync(
+        long productId,
+        ProductStatus expectedStatus,
+        ProductStatus targetStatus,
+        string actionLabel,
+        RejectProductRequestDto request,
+        CancellationToken cancellationToken)
     {
         await _rejectValidator.ValidateAndThrowAsync(request, cancellationToken);
 
@@ -98,13 +125,13 @@ public class AdminProductService : IAdminProductService
             asNoTracking: false,
             cancellationToken) ?? throw new NotFoundException("Product", productId);
 
-        if (product.ProductStatus != ProductStatus.PendingReview)
+        if (product.ProductStatus != expectedStatus)
         {
             throw BusinessException.InvalidStatusTransition(
-                $"Chỉ có thể từ chối sản phẩm ở trạng thái PendingReview (hiện tại: {product.ProductStatus}).");
+                $"Chỉ có thể {actionLabel} sản phẩm ở trạng thái {expectedStatus} (hiện tại: {product.ProductStatus}).");
         }
 
-        product.ProductStatus = ProductStatus.Rejected;
+        product.ProductStatus = targetStatus;
         product.RejectReason = request.Reason.Trim();
         product.UpdatedAt = DateTime.UtcNow;
 

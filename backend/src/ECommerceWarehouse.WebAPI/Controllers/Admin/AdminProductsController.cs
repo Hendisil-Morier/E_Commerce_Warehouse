@@ -86,5 +86,24 @@ public class AdminProductsController : ControllerBase
         var rejected = await _adminProductService.RejectAsync(id, request, cancellationToken);
         return Ok(rejected);
     }
+
+    /// <summary>
+    /// Ẩn sản phẩm vi phạm đang mở bán kèm lý do (Active -> Inactive)
+    /// </summary>
+    [HttpPost("{id:long}/hide")]
+    [ProducesResponseType(typeof(AdminProductDetailDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AdminProductDetailDto>> Hide(
+        long id,
+        [FromBody] RejectProductRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var hidden = await _adminProductService.HideAsync(id, request, cancellationToken);
+        return Ok(hidden);
+    }
 }
 

@@ -57,10 +57,34 @@ interface ModerationCallbacks {
 }
 
 export function useApproveSellerMutation(callbacks?: ModerationCallbacks) {
-  return useSellerModerationMutation<number>({
-    mutationFn: (sellerId) => sellerService.approveSeller(sellerId),
+  return useSellerModerationMutation<{ sellerId: number; commissionRate?: number }>({
+    mutationFn: ({ sellerId, commissionRate }) =>
+      sellerService.approveSeller(
+        sellerId,
+        commissionRate !== undefined ? { commissionRate } : undefined
+      ),
     successMessage: "Đã duyệt hồ sơ người bán thành công.",
     ...callbacks,
+  });
+}
+
+export function useUpdateSellerCommissionMutation(
+  onSuccess?: (sellerId: number, commissionRate: number) => void
+) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  return useMutation({
+    mutationFn: ({ sellerId, commissionRate }: { sellerId: number; commissionRate: number }) =>
+      sellerService.updateSellerCommission(sellerId, { commissionRate }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: adminSellerKeys.all });
+      toast.success(`Đã cập nhật tỷ lệ hoa hồng thành ${res.commissionRate}%.`);
+      onSuccess?.(res.sellerId, res.commissionRate);
+    },
+    onError: (error: unknown) => {
+      toast.error(getErrorMessage(error));
+    },
   });
 }
 
