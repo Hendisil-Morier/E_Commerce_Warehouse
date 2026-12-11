@@ -23,7 +23,13 @@ public class LocalFileStorageService : IFileStorageService
         string canonicalExtension,
         CancellationToken cancellationToken = default)
     {
-        if (!AllowedCanonicalExtensions.Contains(canonicalExtension))
+        var normalizedExtension = (canonicalExtension ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalizedExtension == ".jpeg")
+        {
+            normalizedExtension = ".jpg";
+        }
+
+        if (!AllowedCanonicalExtensions.Contains(normalizedExtension))
         {
             throw new ArgumentException($"Phần mở rộng tệp không được hỗ trợ: {canonicalExtension}", nameof(canonicalExtension));
         }
@@ -31,7 +37,7 @@ public class LocalFileStorageService : IFileStorageService
         var now = DateTime.UtcNow;
         var yearSegment = now.ToString("yyyy");
         var monthSegment = now.ToString("MM");
-        var randomFileName = $"{Guid.NewGuid():N}{canonicalExtension.ToLowerInvariant()}";
+        var randomFileName = $"{Guid.NewGuid():N}{normalizedExtension}";
 
         var rootFullPath = Path.GetFullPath(_options.ResolvedRootPath);
         var targetDirectory = Path.GetFullPath(Path.Combine(rootFullPath, "products", yearSegment, monthSegment));

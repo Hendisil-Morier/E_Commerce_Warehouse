@@ -1,0 +1,11 @@
+**/bin
+**/obj
+**/out
+**/wwwroot/uploads
+tests/
+.git
+.vs
+*.user
+*.suo
+*.log
+appsettings.Development.json

@@ -33,6 +33,9 @@ public static class DependencyInjection
         services.AddSingleton(fileStorageOptions);
         services.AddScoped<IFileStorageService, LocalFileStorageService>();
 
+        var cloudinaryOptions = BuildCloudinaryOptions(configuration);
+        services.AddSingleton(cloudinaryOptions);
+
         var geminiOptions = BuildGeminiOptions(configuration);
         services.AddSingleton(geminiOptions);
 
@@ -113,6 +116,33 @@ public static class DependencyInjection
             MaxImageSizeBytes = maxImageSizeBytes,
             ResolvedRootPath = resolvedRootPath
         };
+    }
+
+    private static CloudinaryOptions BuildCloudinaryOptions(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(CloudinaryOptions.SectionName);
+        var options = new CloudinaryOptions();
+
+        var cloudName = section[nameof(CloudinaryOptions.CloudName)];
+        if (!string.IsNullOrWhiteSpace(cloudName))
+            options.CloudName = cloudName.Trim();
+
+        var apiKey = section[nameof(CloudinaryOptions.ApiKey)];
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            options.ApiKey = apiKey.Trim();
+
+        var apiSecret = section[nameof(CloudinaryOptions.ApiSecret)];
+        if (!string.IsNullOrWhiteSpace(apiSecret))
+            options.ApiSecret = apiSecret.Trim();
+
+        var folder = section[nameof(CloudinaryOptions.Folder)];
+        if (!string.IsNullOrWhiteSpace(folder))
+            options.Folder = folder.Trim();
+
+        if (int.TryParse(section[nameof(CloudinaryOptions.TimeoutSeconds)], out var timeout) && timeout > 0)
+            options.TimeoutSeconds = timeout;
+
+        return options;
     }
 
     private static GeminiOptions BuildGeminiOptions(IConfiguration configuration)
