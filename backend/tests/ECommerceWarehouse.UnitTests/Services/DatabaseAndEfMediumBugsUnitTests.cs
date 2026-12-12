@@ -79,7 +79,7 @@ public class DatabaseAndEfMediumBugsUnitTests
         Assert.Equal(DeleteBehavior.Restrict, shipmentFk!.DeleteBehavior);
 
         var createdByFk = trackingEntity.GetForeignKeys()
-            .SingleOrDefault(fk => fk.Properties.Any(p => p.Name == nameof(ShipmentTrackingEvent.CreatedBy)));
+            .SingleOrDefault(fk => fk.Properties.Any(p => p.Name == nameof(ShipmentTrackingEvent.CreatedByUserId)));
         Assert.NotNull(createdByFk);
         Assert.Equal(typeof(User), createdByFk!.PrincipalEntityType.ClrType);
         Assert.Equal(DeleteBehavior.Restrict, createdByFk.DeleteBehavior);

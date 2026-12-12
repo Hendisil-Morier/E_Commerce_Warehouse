@@ -66,6 +66,16 @@ public class CreateShipmentTrackingEventRequestDto
     public DateTime? EventTime { get; set; }
 }
 
+public class FailShipmentRequestDto
+{
+    public string Reason { get; set; } = null!;
+}
+
+public class ReturnShipmentRequestDto
+{
+    public string? Reason { get; set; }
+}
+
 public class ShipmentDto
 {
     public long ShipmentId { get; set; }
@@ -78,8 +88,10 @@ public class ShipmentDto
     public string? TrackingNumber { get; set; }
     public string ShippingStatus { get; set; } = null!;
     public decimal CodAmount { get; set; }
+    public int DeliveryAttempts { get; set; }
     public string? FailedReason { get; set; }
     public DateTime? ShippedAt { get; set; }
+    public DateTime? EstimatedDeliveryAt { get; set; }
     public DateTime? DeliveredAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }

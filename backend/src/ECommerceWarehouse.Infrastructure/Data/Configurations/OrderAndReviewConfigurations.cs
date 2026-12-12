@@ -23,6 +23,8 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(x => x.ShippingDistrict).HasMaxLength(100).IsRequired();
         builder.Property(x => x.ShippingWard).HasMaxLength(100).IsRequired();
         builder.Property(x => x.ShippingStreetAddress).HasMaxLength(300).IsRequired();
+        builder.Property(x => x.ShippingLatitude).HasPrecision(9, 6);
+        builder.Property(x => x.ShippingLongitude).HasPrecision(9, 6);
         builder.Property(x => x.Subtotal).HasPrecision(18, 2);
         builder.Property(x => x.ShippingFee).HasPrecision(18, 2).HasDefaultValue(0m);
         builder.Property(x => x.DiscountAmount).HasPrecision(18, 2).HasDefaultValue(0m);
@@ -218,8 +220,10 @@ public class ShipmentConfiguration : IEntityTypeConfiguration<Shipment>
         builder.HasIndex(x => new { x.CarrierId, x.TrackingNumber }).IsUnique();
         builder.Property(x => x.ShippingStatus).HasMaxLength(30).HasDefaultValue("Preparing");
         builder.Property(x => x.CodAmount).HasPrecision(18, 2).HasDefaultValue(0m);
+        builder.Property(x => x.DeliveryAttempts).HasDefaultValue(0);
         builder.Property(x => x.FailedReason).HasMaxLength(500);
         builder.Property(x => x.ShippedAt).HasColumnType("datetime(3)");
+        builder.Property(x => x.EstimatedDeliveryAt).HasColumnType("datetime(3)");
         builder.Property(x => x.DeliveredAt).HasColumnType("datetime(3)");
         builder.Property(x => x.CreatedAt).HasColumnType("datetime(3)");
         builder.Property(x => x.UpdatedAt).HasColumnType("datetime(3)");
@@ -246,18 +250,18 @@ public class ShipmentTrackingEventConfiguration : IEntityTypeConfiguration<Shipm
         builder.Property(x => x.Title).HasMaxLength(200).IsRequired();
         builder.Property(x => x.Description).HasMaxLength(500);
         builder.Property(x => x.LocationName).HasMaxLength(200);
-        builder.Property(x => x.Latitude).HasPrecision(10, 7);
-        builder.Property(x => x.Longitude).HasPrecision(10, 7);
+        builder.Property(x => x.Latitude).HasPrecision(9, 6);
+        builder.Property(x => x.Longitude).HasPrecision(9, 6);
         builder.Property(x => x.EventTime).HasColumnType("datetime(3)");
 
         builder.HasOne(x => x.Shipment)
                .WithMany(s => s.TrackingEvents)
                .HasForeignKey(x => x.ShipmentId)
-               .OnDelete(DeleteBehavior.Restrict);
+               .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasOne(x => x.CreatedByUser)
                .WithMany()
-               .HasForeignKey(x => x.CreatedBy)
+               .HasForeignKey(x => x.CreatedByUserId)
                .OnDelete(DeleteBehavior.Restrict);
     }
 }

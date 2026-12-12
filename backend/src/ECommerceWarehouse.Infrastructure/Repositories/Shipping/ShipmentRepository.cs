@@ -102,8 +102,10 @@ public class ShipmentRepository : IShipmentRepository
                 TrackingNumber = s.TrackingNumber,
                 ShippingStatus = s.ShippingStatus,
                 CodAmount = s.CodAmount,
+                DeliveryAttempts = s.DeliveryAttempts,
                 FailedReason = s.FailedReason,
                 ShippedAt = s.ShippedAt,
+                EstimatedDeliveryAt = s.EstimatedDeliveryAt,
                 DeliveredAt = s.DeliveredAt,
                 CreatedAt = s.CreatedAt,
                 UpdatedAt = s.UpdatedAt
@@ -115,6 +117,9 @@ public class ShipmentRepository : IShipmentRepository
     public async Task<Shipment?> GetByIdWithOrderAsync(long shipmentId, CancellationToken cancellationToken = default)
         => await _context.Shipments
             .Include(s => s.Carrier)
+            .Include(s => s.TrackingEvents)
+            .Include(s => s.SellerOrder)
+                .ThenInclude(so => so.Warehouse)
             .Include(s => s.SellerOrder)
                 .ThenInclude(so => so.Items)
             .Include(s => s.SellerOrder)
@@ -202,8 +207,10 @@ public class ShipmentRepository : IShipmentRepository
         TrackingNumber = s.TrackingNumber,
         ShippingStatus = s.ShippingStatus,
         CodAmount = s.CodAmount,
+        DeliveryAttempts = s.DeliveryAttempts,
         FailedReason = s.FailedReason,
         ShippedAt = s.ShippedAt,
+        EstimatedDeliveryAt = s.EstimatedDeliveryAt,
         DeliveredAt = s.DeliveredAt,
         CreatedAt = s.CreatedAt,
         UpdatedAt = s.UpdatedAt,

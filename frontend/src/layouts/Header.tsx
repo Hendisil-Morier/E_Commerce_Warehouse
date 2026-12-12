@@ -23,6 +23,7 @@ import { ROUTES } from "@/constants/routes";
 import { useMyCart } from "@/features/cart/hooks/useCart";
 import { usePublicCategories } from "@/features/catalog/hooks/usePublicCatalog";
 import { useAuthStore } from "@/stores/authStore";
+import { NotificationBell } from "@/features/notifications/components/NotificationBell";
 import {
   ROLES,
   ROLE_LABELS,
@@ -249,12 +250,15 @@ export const Header: React.FC = () => {
           )}
 
           {isAuthenticated && user ? (
-            <Link to={ROUTES.ACCOUNT} className="ks-user-trigger">
-              <span className="ks-user-avatar-sm" aria-hidden="true">
-                {getInitials(user.fullName)}
-              </span>
-              <span>{user.fullName}</span>
-            </Link>
+            <>
+              <NotificationBell allNotificationsRoute={ROUTES.NOTIFICATIONS} />
+              <Link to={ROUTES.ACCOUNT} className="ks-user-trigger">
+                <span className="ks-user-avatar-sm" aria-hidden="true">
+                  {getInitials(user.fullName)}
+                </span>
+                <span>{user.fullName}</span>
+              </Link>
+            </>
           ) : (
             <Link to={ROUTES.LOGIN} className="ks-user-trigger">
               <User size={18} color="var(--color-primary)" aria-hidden="true" />

@@ -42,6 +42,10 @@ ALTER TABLE UserRoles
 ALTER TABLE RefreshTokens
     ADD CONSTRAINT FK_RefreshTokens_Users FOREIGN KEY (UserId) REFERENCES Users (UserId) ON DELETE CASCADE;
 
+-- Mã OTP đặt lại mật khẩu gắn với người dùng.
+ALTER TABLE PasswordResetOtps
+    ADD CONSTRAINT FK_PasswordResetOtps_Users FOREIGN KEY (UserId) REFERENCES Users (UserId) ON DELETE CASCADE;
+
 -- Hồ sơ người bán gắn với một tài khoản đã đăng ký.
 ALTER TABLE Sellers
     ADD CONSTRAINT FK_Sellers_Users FOREIGN KEY (UserId) REFERENCES Users (UserId);
@@ -306,7 +310,7 @@ ALTER TABLE Shipments
 ALTER TABLE ShipmentTrackingEvents
     ADD CONSTRAINT FK_TrackingEvents_Shipments FOREIGN KEY (ShipmentId) REFERENCES Shipments (ShipmentId);
 ALTER TABLE ShipmentTrackingEvents
-    ADD CONSTRAINT FK_TrackingEvents_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users (UserId);
+    ADD CONSTRAINT FK_TrackingEvents_CreatedBy FOREIGN KEY (CreatedByUserId) REFERENCES Users (UserId);
 
 -- Yêu cầu trả hàng: đơn seller, khách yêu cầu, người duyệt.
 ALTER TABLE ReturnRequests
@@ -347,3 +351,10 @@ ALTER TABLE SellerSettlementItems
     ADD CONSTRAINT FK_SellerSettlementItems_Settlements FOREIGN KEY (SettlementId) REFERENCES SellerSettlements (SettlementId);
 ALTER TABLE SellerSettlementItems
     ADD CONSTRAINT FK_SellerSettlementItems_SellerOrders FOREIGN KEY (SellerOrderId) REFERENCES SellerOrders (SellerOrderId);
+
+-- ============================================================================
+-- 12. THÔNG BÁO (NOTIFICATIONS)
+-- ============================================================================
+
+ALTER TABLE Notifications
+    ADD CONSTRAINT FK_Notifications_Users FOREIGN KEY (UserId) REFERENCES Users (UserId) ON DELETE CASCADE;

@@ -24,6 +24,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetOtp> PasswordResetOtps => Set<PasswordResetOtp>();
+    public DbSet<EmailVerificationOtp> EmailVerificationOtps => Set<EmailVerificationOtp>();
     public DbSet<Seller> Sellers => Set<Seller>();
     public DbSet<Shop> Shops => Set<Shop>();
     public DbSet<SellerSettlement> SellerSettlements => Set<SellerSettlement>();
@@ -90,6 +92,9 @@ public class ApplicationDbContext : DbContext
     // 8. Direct Chat (Buyer <-> Seller)
     public DbSet<ChatConversation> ChatConversations => Set<ChatConversation>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+
+    // 9. Notifications
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

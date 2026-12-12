@@ -2,6 +2,7 @@ using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Order;
 using ECommerceWarehouse.Application.DTOs.Shipping;
+using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Customer;
 using ECommerceWarehouse.Domain.Entities.Order;
@@ -99,20 +100,97 @@ public class OrderRepository : IOrderRepository
     {
         var baseQuery = _context.Orders
             .AsNoTracking()
-            .Include(o => o.SellerOrders)
-                .ThenInclude(so => so.Items)
-            .Include(o => o.Payments)
             .Where(o => o.CustomerId == customerId);
 
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
-            baseQuery = baseQuery.Where(o => o.OrderStatus == query.Status);
+            var status = query.Status.Trim();
+            baseQuery = status switch
+            {
+                OrderTabClassifier.TabPendingPayment => baseQuery.Where(o => o.OrderStatus == OrderStatuses.PendingPayment),
+                OrderTabClassifier.TabCancelled => baseQuery.Where(o =>
+                    (o.OrderStatus == OrderStatuses.Cancelled || o.OrderStatus == OrderStatuses.Expired) &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId))),
+                OrderTabClassifier.TabReturns => baseQuery.Where(o =>
+                    o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId))),
+                OrderTabClassifier.TabShipping => baseQuery.Where(o =>
+                    o.OrderStatus != OrderStatuses.Cancelled &&
+                    o.OrderStatus != OrderStatuses.Expired &&
+                    o.OrderStatus != OrderStatuses.PendingPayment &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)) &&
+                    o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Shipped ||
+                        so.Status == SellerOrderStatuses.DeliveryFailed)),
+                OrderTabClassifier.TabDelivered => baseQuery.Where(o =>
+                    o.OrderStatus != OrderStatuses.Cancelled &&
+                    o.OrderStatus != OrderStatuses.Expired &&
+                    o.OrderStatus != OrderStatuses.PendingPayment &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)) &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Shipped ||
+                        so.Status == SellerOrderStatuses.DeliveryFailed) &&
+                    o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Delivered ||
+                        so.Status == SellerOrderStatuses.Completed) &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status != SellerOrderStatuses.Cancelled &&
+                        so.Status != SellerOrderStatuses.Delivered &&
+                        so.Status != SellerOrderStatuses.Completed)),
+                OrderTabClassifier.TabPreparing => baseQuery.Where(o =>
+                    o.OrderStatus != OrderStatuses.Cancelled &&
+                    o.OrderStatus != OrderStatuses.Expired &&
+                    o.OrderStatus != OrderStatuses.PendingPayment &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)) &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Shipped ||
+                        so.Status == SellerOrderStatuses.DeliveryFailed) &&
+                    !(o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Delivered ||
+                        so.Status == SellerOrderStatuses.Completed) &&
+                      !o.SellerOrders.Any(so =>
+                        so.Status != SellerOrderStatuses.Cancelled &&
+                        so.Status != SellerOrderStatuses.Delivered &&
+                        so.Status != SellerOrderStatuses.Completed)) &&
+                    o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Confirmed ||
+                        so.Status == SellerOrderStatuses.Preparing ||
+                        so.Status == SellerOrderStatuses.ReadyToShip)),
+                OrderTabClassifier.TabPending => baseQuery.Where(o =>
+                    o.OrderStatus != OrderStatuses.Cancelled &&
+                    o.OrderStatus != OrderStatuses.Expired &&
+                    o.OrderStatus != OrderStatuses.PendingPayment &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Returned ||
+                        _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)) &&
+                    !o.SellerOrders.Any(so =>
+                        so.Status == SellerOrderStatuses.Shipped ||
+                        so.Status == SellerOrderStatuses.DeliveryFailed ||
+                        so.Status == SellerOrderStatuses.Confirmed ||
+                        so.Status == SellerOrderStatuses.Preparing ||
+                        so.Status == SellerOrderStatuses.ReadyToShip ||
+                        so.Status == SellerOrderStatuses.Delivered ||
+                        so.Status == SellerOrderStatuses.Completed)),
+                _ => baseQuery.Where(o => o.OrderStatus == status)
+            };
         }
 
-        if (!string.IsNullOrWhiteSpace(query.Search))
+        var rawSearch = !string.IsNullOrWhiteSpace(query.Q) ? query.Q : query.Search;
+        if (!string.IsNullOrWhiteSpace(rawSearch))
         {
-            var search = query.Search.Trim().ToLower();
-            baseQuery = baseQuery.Where(o => o.OrderCode.ToLower().Contains(search));
+            var search = rawSearch.Trim().ToLower();
+            baseQuery = baseQuery.Where(o =>
+                o.OrderCode.ToLower().Contains(search) ||
+                o.SellerOrders.Any(so => so.Items.Any(i => i.ProductNameSnapshot.ToLower().Contains(search))));
         }
 
         var projected = baseQuery
@@ -135,6 +213,41 @@ public class OrderRepository : IOrderRepository
             });
 
         return await projected.ToPagedResultAsync(query, cancellationToken);
+    }
+
+    public async Task<OrderStatusCountsDto> GetCustomerOrderStatusCountsAsync(
+        long customerId,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await _context.Orders
+            .AsNoTracking()
+            .Where(o => o.CustomerId == customerId)
+            .Select(o => new
+            {
+                o.OrderStatus,
+                SellerStatuses = o.SellerOrders.Select(so => so.Status).ToList(),
+                HasReturns = o.SellerOrders.Any(so =>
+                    so.Status == SellerOrderStatuses.Returned ||
+                    _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId))
+            })
+            .ToListAsync(cancellationToken);
+
+        var counts = new OrderStatusCountsDto { Total = rows.Count };
+        foreach (var row in rows)
+        {
+            switch (OrderTabClassifier.ClassifyCustomerOrder(row.OrderStatus, row.SellerStatuses, row.HasReturns))
+            {
+                case OrderTabClassifier.TabPendingPayment: counts.PendingPayment++; break;
+                case OrderTabClassifier.TabPending: counts.Pending++; break;
+                case OrderTabClassifier.TabPreparing: counts.Preparing++; break;
+                case OrderTabClassifier.TabShipping: counts.Shipping++; break;
+                case OrderTabClassifier.TabDelivered: counts.Delivered++; break;
+                case OrderTabClassifier.TabCancelled: counts.Cancelled++; break;
+                case OrderTabClassifier.TabReturns: counts.Returns++; break;
+            }
+        }
+
+        return counts;
     }
 
     public async Task<PagedResult<OrderListItemDto>> GetAdminOrdersPagedAsync(
@@ -253,6 +366,8 @@ public class OrderRepository : IOrderRepository
             ShippingDistrict = order.ShippingDistrict,
             ShippingWard = order.ShippingWard,
             ShippingStreetAddress = order.ShippingStreetAddress,
+            ShippingLatitude = order.ShippingLatitude,
+            ShippingLongitude = order.ShippingLongitude,
             Subtotal = order.Subtotal,
             ShippingFee = order.ShippingFee,
             DiscountAmount = order.DiscountAmount,
@@ -272,6 +387,20 @@ public class OrderRepository : IOrderRepository
                 WarehouseId = so.WarehouseId,
                 WarehouseName = so.Warehouse?.WarehouseName,
                 WarehouseAddress = so.Warehouse?.Address,
+                Warehouse = so.Warehouse != null
+                    ? new TrackingWarehouseDto
+                    {
+                        Name = so.Warehouse.WarehouseName,
+                        Address = so.Warehouse.Address,
+                        Lat = so.Warehouse.Latitude,
+                        Lng = so.Warehouse.Longitude
+                    }
+                    : null,
+                Destination = new TrackingPointDto
+                {
+                    Lat = order.ShippingLatitude,
+                    Lng = order.ShippingLongitude
+                },
                 Subtotal = so.Subtotal,
                 Status = so.Status,
                 CancelReason = so.CancelReason,
@@ -286,8 +415,10 @@ public class OrderRepository : IOrderRepository
                         TrackingNumber = s.TrackingNumber,
                         ShippingStatus = s.ShippingStatus,
                         CodAmount = s.CodAmount,
+                        DeliveryAttempts = s.DeliveryAttempts,
                         FailedReason = s.FailedReason,
                         ShippedAt = s.ShippedAt,
+                        EstimatedDeliveryAt = s.EstimatedDeliveryAt,
                         DeliveredAt = s.DeliveredAt,
                         CreatedAt = s.CreatedAt,
                         TrackingEvents = s.TrackingEvents
@@ -357,6 +488,7 @@ public class OrderRepository : IOrderRepository
             .Collection(o => o.SellerOrders)
             .Query()
             .Include(so => so.Items)
+            .Include(so => so.Seller)
             .LoadAsync(cancellationToken);
 
         await _context.Entry(order)
@@ -383,25 +515,47 @@ public class OrderRepository : IOrderRepository
     {
         var baseQuery = _context.SellerOrders
             .AsNoTracking()
-            .Include(so => so.Order)
-                .ThenInclude(o => o.Customer)
-            .Include(so => so.Order)
-                .ThenInclude(o => o.Payments)
-            .Include(so => so.Warehouse)
-            .Include(so => so.Items)
             .Where(so => so.SellerId == sellerId);
 
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
-            baseQuery = baseQuery.Where(so => so.Status == query.Status);
+            var status = query.Status.Trim();
+            baseQuery = status switch
+            {
+                OrderTabClassifier.TabReturns => baseQuery.Where(so =>
+                    so.Status == SellerOrderStatuses.Returned ||
+                    _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                OrderTabClassifier.TabPending => baseQuery.Where(so =>
+                    so.Status == SellerOrderStatuses.Pending &&
+                    !_context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                OrderTabClassifier.TabPreparing => baseQuery.Where(so =>
+                    (so.Status == SellerOrderStatuses.Confirmed ||
+                     so.Status == SellerOrderStatuses.Preparing ||
+                     so.Status == SellerOrderStatuses.ReadyToShip) &&
+                    !_context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                OrderTabClassifier.TabShipping => baseQuery.Where(so =>
+                    (so.Status == SellerOrderStatuses.Shipped ||
+                     so.Status == SellerOrderStatuses.DeliveryFailed) &&
+                    !_context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                OrderTabClassifier.TabDelivered => baseQuery.Where(so =>
+                    (so.Status == SellerOrderStatuses.Delivered ||
+                     so.Status == SellerOrderStatuses.Completed) &&
+                    !_context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                OrderTabClassifier.TabCancelled => baseQuery.Where(so =>
+                    so.Status == SellerOrderStatuses.Cancelled &&
+                    !_context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)),
+                _ => baseQuery.Where(so => so.Status == status)
+            };
         }
 
-        if (!string.IsNullOrWhiteSpace(query.Search))
+        var rawSearch = !string.IsNullOrWhiteSpace(query.Q) ? query.Q : query.Search;
+        if (!string.IsNullOrWhiteSpace(rawSearch))
         {
-            var search = query.Search.Trim().ToLower();
+            var search = rawSearch.Trim().ToLower();
             baseQuery = baseQuery.Where(so =>
                 so.Order.OrderCode.ToLower().Contains(search) ||
-                so.Order.RecipientName.ToLower().Contains(search));
+                so.Order.RecipientName.ToLower().Contains(search) ||
+                so.Items.Any(i => i.ProductNameSnapshot.ToLower().Contains(search)));
         }
 
         var projected = baseQuery
@@ -424,6 +578,37 @@ public class OrderRepository : IOrderRepository
             });
 
         return await projected.ToPagedResultAsync(query, cancellationToken);
+    }
+
+    public async Task<SellerOrderStatusCountsDto> GetSellerOrderStatusCountsAsync(
+        long sellerId,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await _context.SellerOrders
+            .AsNoTracking()
+            .Where(so => so.SellerId == sellerId)
+            .Select(so => new
+            {
+                so.Status,
+                HasReturn = _context.ReturnRequests.Any(r => r.SellerOrderId == so.SellerOrderId)
+            })
+            .ToListAsync(cancellationToken);
+
+        var counts = new SellerOrderStatusCountsDto { Total = rows.Count };
+        foreach (var row in rows)
+        {
+            switch (OrderTabClassifier.ClassifySellerOrder(row.Status, row.HasReturn))
+            {
+                case OrderTabClassifier.TabPending: counts.Pending++; break;
+                case OrderTabClassifier.TabPreparing: counts.Preparing++; break;
+                case OrderTabClassifier.TabShipping: counts.Shipping++; break;
+                case OrderTabClassifier.TabDelivered: counts.Delivered++; break;
+                case OrderTabClassifier.TabCancelled: counts.Cancelled++; break;
+                case OrderTabClassifier.TabReturns: counts.Returns++; break;
+            }
+        }
+
+        return counts;
     }
 
     public async Task<SellerOrderDetailDto?> GetSellerOrderDetailAsync(
@@ -516,4 +701,32 @@ public class OrderRepository : IOrderRepository
                 o.ExpiresAt != null &&
                 o.ExpiresAt < utcNow)
             .ToListAsync(cancellationToken);
+
+    public async Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(
+        DateTime cutoffUtc,
+        CancellationToken cancellationToken = default)
+        => await _context.SellerOrders
+            .Include(so => so.Order)
+                .ThenInclude(o => o.SellerOrders)
+            .Include(so => so.Shipments)
+            .Where(so =>
+                so.Status == SellerOrderStatuses.Delivered &&
+                so.Shipments.Any(s =>
+                    s.ShippingStatus == ShippingStatuses.Delivered &&
+                    s.DeliveredAt != null &&
+                    s.DeliveredAt <= cutoffUtc))
+            .ToListAsync(cancellationToken);
+
+    public async Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(
+        IReadOnlyCollection<long> sellerOrderIds,
+        CancellationToken cancellationToken = default)
+        => sellerOrderIds.Count == 0
+            ? new List<InventoryIssue>()
+            : await _context.InventoryIssues
+                .Where(i =>
+                    i.SellerOrderId.HasValue &&
+                    sellerOrderIds.Contains(i.SellerOrderId.Value) &&
+                    i.Status != IssueStatuses.Dispatched &&
+                    i.Status != IssueStatuses.Cancelled)
+                .ToListAsync(cancellationToken);
 }

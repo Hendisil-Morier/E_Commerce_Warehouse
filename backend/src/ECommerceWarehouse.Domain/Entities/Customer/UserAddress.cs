@@ -12,6 +12,8 @@ public class UserAddress
     public string District { get; set; } = null!;
     public string Ward { get; set; } = null!;
     public string StreetAddress { get; set; } = null!;
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public bool IsDefault { get; set; } = false;
     public sbyte? DefaultFlag { get; private set; } // Cột GENERATED ALWAYS AS (IF(IsDefault, 1, NULL)) STORED
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

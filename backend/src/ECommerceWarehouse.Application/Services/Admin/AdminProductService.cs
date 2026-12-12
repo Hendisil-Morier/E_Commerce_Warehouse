@@ -2,6 +2,7 @@ using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.Mappings;
+using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
 using FluentValidation;
@@ -14,17 +15,20 @@ public class AdminProductService : IAdminProductService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IValidator<AdminProductQueryDto> _queryValidator;
     private readonly IValidator<RejectProductRequestDto> _rejectValidator;
+    private readonly INotificationService? _notificationService;
 
     public AdminProductService(
         IProductRepository productRepository,
         IUnitOfWork unitOfWork,
         IValidator<AdminProductQueryDto> queryValidator,
-        IValidator<RejectProductRequestDto> rejectValidator)
+        IValidator<RejectProductRequestDto> rejectValidator,
+        INotificationService? notificationService = null)
     {
         _productRepository = productRepository;
         _unitOfWork = unitOfWork;
         _queryValidator = queryValidator;
         _rejectValidator = rejectValidator;
+        _notificationService = notificationService;
     }
 
     public async Task<PagedResult<AdminProductListItemDto>> GetAdminProductsAsync(
@@ -81,6 +85,16 @@ public class AdminProductService : IAdminProductService
         product.UpdatedAt = DateTime.UtcNow;
 
         _productRepository.Update(product);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                product.Shop.Seller.UserId,
+                NotificationTypes.SellerProductApproved,
+                $"Sản phẩm '{product.ProductName}' đã được duyệt",
+                "Sản phẩm của bạn đã được phê duyệt và hiển thị trên sàn.",
+                $"/seller/products/{product.ProductId}/edit",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return product.ToAdminDetailDto();
@@ -109,6 +123,16 @@ public class AdminProductService : IAdminProductService
         product.UpdatedAt = DateTime.UtcNow;
 
         _productRepository.Update(product);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                product.Shop.Seller.UserId,
+                NotificationTypes.SellerProductRejected,
+                $"Sản phẩm '{product.ProductName}' bị từ chối",
+                $"Lý do: {product.RejectReason}",
+                $"/seller/products/{product.ProductId}/edit",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return product.ToAdminDetailDto();

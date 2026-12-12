@@ -322,9 +322,9 @@ public class AuthSecurityHighBugsTests
             uow,
             new StubActor(100, RoleNames.Customer),
             new UpdateProfileRequestValidator(),
-            new ChangePasswordRequestValidator());
+            new ECommerceWarehouse.Application.Validators.Customer.ChangePasswordRequestValidator());
 
-        await userService.ChangePasswordAsync(new ChangePasswordRequestDto
+        await userService.ChangePasswordAsync(new ECommerceWarehouse.Application.DTOs.Customer.ChangePasswordRequestDto
         {
             CurrentPassword = "OldPass@123",
             NewPassword = "NewPass@456",

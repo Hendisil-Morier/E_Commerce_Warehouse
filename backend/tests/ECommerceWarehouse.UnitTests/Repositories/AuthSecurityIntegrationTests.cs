@@ -110,7 +110,7 @@ public class AuthSecurityIntegrationTests
 
             var uow = new UnitOfWork(context);
             var rtRepo = new RefreshTokenRepository(context);
-            var authService = new AuthService(uow, config, new RefreshTokenRequestValidator(), rtRepo);
+            var authService = new AuthService(uow, config, new RefreshTokenRequestValidator(), refreshTokenRepository: rtRepo);
 
             var email = $"h1_{Guid.NewGuid():N}"[..20] + "@example.com";
             var reg = await authService.RegisterAsync(new RegisterRequestDto
@@ -127,7 +127,8 @@ public class AuthSecurityIntegrationTests
                 .ToListAsync();
             Assert.Single(dbTokens);
             Assert.NotEqual(reg.RefreshToken, dbTokens[0].TokenHash);
-            Assert.Equal(AuthService.ComputeTokenHash(reg.RefreshToken), dbTokens[0].TokenHash);
+            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(reg.RefreshToken))).ToLowerInvariant();
+            Assert.Equal(expectedHash, dbTokens[0].TokenHash);
 
             // Xoay vòng bình thường
             var rotated = await authService.RefreshTokenAsync(
@@ -160,8 +161,8 @@ public class AuthSecurityIntegrationTests
                 uow,
                 new StubActor(reg.UserId, RoleNames.Customer),
                 new UpdateProfileRequestValidator(),
-                new ChangePasswordRequestValidator());
-            await userService.ChangePasswordAsync(new ChangePasswordRequestDto
+                new ECommerceWarehouse.Application.Validators.Customer.ChangePasswordRequestValidator());
+            await userService.ChangePasswordAsync(new ECommerceWarehouse.Application.DTOs.Customer.ChangePasswordRequestDto
             {
                 CurrentPassword = "Password@123",
                 NewPassword = "NewPassword@456",

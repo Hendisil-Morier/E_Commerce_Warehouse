@@ -73,10 +73,15 @@ WHERE NOT EXISTS (
 --    - Khu KHÔNG bán được: INBOUND (hàng mới về chờ cất), RETURNS (hàng khách trả chờ kiểm),
 --      DAMAGED (hàng hỏng chờ xử lý). Hàng hoàn chỉ được chuyển sang kệ bán sau khi kiểm tra đạt.
 -- ============================================================================
-INSERT INTO Warehouses (WarehouseName, WarehouseType, OwnerSellerId, Address)
-SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Hà Nội (cập nhật địa chỉ thực tế)'
+INSERT INTO Warehouses (WarehouseName, WarehouseType, OwnerSellerId, Address, Latitude, Longitude)
+SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Hà Nội (cập nhật địa chỉ thực tế)', 21.028511, 105.804817
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM Warehouses WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform');
+
+UPDATE Warehouses
+SET Latitude = COALESCE(Latitude, 21.028511),
+    Longitude = COALESCE(Longitude, 105.804817)
+WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform';
 
 SET @platform_wh := (SELECT WarehouseId FROM Warehouses
                      WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform' LIMIT 1);

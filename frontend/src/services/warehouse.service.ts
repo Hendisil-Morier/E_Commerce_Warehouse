@@ -186,6 +186,7 @@ export interface ShipmentApiDto {
   trackingNumber: string | null;
   shippingStatus: ShippingStatus;
   codAmount: number;
+  deliveryAttempts?: number;
   failedReason: string | null;
   shippedAt: string | null;
   deliveredAt: string | null;

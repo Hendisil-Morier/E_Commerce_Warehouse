@@ -14,6 +14,8 @@ public class Order
     public string ShippingDistrict { get; set; } = null!;
     public string ShippingWard { get; set; } = null!;
     public string ShippingStreetAddress { get; set; } = null!;
+    public decimal? ShippingLatitude { get; set; }
+    public decimal? ShippingLongitude { get; set; }
     public decimal Subtotal { get; set; }
     public decimal ShippingFee { get; set; } = 0m;
     public decimal DiscountAmount { get; set; } = 0m;
@@ -22,6 +24,7 @@ public class Order
     public DateTime? ExpiresAt { get; set; }
     public string? CancelReason { get; set; }
     public DateTime? CancelledAt { get; set; }
+    public long? CancelledBy { get; set; }
     public string? Note { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }

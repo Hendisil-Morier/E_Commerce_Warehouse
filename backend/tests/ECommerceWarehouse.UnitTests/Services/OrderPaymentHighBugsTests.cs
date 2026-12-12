@@ -203,6 +203,14 @@ public class OrderPaymentHighBugsTests
         public Task<SellerOrder?> GetSellerOrderWithOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Order>> GetExpiredPendingOrdersAsync(DateTime utcNow, CancellationToken cancellationToken = default)
             => Task.FromResult(Orders.Where(o => o.OrderStatus == OrderStatuses.PendingPayment && o.ExpiresAt != null && o.ExpiresAt < utcNow).ToList());
+        public Task<OrderStatusCountsDto> GetCustomerOrderStatusCountsAsync(long customerId, CancellationToken cancellationToken = default)
+            => Task.FromResult(new OrderStatusCountsDto());
+        public Task<SellerOrderStatusCountsDto> GetSellerOrderStatusCountsAsync(long sellerId, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SellerOrderStatusCountsDto());
+        public Task<List<SellerOrder>> GetDeliveredSellerOrdersOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default)
+            => Task.FromResult<List<SellerOrder>>([]);
+        public Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default)
+            => Task.FromResult<List<InventoryIssue>>([]);
     }
 
     private sealed class StubRefundRepo : IRefundRepository

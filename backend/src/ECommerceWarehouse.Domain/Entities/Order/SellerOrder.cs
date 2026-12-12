@@ -14,6 +14,7 @@ public class SellerOrder
     public string Status { get; set; } = "Pending";
     public string? CancelReason { get; set; }
     public DateTime? CancelledAt { get; set; }
+    public long? CancelledBy { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
     public DateTime RowVersion { get; set; }

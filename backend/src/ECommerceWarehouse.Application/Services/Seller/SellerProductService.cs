@@ -4,6 +4,7 @@ using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.Mappings;
 using ECommerceWarehouse.Application.Validators.Catalog;
+using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Catalog;
 using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
@@ -24,6 +25,7 @@ public class SellerProductService : ISellerProductService
     private readonly IValidator<CreateProductRequestDto> _createValidator;
     private readonly IValidator<UpdateProductRequestDto> _updateValidator;
     private readonly IValidator<UpsertVariantRequestDto> _variantValidator;
+    private readonly INotificationService? _notificationService;
 
     public SellerProductService(
         IProductRepository productRepository,
@@ -34,7 +36,8 @@ public class SellerProductService : ISellerProductService
         IValidator<SellerProductQueryDto> queryValidator,
         IValidator<CreateProductRequestDto> createValidator,
         IValidator<UpdateProductRequestDto> updateValidator,
-        IValidator<UpsertVariantRequestDto> variantValidator)
+        IValidator<UpsertVariantRequestDto> variantValidator,
+        INotificationService? notificationService = null)
     {
         _productRepository = productRepository;
         _shopRepository = shopRepository;
@@ -45,6 +48,7 @@ public class SellerProductService : ISellerProductService
         _createValidator = createValidator;
         _updateValidator = updateValidator;
         _variantValidator = variantValidator;
+        _notificationService = notificationService;
     }
 
     public async Task<PagedResult<SellerProductListItemDto>> GetMyProductsAsync(
@@ -280,6 +284,16 @@ public class SellerProductService : ISellerProductService
         product.UpdatedAt = DateTime.UtcNow;
 
         _productRepository.Update(product);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.Admin],
+                NotificationTypes.AdminProductPending,
+                $"Sản phẩm mới chờ duyệt: {product.ProductName}",
+                $"Shop {shop.ShopName} vừa gửi duyệt sản phẩm '{product.ProductName}'.",
+                "/admin/products",
+                cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var submitted = await _productRepository.GetByIdForSellerWithDetailsAsync(

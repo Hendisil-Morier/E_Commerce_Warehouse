@@ -36,7 +36,7 @@ Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmo
 | Đối tượng | Luồng chính | Nhánh phụ |
 |---|---|---|
 | Đơn tổng `Orders` | PendingPayment → Confirmed → Processing → PartiallyShipped/Shipped → Completed | Cancelled, Expired |
-| Đơn con `SellerOrders` | Pending → Confirmed → Preparing → ReadyToShip → Shipped → Delivered | DeliveryFailed, Cancelled, Returned |
+| Đơn con `SellerOrders` | Pending → Confirmed → Preparing → ReadyToShip → Shipped → Delivered → Completed | DeliveryFailed, Cancelled, Returned |
 | Phiếu xuất `InventoryIssues` | Draft → Approved → Picking → Packed → Dispatched | Cancelled |
 | Phiếu nhập `InventoryReceipts` | Draft → Confirmed | (Đã Confirmed thì không hủy, chỉ làm phiếu đảo) |
 | Yêu cầu trả hàng `ReturnRequests` | Requested → Approved → ItemsReceived → Inspected → Completed | Rejected, Cancelled |
@@ -44,7 +44,9 @@ Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmo
 - Trạng thái đơn tổng là **tổng hợp** từ các đơn con.
 - Chuyển trạng thái sai thứ tự trả `INVALID_STATUS_TRANSITION`.
 - Mỗi lần đổi trạng thái đơn ghi lịch sử: ai, lúc nào, lý do.
-- Không cho hủy tự do sau khi đã bàn giao vận chuyển (`Shipped`).
+- Khách xác nhận "Đã nhận hàng" chuyển đơn con `Delivered` → `Completed`; nếu quá `Order:AutoCompleteDays` (mặc định 7 ngày) hệ thống tự động hoàn tất.
+- Giao thất bại tối đa `Tracking:MaxDeliveryAttempts` (mặc định 3 lần): lần 1 và 2 có thể giao lại (`InTransit`), từ lần 3 trở đi chỉ cho phép hoàn về kho (`Returned`), hàng hoàn đi vào khu `RETURNS`.
+- Không cho hủy tự do sau khi đã bàn giao vận chuyển (`Shipped`); khách có thể hủy cả đơn (khi chưa có đơn con nào `Shipped`) hoặc hủy từng đơn con chưa `Shipped` kèm lý do.
 
 ## 5. Quy trình kho
 

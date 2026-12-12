@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { ChevronRight, Package, Search, ShoppingCart, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -7,27 +7,80 @@ import { Pagination } from "@/components/ui/Pagination";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
-import { useMyOrders } from "@/features/customer/hooks/useOrders";
+import { useMyOrderStatusCounts, useMyOrders } from "@/features/customer/hooks/useOrders";
+import type { OrderStatusCountsDto } from "@/types/order";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
-const ORDER_STATUS_TABS = [
-  { value: "ALL", label: "Tất cả" },
-  { value: "PendingPayment", label: "Chờ thanh toán" },
-  { value: "Confirmed", label: "Đã xác nhận" },
-  { value: "Processing", label: "Đang xử lý" },
-  { value: "Shipped", label: "Đang giao" },
-  { value: "Completed", label: "Hoàn thành" },
-  { value: "Cancelled", label: "Đã hủy" },
-] as const;
+const ORDER_STATUS_TABS: Array<{
+  value: string;
+  label: string;
+  countKey: keyof OrderStatusCountsDto;
+}> = [
+  { value: "ALL", label: "Tất cả", countKey: "total" },
+  { value: "PendingPayment", label: "Chờ thanh toán", countKey: "pendingPayment" },
+  { value: "Pending", label: "Chờ xác nhận", countKey: "pending" },
+  { value: "Preparing", label: "Chờ lấy hàng", countKey: "preparing" },
+  { value: "Shipping", label: "Đang giao", countKey: "shipping" },
+  { value: "Delivered", label: "Đã giao", countKey: "delivered" },
+  { value: "Cancelled", label: "Đã hủy", countKey: "cancelled" },
+  { value: "Returns", label: "Trả hàng", countKey: "returns" },
+];
 
 export const CustomerOrdersPage: React.FC = () => {
-  const [activeStatus, setActiveStatus] = useState<string>("ALL");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [page, setPage] = useState<number>(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeStatus = searchParams.get("status") || "ALL";
+  const urlQ = searchParams.get("q") || "";
+  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
 
+  const [searchInput, setSearchInput] = useState<string>(urlQ);
+  const [prevUrlQ, setPrevUrlQ] = useState<string>(urlQ);
+
+  if (prevUrlQ !== urlQ) {
+    setPrevUrlQ(urlQ);
+    setSearchInput(urlQ);
+  }
+
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === urlQ) return;
+    const timer = window.setTimeout(() => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) next.set("q", trimmed);
+          else next.delete("q");
+          next.set("page", "1");
+          return next;
+        },
+        { replace: true }
+      );
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, urlQ, setSearchParams]);
+
+  const updateParams = (updates: { status?: string; q?: string; page?: number }) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (updates.status !== undefined) {
+        if (updates.status === "ALL") next.delete("status");
+        else next.set("status", updates.status);
+      }
+      if (updates.q !== undefined) {
+        if (updates.q) next.set("q", updates.q);
+        else next.delete("q");
+      }
+      if (updates.page !== undefined) {
+        if (updates.page <= 1) next.delete("page");
+        else next.set("page", String(updates.page));
+      }
+      return next;
+    });
+  };
+
+  const { data: counts } = useMyOrderStatusCounts();
   const { data, isLoading, isError, refetch } = useMyOrders({
     status: activeStatus === "ALL" ? undefined : activeStatus,
-    search: searchQuery.trim() || undefined,
+    q: urlQ || undefined,
     page,
     pageSize: 10,
   });
@@ -46,23 +99,35 @@ export const CustomerOrdersPage: React.FC = () => {
       </div>
 
       <div className="ks-tabs-bar" role="tablist" aria-label="Lọc đơn hàng theo trạng thái">
-        {ORDER_STATUS_TABS.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            role="tab"
-            aria-selected={activeStatus === tab.value}
-            className={`ks-tab-btn ${
-              activeStatus === tab.value ? "ks-tab-btn--active" : ""
-            }`}
-            onClick={() => {
-              setActiveStatus(tab.value);
-              setPage(1);
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {ORDER_STATUS_TABS.map((tab) => {
+          const count = counts?.[tab.countKey];
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={activeStatus === tab.value}
+              className={`ks-tab-btn ${
+                activeStatus === tab.value ? "ks-tab-btn--active" : ""
+              }`}
+              onClick={() => updateParams({ status: tab.value, page: 1 })}
+            >
+              <span>{tab.label}</span>
+              {typeof count === "number" && (
+                <span
+                  className="ks-tabular"
+                  style={{
+                    marginLeft: "6px",
+                    fontSize: "11px",
+                    opacity: activeStatus === tab.value ? 0.95 : 0.75,
+                  }}
+                >
+                  ({count})
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <div style={{ marginBottom: "20px" }}>
@@ -80,22 +145,19 @@ export const CustomerOrdersPage: React.FC = () => {
             id="customer-order-search"
             type="text"
             className="ew-control ew-control--has-left ew-control--has-right"
-            placeholder="Tìm theo mã đơn hàng..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(1);
-            }}
+            placeholder="Tìm theo mã đơn hàng hoặc tên sản phẩm..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
-          {searchQuery && (
+          {searchInput && (
             <span className="ew-control__addon-right">
               <button
                 type="button"
                 className="ew-icon-btn"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={() => {
-                  setSearchQuery("");
-                  setPage(1);
+                  setSearchInput("");
+                  updateParams({ q: "", page: 1 });
                 }}
               >
                 <X size={15} />
@@ -180,7 +242,7 @@ export const CustomerOrdersPage: React.FC = () => {
               pageSize={data.pageSize}
               totalItems={data.totalCount}
               totalPages={data.totalPages}
-              onPageChange={setPage}
+              onPageChange={(nextPage) => updateParams({ page: nextPage })}
             />
           )}
         </div>

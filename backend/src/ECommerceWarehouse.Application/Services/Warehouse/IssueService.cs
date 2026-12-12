@@ -18,6 +18,9 @@ public class IssueService : IIssueService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<IssueQueryDto> _queryValidator;
     private readonly IValidator<ScanIssueLineRequestDto> _scanValidator;
+    private readonly ITrackingPositionService _trackingPositionService;
+    private readonly ITrackingEventWriter _trackingEventWriter;
+    private readonly INotificationService? _notificationService;
 
     public IssueService(
         IInventoryIssueRepository issueRepository,
@@ -26,7 +29,10 @@ public class IssueService : IIssueService
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<IssueQueryDto> queryValidator,
-        IValidator<ScanIssueLineRequestDto> scanValidator)
+        IValidator<ScanIssueLineRequestDto> scanValidator,
+        ITrackingPositionService? trackingPositionService = null,
+        ITrackingEventWriter? trackingEventWriter = null,
+        INotificationService? notificationService = null)
     {
         _issueRepository = issueRepository;
         _orderRepository = orderRepository;
@@ -35,6 +41,9 @@ public class IssueService : IIssueService
         _currentUser = currentUser;
         _queryValidator = queryValidator;
         _scanValidator = scanValidator;
+        _trackingPositionService = trackingPositionService ?? new TrackingPositionService();
+        _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository);
+        _notificationService = notificationService;
     }
 
     public async Task<PagedResult<IssueDto>> GetIssuesAsync(
@@ -116,16 +125,26 @@ public class IssueService : IIssueService
                 issue.SellerOrder.Status = SellerOrderStatuses.Preparing;
                 issue.SellerOrder.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    issue.SellerOrder.OrderId,
+                    issue.SellerOrder.SellerOrderId,
+                    SellerOrderStatuses.Confirmed,
+                    SellerOrderStatuses.Preparing,
+                    $"Kho bắt đầu soạn hàng ({issue.IssueCode})",
+                    userId,
+                    now,
+                    ct);
+
+                if (_notificationService != null && issue.SellerOrder.Order != null)
                 {
-                    OrderId = issue.SellerOrder.OrderId,
-                    SellerOrderId = issue.SellerOrder.SellerOrderId,
-                    FromStatus = SellerOrderStatuses.Confirmed,
-                    ToStatus = SellerOrderStatuses.Preparing,
-                    Reason = $"Kho bắt đầu soạn hàng ({issue.IssueCode})",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                    await _notificationService.CreateForUserAsync(
+                        issue.SellerOrder.Order.CustomerId,
+                        NotificationTypes.OrderPreparing,
+                        $"Kho đang soạn hàng cho đơn {issue.SellerOrder.Order.OrderCode}",
+                        $"Phiếu xuất {issue.IssueCode} đang được nhân viên kho chuẩn bị.",
+                        $"/orders/{issue.SellerOrder.OrderId}",
+                        cancellationToken: ct);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -229,16 +248,26 @@ public class IssueService : IIssueService
                 issue.SellerOrder.Status = SellerOrderStatuses.ReadyToShip;
                 issue.SellerOrder.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    issue.SellerOrder.OrderId,
+                    issue.SellerOrder.SellerOrderId,
+                    prevStatus,
+                    SellerOrderStatuses.ReadyToShip,
+                    $"Kho đã đóng gói xong ({issue.IssueCode})",
+                    userId,
+                    now,
+                    ct);
+
+                if (_notificationService != null && issue.SellerOrder.Order != null)
                 {
-                    OrderId = issue.SellerOrder.OrderId,
-                    SellerOrderId = issue.SellerOrder.SellerOrderId,
-                    FromStatus = prevStatus,
-                    ToStatus = SellerOrderStatuses.ReadyToShip,
-                    Reason = $"Kho đã đóng gói xong ({issue.IssueCode})",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                    await _notificationService.CreateForUserAsync(
+                        issue.SellerOrder.Order.CustomerId,
+                        NotificationTypes.OrderPreparing,
+                        $"Đơn {issue.SellerOrder.Order.OrderCode} đã đóng gói xong",
+                        "Kiện hàng đã đóng gói hoàn tất và sẵn sàng bàn giao đơn vị vận chuyển.",
+                        $"/orders/{issue.SellerOrder.OrderId}",
+                        cancellationToken: ct);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -316,16 +345,27 @@ public class IssueService : IIssueService
                 issue.SellerOrder.Status = SellerOrderStatuses.Shipped;
                 issue.SellerOrder.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
+                foreach (var shipment in issue.SellerOrder.Shipments)
                 {
-                    OrderId = issue.SellerOrder.OrderId,
-                    SellerOrderId = issue.SellerOrder.SellerOrderId,
-                    FromStatus = prevSoStatus,
-                    ToStatus = SellerOrderStatuses.Shipped,
-                    Reason = $"Kho đã xuất hàng ({issue.IssueCode})",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                    shipment.ShippedAt ??= now;
+                    shipment.EstimatedDeliveryAt ??= _trackingPositionService.CalculateEstimatedDeliveryAt(
+                        shipment.ShippedAt.Value,
+                        issue.SellerOrder.Warehouse?.Latitude,
+                        issue.SellerOrder.Warehouse?.Longitude,
+                        issue.SellerOrder.Order?.ShippingLatitude,
+                        issue.SellerOrder.Order?.ShippingLongitude);
+                    shipment.UpdatedAt = now;
+                }
+
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    issue.SellerOrder.OrderId,
+                    issue.SellerOrder.SellerOrderId,
+                    prevSoStatus,
+                    SellerOrderStatuses.Shipped,
+                    $"Kho đã xuất hàng ({issue.IssueCode})",
+                    userId,
+                    now,
+                    ct);
 
                 var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(issue.SellerOrder.Order);
                 if (nextOrderStatus != issue.SellerOrder.Order.OrderStatus)
@@ -334,15 +374,27 @@ public class IssueService : IIssueService
                     issue.SellerOrder.Order.OrderStatus = nextOrderStatus;
                     issue.SellerOrder.Order.UpdatedAt = now;
 
-                    await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                    {
-                        OrderId = issue.SellerOrder.OrderId,
-                        FromStatus = prevOrderStatus,
-                        ToStatus = nextOrderStatus,
-                        Reason = $"Đồng bộ từ phiếu xuất {issue.IssueCode}",
-                        ChangedBy = userId,
-                        CreatedAt = now
-                    }, ct);
+                    await _trackingEventWriter.WriteOrderStatusEventAsync(
+                        issue.SellerOrder.OrderId,
+                        null,
+                        prevOrderStatus,
+                        nextOrderStatus,
+                        $"Đồng bộ từ phiếu xuất {issue.IssueCode}",
+                        userId,
+                        now,
+                        ct);
+                }
+
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        issue.SellerOrder.Order.CustomerId,
+                        NotificationTypes.OrderShipped,
+                        $"Đơn {issue.SellerOrder.Order.OrderCode} đã xuất kho",
+                        $"Kiện hàng đã xuất kho ({issue.IssueCode}) và bàn giao cho đơn vị vận chuyển.",
+                        $"/orders/{issue.SellerOrder.OrderId}",
+                        sendCustomerEmailIfImportant: true,
+                        ct);
                 }
             }
 
@@ -412,16 +464,15 @@ public class IssueService : IIssueService
                 issue.SellerOrder.Status = SellerOrderStatuses.Pending;
                 issue.SellerOrder.UpdatedAt = now;
 
-                await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                {
-                    OrderId = issue.SellerOrder.OrderId,
-                    SellerOrderId = issue.SellerOrder.SellerOrderId,
-                    FromStatus = prevSoStatus,
-                    ToStatus = SellerOrderStatuses.Pending,
-                    Reason = $"Phiếu xuất {issue.IssueCode} bị hủy: {reason}",
-                    ChangedBy = userId,
-                    CreatedAt = now
-                }, ct);
+                await _trackingEventWriter.WriteOrderStatusEventAsync(
+                    issue.SellerOrder.OrderId,
+                    issue.SellerOrder.SellerOrderId,
+                    prevSoStatus,
+                    SellerOrderStatuses.Pending,
+                    $"Phiếu xuất {issue.IssueCode} bị hủy: {reason}",
+                    userId,
+                    now,
+                    ct);
 
                 var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(issue.SellerOrder.Order);
                 if (nextOrderStatus != issue.SellerOrder.Order.OrderStatus)
@@ -430,15 +481,15 @@ public class IssueService : IIssueService
                     issue.SellerOrder.Order.OrderStatus = nextOrderStatus;
                     issue.SellerOrder.Order.UpdatedAt = now;
 
-                    await _orderRepository.AddStatusHistoryAsync(new OrderStatusHistory
-                    {
-                        OrderId = issue.SellerOrder.OrderId,
-                        FromStatus = prevOrderStatus,
-                        ToStatus = nextOrderStatus,
-                        Reason = $"Đồng bộ từ hủy phiếu xuất {issue.IssueCode}",
-                        ChangedBy = userId,
-                        CreatedAt = now
-                    }, ct);
+                    await _trackingEventWriter.WriteOrderStatusEventAsync(
+                        issue.SellerOrder.OrderId,
+                        null,
+                        prevOrderStatus,
+                        nextOrderStatus,
+                        $"Đồng bộ từ hủy phiếu xuất {issue.IssueCode}",
+                        userId,
+                        now,
+                        ct);
                 }
             }
 

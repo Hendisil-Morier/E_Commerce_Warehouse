@@ -15,18 +15,34 @@ import { PAYMENT_METHOD_LABELS, type SellerOrderStatus } from "@/types/operation
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 
-type TabValue = "ALL" | SellerOrderStatus | "CANCELLED_RETURNED";
+type TabValue =
+  | "ALL"
+  | "Pending"
+  | "Preparing"
+  | "Shipping"
+  | "Delivered"
+  | "Cancelled"
+  | "Returns";
 
 const STATUS_TABS: Array<{ value: TabValue; label: string }> = [
   { value: "ALL", label: "Tất cả" },
   { value: "Pending", label: "Chờ xác nhận" },
-  { value: "Confirmed", label: "Đã xác nhận" },
-  { value: "Preparing", label: "Đang chuẩn bị" },
-  { value: "ReadyToShip", label: "Sẵn sàng giao" },
-  { value: "Shipped", label: "Đang giao" },
+  { value: "Preparing", label: "Chờ lấy hàng" },
+  { value: "Shipping", label: "Đang giao" },
   { value: "Delivered", label: "Đã giao" },
-  { value: "CANCELLED_RETURNED", label: "Hủy / Trả" },
+  { value: "Cancelled", label: "Đã hủy" },
+  { value: "Returns", label: "Trả hàng" },
 ];
+
+function classifySellerOrderTab(status: string): Exclude<TabValue, "ALL"> {
+  if (status === "Returned") return "Returns";
+  if (status === "Pending") return "Pending";
+  if (["Confirmed", "Preparing", "ReadyToShip"].includes(status)) return "Preparing";
+  if (["Shipped", "DeliveryFailed"].includes(status)) return "Shipping";
+  if (["Delivered", "Completed"].includes(status)) return "Delivered";
+  if (status === "Cancelled") return "Cancelled";
+  return "Pending";
+}
 
 const DEFAULT_FILTERS = { status: "ALL", q: "" };
 
@@ -52,24 +68,23 @@ export const SellerOrdersPage: React.FC = () => {
   const countByTab = useMemo(() => {
     const counts: Record<string, number> = {
       ALL: myOrders.length,
-      CANCELLED_RETURNED: myOrders.filter(
-        (o) => o.status === "Cancelled" || o.status === "Returned" || o.status === "DeliveryFailed"
-      ).length,
+      Pending: 0,
+      Preparing: 0,
+      Shipping: 0,
+      Delivered: 0,
+      Cancelled: 0,
+      Returns: 0,
     };
-    for (const tab of STATUS_TABS) {
-      if (tab.value !== "ALL" && tab.value !== "CANCELLED_RETURNED") {
-        counts[tab.value] = myOrders.filter((o) => o.status === tab.value).length;
-      }
+    for (const o of myOrders) {
+      const group = classifySellerOrderTab(o.status);
+      counts[group] = (counts[group] ?? 0) + 1;
     }
     return counts;
   }, [myOrders]);
 
   const filtered = useMemo(() => {
     return myOrders.filter((o) => {
-      if (filters.status === "CANCELLED_RETURNED") {
-        return ["Cancelled", "Returned", "DeliveryFailed"].includes(o.status);
-      }
-      if (filters.status !== "ALL" && o.status !== filters.status) {
+      if (filters.status !== "ALL" && classifySellerOrderTab(o.status) !== filters.status) {
         return false;
       }
       return true;

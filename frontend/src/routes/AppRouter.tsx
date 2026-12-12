@@ -74,6 +74,11 @@ const DirectChatPage = lazy(() =>
     default: m.DirectChatPage,
   }))
 );
+const NotificationsPage = lazy(() =>
+  import("@/features/notifications/pages/NotificationsPage").then((m) => ({
+    default: m.NotificationsPage,
+  }))
+);
 
 // Auth
 const LoginPage = lazy(() =>
@@ -81,6 +86,12 @@ const LoginPage = lazy(() =>
 );
 const RegisterPage = lazy(() =>
   import("@/features/auth/pages/RegisterPage").then((m) => ({ default: m.RegisterPage }))
+);
+const ForgotPasswordPage = lazy(() =>
+  import("@/features/auth/pages/ForgotPasswordPage").then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ChangePasswordPage = lazy(() =>
+  import("@/features/auth/pages/ChangePasswordPage").then((m) => ({ default: m.ChangePasswordPage }))
 );
 
 // Seller (S0–S9)
@@ -356,6 +367,14 @@ const router = createBrowserRouter([
                 path: ROUTES.ACCOUNT_MESSAGES,
                 element: withSuspense(<DirectChatPage mode="customer" />),
               },
+              {
+                path: ROUTES.CHANGE_PASSWORD,
+                element: withSuspense(<ChangePasswordPage />),
+              },
+              {
+                path: ROUTES.NOTIFICATIONS,
+                element: withSuspense(<NotificationsPage />),
+              },
             ],
           },
         ],
@@ -388,6 +407,7 @@ const router = createBrowserRouter([
           { path: "vouchers", element: withSuspense(<SellerVouchersPage />) },
           { path: "messages", element: withSuspense(<DirectChatPage mode="seller" />) },
           { path: "profile", element: withSuspense(<SellerProfilePage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -426,6 +446,7 @@ const router = createBrowserRouter([
           { path: "stock-counts", element: withSuspense(<WarehouseStockCountsPage />) },
           { path: "shipments", element: withSuspense(<WarehouseShipmentsPage />) },
           { path: "returns", element: withSuspense(<WarehouseReturnsPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -451,6 +472,7 @@ const router = createBrowserRouter([
           { path: "promotions", element: withSuspense(<AdminPromotionsPage />) },
           { path: "users", element: withSuspense(<AdminUsersPage />) },
           { path: "categories", element: withSuspense(<AdminCategoriesPage />) },
+          { path: "notifications", element: withSuspense(<NotificationsPage />) },
         ],
       },
     ],
@@ -462,6 +484,7 @@ const router = createBrowserRouter([
     children: [
       { path: ROUTES.LOGIN, element: withSuspense(<LoginPage />) },
       { path: ROUTES.REGISTER, element: withSuspense(<RegisterPage />) },
+      { path: ROUTES.FORGOT_PASSWORD, element: withSuspense(<ForgotPasswordPage />) },
     ],
   },
   { path: ROUTES.FORBIDDEN, element: <ForbiddenPage /> },

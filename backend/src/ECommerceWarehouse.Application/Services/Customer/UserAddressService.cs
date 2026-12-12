@@ -71,6 +71,8 @@ public class UserAddressService : IUserAddressService
             District = request.District.Trim(),
             Ward = request.Ward.Trim(),
             StreetAddress = request.StreetAddress.Trim(),
+            Latitude = request.Latitude,
+            Longitude = request.Longitude,
             IsDefault = shouldBeDefault,
             CreatedAt = now,
             UpdatedAt = now
@@ -80,21 +82,13 @@ public class UserAddressService : IUserAddressService
         {
             await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
-                var previousDefaults = existingAddresses.Where(a => a.IsDefault).ToList();
-                if (previousDefaults.Count > 0)
+                foreach (var oldAddr in existingAddresses.Where(a => a.IsDefault))
                 {
-                    foreach (var oldAddr in previousDefaults)
-                    {
-                        oldAddr.IsDefault = false;
-                        oldAddr.UpdatedAt = now;
-                        _unitOfWork.Repository<UserAddress>().Update(oldAddr);
-                    }
-
-                    // Pha 1: flush bỏ cờ mặc định cũ để giải phóng unique index (UserId, DefaultFlag)
-                    await _unitOfWork.SaveChangesAsync(ct);
+                    oldAddr.IsDefault = false;
+                    oldAddr.UpdatedAt = now;
+                    _unitOfWork.Repository<UserAddress>().Update(oldAddr);
                 }
 
-                // Pha 2: thêm địa chỉ mặc định mới
                 await _unitOfWork.Repository<UserAddress>().AddAsync(newAddress);
                 await _unitOfWork.SaveChangesAsync(ct);
             }, cancellationToken);
@@ -128,18 +122,11 @@ public class UserAddressService : IUserAddressService
         {
             await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
-                var previousDefaults = existingAddresses.Where(a => a.IsDefault && a.AddressId != addressId).ToList();
-                if (previousDefaults.Count > 0)
+                foreach (var oldAddr in existingAddresses.Where(a => a.IsDefault && a.AddressId != addressId))
                 {
-                    foreach (var oldAddr in previousDefaults)
-                    {
-                        oldAddr.IsDefault = false;
-                        oldAddr.UpdatedAt = now;
-                        _unitOfWork.Repository<UserAddress>().Update(oldAddr);
-                    }
-
-                    // Pha 1: flush bỏ cờ mặc định cũ trước khi gán cờ mới
-                    await _unitOfWork.SaveChangesAsync(ct);
+                    oldAddr.IsDefault = false;
+                    oldAddr.UpdatedAt = now;
+                    _unitOfWork.Repository<UserAddress>().Update(oldAddr);
                 }
 
                 address.RecipientName = request.RecipientName.Trim();
@@ -148,6 +135,8 @@ public class UserAddressService : IUserAddressService
                 address.District = request.District.Trim();
                 address.Ward = request.Ward.Trim();
                 address.StreetAddress = request.StreetAddress.Trim();
+                address.Latitude = request.Latitude;
+                address.Longitude = request.Longitude;
                 address.IsDefault = true;
                 address.UpdatedAt = now;
 
@@ -170,6 +159,8 @@ public class UserAddressService : IUserAddressService
             address.District = request.District.Trim();
             address.Ward = request.Ward.Trim();
             address.StreetAddress = request.StreetAddress.Trim();
+            address.Latitude = request.Latitude;
+            address.Longitude = request.Longitude;
             address.IsDefault = isDefault;
             address.UpdatedAt = now;
 
@@ -195,14 +186,11 @@ public class UserAddressService : IUserAddressService
             {
                 await _unitOfWork.ExecuteInTransactionAsync(async ct =>
                 {
-                    // Pha 1: xóa địa chỉ mặc định cũ và flush trước để giải phóng UQ_UserAddresses_Default
-                    _unitOfWork.Repository<UserAddress>().Remove(address);
-                    await _unitOfWork.SaveChangesAsync(ct);
-
-                    // Pha 2: gán địa chỉ kế tiếp làm mặc định
                     nextDefault.IsDefault = true;
                     nextDefault.UpdatedAt = DateTime.UtcNow;
                     _unitOfWork.Repository<UserAddress>().Update(nextDefault);
+
+                    _unitOfWork.Repository<UserAddress>().Remove(address);
                     await _unitOfWork.SaveChangesAsync(ct);
                 }, cancellationToken);
                 return;
@@ -230,18 +218,11 @@ public class UserAddressService : IUserAddressService
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var previousDefaults = existingAddresses.Where(a => a.IsDefault && a.AddressId != addressId).ToList();
-            if (previousDefaults.Count > 0)
+            foreach (var oldAddr in existingAddresses.Where(a => a.IsDefault && a.AddressId != addressId))
             {
-                foreach (var oldAddr in previousDefaults)
-                {
-                    oldAddr.IsDefault = false;
-                    oldAddr.UpdatedAt = now;
-                    _unitOfWork.Repository<UserAddress>().Update(oldAddr);
-                }
-
-                // Pha 1: flush bỏ cờ mặc định cũ trước khi gán mặc định mới
-                await _unitOfWork.SaveChangesAsync(ct);
+                oldAddr.IsDefault = false;
+                oldAddr.UpdatedAt = now;
+                _unitOfWork.Repository<UserAddress>().Update(oldAddr);
             }
 
             address.IsDefault = true;
@@ -276,6 +257,8 @@ public class UserAddressService : IUserAddressService
             Ward = address.Ward,
             StreetAddress = address.StreetAddress,
             FullAddress = $"{address.StreetAddress}, {address.Ward}, {address.District}, {address.Province}",
+            Latitude = address.Latitude,
+            Longitude = address.Longitude,
             IsDefault = address.IsDefault,
             CreatedAt = address.CreatedAt,
             UpdatedAt = address.UpdatedAt

@@ -31,6 +31,8 @@ public static class DependencyInjection
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<ISellerOrderService, SellerOrderService>();
         services.AddScoped<IIssueService, IssueService>();
+        services.AddScoped<ITrackingPositionService, TrackingPositionService>();
+        services.AddScoped<ITrackingEventWriter, TrackingEventWriter>();
         services.AddScoped<IShipmentService, ShipmentService>();
         services.AddScoped<IShippingRateService, ShippingRateService>();
         services.AddScoped<IReturnService, ReturnService>();
@@ -40,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IWishlistService, WishlistService>();
+        services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISettlementService, SettlementService>();
         services.AddScoped<IPromotionService, PromotionService>();
         services.AddScoped<IChatService, ChatService>();

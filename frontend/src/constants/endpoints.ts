@@ -2,7 +2,13 @@ export const API_ENDPOINTS = {
   AUTH: {
     LOGIN: "/api/v1/Auth/login",
     REGISTER: "/api/v1/Auth/register",
+    SEND_REGISTER_OTP: "/api/v1/auth/register/send-otp",
     REFRESH: "/api/v1/Auth/refresh",
+    FORGOT_PASSWORD: "/api/v1/Auth/forgot-password",
+    VERIFY_OTP: "/api/v1/Auth/verify-otp",
+    RESET_PASSWORD: "/api/v1/Auth/reset-password",
+    CHANGE_PASSWORD: "/api/v1/Auth/change-password",
+    GOOGLE: "/api/v1/Auth/google",
   },
   SELLERS: {
     BASE: "/api/v1/sellers",
@@ -81,9 +87,31 @@ export const API_ENDPOINTS = {
   },
   ORDERS: {
     BASE: "/api/v1/orders",
+    STATUS_COUNTS: "/api/v1/orders/status-counts",
     BY_ID: (orderId: number) => `/api/v1/orders/${orderId}`,
+    TRACKING: (orderId: number) => `/api/v1/orders/${orderId}/tracking`,
     CANCEL: (orderId: number) => `/api/v1/orders/${orderId}/cancel`,
+    CANCEL_SELLER_ORDER: (orderId: number, sellerOrderId: number) =>
+      `/api/v1/orders/${orderId}/seller-orders/${sellerOrderId}/cancel`,
+    CONFIRM_RECEIVED: (orderId: number, sellerOrderId: number) =>
+      `/api/v1/orders/${orderId}/seller-orders/${sellerOrderId}/confirm-received`,
     PAYMENTS: (orderId: number) => `/api/v1/orders/${orderId}/payments`,
+  },
+  SELLER_ORDERS: {
+    BASE: "/api/v1/seller/orders",
+    STATUS_COUNTS: "/api/v1/seller/orders/status-counts",
+  },
+  NOTIFICATIONS: {
+    BASE: "/api/v1/notifications",
+    UNREAD_COUNT: "/api/v1/notifications/unread-count",
+    READ: (notificationId: number) => `/api/v1/notifications/${notificationId}/read`,
+    READ_ALL: "/api/v1/notifications/read-all",
+  },
+  SHIPMENTS: {
+    BASE: "/api/v1/shipments",
+    FAIL: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/fail`,
+    REDELIVER: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/redeliver`,
+    RETURN: (shipmentId: number) => `/api/v1/shipments/${shipmentId}/return`,
   },
 } as const;
 

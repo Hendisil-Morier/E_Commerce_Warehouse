@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, CreditCard, MapPin, QrCode, RefreshCw, Star, Store, XCircle } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, Copy, CreditCard, MapPin, QrCode, RefreshCw, Star, Store, XCircle } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/Textarea";
 import { ROUTES } from "@/constants/routes";
 import {
   useCancelOrderMutation,
+  useCancelSellerOrderMutation,
+  useConfirmReceivedMutation,
   useMyOrderDetail,
   usePayOrderMutation,
 } from "@/features/customer/hooks/useOrders";
@@ -34,10 +36,14 @@ export const CustomerOrderDetailPage: React.FC = () => {
     Number.isFinite(orderId) ? orderId : null
   );
   const cancelMutation = useCancelOrderMutation();
+  const cancelSellerOrderMutation = useCancelSellerOrderMutation();
+  const confirmReceivedMutation = useConfirmReceivedMutation();
   const payMutation = usePayOrderMutation();
 
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelTargetSellerOrderId, setCancelTargetSellerOrderId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
+  const [confirmReceivedTargetId, setConfirmReceivedTargetId] = useState<number | null>(null);
   const [vnPayLoading, setVnPayLoading] = useState(false);
   const [sePayQr, setSePayQr] = useState<SePayQrInfoDto | null>(null);
   const [sePayLoading, setSePayLoading] = useState(false);
@@ -234,18 +240,41 @@ export const CustomerOrderDetailPage: React.FC = () => {
       return;
     }
     try {
-      await cancelMutation.mutateAsync({
-        orderId: order.orderId,
-        payload: { reason: cancelReason.trim() },
-      });
-      toast.success("Đã hủy đơn hàng và giải phóng tồn kho giữ chỗ.");
+      if (cancelTargetSellerOrderId !== null) {
+        await cancelSellerOrderMutation.mutateAsync({
+          orderId: order.orderId,
+          sellerOrderId: cancelTargetSellerOrderId,
+          payload: { reason: cancelReason.trim() },
+        });
+        toast.success("Đã hủy kiện hàng và giải phóng tồn kho giữ chỗ.");
+      } else {
+        await cancelMutation.mutateAsync({
+          orderId: order.orderId,
+          payload: { reason: cancelReason.trim() },
+        });
+        toast.success("Đã hủy đơn hàng và giải phóng tồn kho giữ chỗ.");
+      }
       setShowCancelModal(false);
+      setCancelTargetSellerOrderId(null);
       setCancelReason("");
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
   };
 
+  const handleConfirmReceived = async () => {
+    if (confirmReceivedTargetId === null) return;
+    try {
+      await confirmReceivedMutation.mutateAsync({
+        orderId: order.orderId,
+        sellerOrderId: confirmReceivedTargetId,
+      });
+      toast.success("Đã xác nhận nhận hàng thành công. Cảm ơn bạn!");
+      setConfirmReceivedTargetId(null);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
@@ -367,33 +396,67 @@ export const CustomerOrderDetailPage: React.FC = () => {
       </div>
 
       {/* Đơn con theo từng Shop */}
-      {order.sellerOrders.map((so) => (
-        <div key={so.sellerOrderId} className="ks-cart-shop-card">
-          <div className="ks-cart-shop-head">
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600 }}>
-              <Store size={16} /> {so.sellerBusinessName}
+      {order.sellerOrders.map((so) => {
+        const canCancelPackage =
+          order.orderStatus !== "Cancelled" &&
+          order.orderStatus !== "Expired" &&
+          !["Shipped", "Delivered", "Completed", "Returned", "DeliveryFailed", "Cancelled"].includes(
+            so.status
+          );
+        const canConfirmPackage = so.status === "Delivered";
+
+        return (
+          <div key={so.sellerOrderId} className="ks-cart-shop-card">
+            <div className="ks-cart-shop-head">
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600 }}>
+                <Store size={16} /> {so.sellerBusinessName}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <StatusBadge status={so.status} domain="sellerOrder" />
+                {canConfirmPackage && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leftIcon={<CheckCircle2 size={14} />}
+                    onClick={() => setConfirmReceivedTargetId(so.sellerOrderId)}
+                  >
+                    Đã nhận hàng
+                  </Button>
+                )}
+                {canCancelPackage && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    leftIcon={<XCircle size={14} />}
+                    onClick={() => {
+                      setCancelTargetSellerOrderId(so.sellerOrderId);
+                      setShowCancelModal(true);
+                    }}
+                  >
+                    Hủy kiện
+                  </Button>
+                )}
+              </div>
             </div>
-            <StatusBadge status={so.status} />
-          </div>
-          <div style={{ padding: "8px 18px" }}>
-            {so.items.map((item) => (
-              <div
-                key={item.orderItemId}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: "10px 0",
-                  borderBottom: "1px solid var(--color-border)",
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: "14px" }}>{item.productName}</div>
-                  <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
-                    SKU: {item.sku} • SL: {item.quantity} × {formatCurrency(item.unitPrice)}
+            <div style={{ padding: "8px 18px" }}>
+              {so.items.map((item) => (
+                <div
+                  key={item.orderItemId}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    padding: "10px 0",
+                    borderBottom: "1px solid var(--color-border)",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: "14px" }}>{item.productName}</div>
+                    <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                      SKU: {item.sku} • SL: {item.quantity} × {formatCurrency(item.unitPrice)}
+                    </div>
                   </div>
-                </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                    {so.status === "Delivered" && (
+                    {(so.status === "Delivered" || so.status === "Completed") && (
                       <Button
                         size="sm"
                         variant={reviewedItemIds.includes(item.orderItemId) ? "secondary" : "primary"}
@@ -414,16 +477,17 @@ export const CustomerOrderDetailPage: React.FC = () => {
                     )}
                     <strong className="ks-tabular">{formatCurrency(item.lineTotal)}</strong>
                   </div>
+                </div>
+              ))}
+              <div style={{ display: "flex", justifyContent: "flex-end", padding: "10px 0", fontSize: "14px" }}>
+                <span>
+                  Tạm tính shop: <strong className="ks-tabular">{formatCurrency(so.subtotal)}</strong>
+                </span>
               </div>
-            ))}
-            <div style={{ display: "flex", justifyContent: "flex-end", padding: "10px 0", fontSize: "14px" }}>
-              <span>
-                Tạm tính shop: <strong className="ks-tabular">{formatCurrency(so.subtotal)}</strong>
-              </span>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
 
       <Modal
         open={reviewTarget !== null}
@@ -691,11 +755,18 @@ export const CustomerOrderDetailPage: React.FC = () => {
 
       <Modal
         open={showCancelModal}
-        title="Xác nhận hủy đơn hàng"
-        onClose={() => setShowCancelModal(false)}
+        title={
+          cancelTargetSellerOrderId !== null
+            ? "Xác nhận hủy kiện hàng"
+            : "Xác nhận hủy đơn hàng"
+        }
+        onClose={() => {
+          setShowCancelModal(false);
+          setCancelTargetSellerOrderId(null);
+        }}
       >
         <form onSubmit={(e) => void handleCancel(e)} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <FormField label="Lý do hủy đơn" required>
+          <FormField label="Lý do hủy" required>
             <Textarea
               required
               rows={3}
@@ -705,14 +776,54 @@ export const CustomerOrderDetailPage: React.FC = () => {
             />
           </FormField>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-            <Button type="button" variant="secondary" onClick={() => setShowCancelModal(false)}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setShowCancelModal(false);
+                setCancelTargetSellerOrderId(null);
+              }}
+            >
               Đóng
             </Button>
-            <Button type="submit" variant="danger" loading={cancelMutation.isPending}>
+            <Button
+              type="submit"
+              variant="danger"
+              loading={cancelMutation.isPending || cancelSellerOrderMutation.isPending}
+            >
               Xác nhận hủy
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={confirmReceivedTargetId !== null}
+        title="Xác nhận đã nhận hàng"
+        onClose={() => setConfirmReceivedTargetId(null)}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <p style={{ margin: 0, fontSize: "14px", color: "var(--color-text)" }}>
+            Bạn xác nhận đã nhận đủ hàng và hài lòng với kiện hàng này? Sau khi xác nhận, đơn hàng sẽ chuyển sang trạng thái <strong>Hoàn thành</strong>.
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setConfirmReceivedTargetId(null)}
+            >
+              Chưa nhận được
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={confirmReceivedMutation.isPending}
+              onClick={() => void handleConfirmReceived()}
+            >
+              Đã nhận hàng
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

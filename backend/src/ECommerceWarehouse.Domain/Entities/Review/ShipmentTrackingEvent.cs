@@ -13,7 +13,7 @@ public class ShipmentTrackingEvent
     public decimal? Latitude { get; set; }
     public decimal? Longitude { get; set; }
     public DateTime EventTime { get; set; } = DateTime.UtcNow;
-    public long? CreatedBy { get; set; }
+    public long? CreatedByUserId { get; set; }
 
     public Shipment Shipment { get; set; } = null!;
     public User? CreatedByUser { get; set; }
