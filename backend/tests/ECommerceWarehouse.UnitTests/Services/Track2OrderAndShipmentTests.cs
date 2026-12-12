@@ -237,12 +237,18 @@ public class Track2OrderAndShipmentTests
 
     private sealed class StubIssueRepo : IInventoryIssueRepository
     {
+        private readonly InMemoryOrderRepo? _orderRepo;
+        public StubIssueRepo(InMemoryOrderRepo? orderRepo = null) => _orderRepo = orderRepo;
+
         public Task<PagedResult<ECommerceWarehouse.Application.DTOs.Warehouse.IssueDto>> GetPagedAsync(ECommerceWarehouse.Application.DTOs.Warehouse.IssueQueryDto query, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<InventoryIssue?> GetByIdWithDetailsAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<InventoryIssue?> GetByIdWithDetailsForUpdateAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ECommerceWarehouse.Application.DTOs.Warehouse.IssueDto?> GetDtoByIdAsync(long issueId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> ExistsForSellerOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default) => Task.FromResult(false);
-        public Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default) => Task.FromResult<List<InventoryIssue>>([]);
+        public Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default)
+            => Task.FromResult(_orderRepo == null
+                ? new List<InventoryIssue>()
+                : _orderRepo.UnDispatchedIssues.Where(i => i.SellerOrderId.HasValue && sellerOrderIds.Contains(i.SellerOrderId.Value)).ToList());
         public Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
@@ -255,7 +261,7 @@ public class Track2OrderAndShipmentTests
         => new(
             orderRepo,
             refundRepo ?? new StubRefundRepo(),
-            new StubIssueRepo(),
+            new StubIssueRepo(orderRepo),
             ledger ?? new SpyInventoryLedger(),
             new StubUnitOfWork(),
             user ?? new StubCurrentUser(),

@@ -1,4 +1,6 @@
 using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.DTOs.Identity;
 using ECommerceWarehouse.Application.Services;
@@ -73,14 +75,30 @@ public class AuthServiceRegisterTests
         var roles = new InMemoryRepo<Role>();
         var userRoles = new InMemoryRepo<UserRole>();
         var refreshTokens = new InMemoryRepo<RefreshToken>();
+        var emailOtps = new InMemoryRepo<EmailVerificationOtp>();
 
         roles.Items.Add(new Role { RoleId = 1, RoleName = RoleNames.Customer });
+        var otpHash = Convert.ToHexString(
+            HMACSHA256.HashData(
+                Encoding.UTF8.GetBytes("SuperSecretTestSigningKeyForUnitTests1234567890!"),
+                Encoding.UTF8.GetBytes("123456")))
+            .ToLowerInvariant();
+        emailOtps.Items.Add(new EmailVerificationOtp
+        {
+            OtpId = 1,
+            Email = "validuser.c08@example.com",
+            OtpHash = otpHash,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(5),
+            CreatedAt = DateTime.UtcNow,
+            IsUsed = false
+        });
 
         var uow = new SpyUnitOfWork();
         uow.Register(users);
         uow.Register(roles);
         uow.Register(userRoles);
         uow.Register(refreshTokens);
+        uow.Register(emailOtps);
 
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -190,6 +208,7 @@ public class AuthServiceRegisterTests
             FullName = "  Nguyễn Văn Hợp Lệ  ",
             Username = "validuser_c08",
             Email = "ValidUser.C08@example.com",
+            Otp = "123456",
             PhoneNumber = "0912345678",
             Password = "StrongPassword123"
         }, "127.0.0.1");

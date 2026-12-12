@@ -34,6 +34,8 @@ public class AuthService : IAuthService
     private readonly IEmailSender? _emailSender;
     private readonly IGoogleTokenValidator? _googleTokenValidator;
     private readonly ILogger<AuthService>? _logger;
+    private readonly IRefreshTokenRepository? _refreshTokenRepository;
+    private readonly ILoginAttemptTracker _loginAttemptTracker;
 
     public AuthService(
         IUnitOfWork unitOfWork,
@@ -46,7 +48,9 @@ public class AuthService : IAuthService
         IValidator<ResetPasswordRequestDto>? resetPasswordValidator = null,
         IValidator<ChangePasswordRequestDto>? changePasswordValidator = null,
         IGoogleTokenValidator? googleTokenValidator = null,
-        IValidator<GoogleLoginRequestDto>? googleLoginValidator = null)
+        IValidator<GoogleLoginRequestDto>? googleLoginValidator = null,
+        IRefreshTokenRepository? refreshTokenRepository = null,
+        ILoginAttemptTracker? loginAttemptTracker = null)
     {
         _unitOfWork = unitOfWork;
         _configuration = configuration;
@@ -60,8 +64,16 @@ public class AuthService : IAuthService
         _resetPasswordValidator = resetPasswordValidator ?? new ResetPasswordRequestValidator();
         _changePasswordValidator = changePasswordValidator ?? new ChangePasswordRequestValidator();
         _googleLoginValidator = googleLoginValidator ?? new GoogleLoginRequestValidator();
+        _refreshTokenRepository = refreshTokenRepository;
+        _loginAttemptTracker = loginAttemptTracker ?? new InMemoryLoginAttemptTracker();
         _passwordHasher = new PasswordHasher<User>();
     }
+
+    /// <summary>
+    /// Băm SHA-256 chuỗi refresh token thô trước khi lưu hoặc tra cứu cột RefreshTokens.TokenHash.
+    /// </summary>
+    public static string ComputeTokenHash(string rawToken)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken))).ToLowerInvariant();
 
     public async Task SendRegisterOtpAsync(SendRegisterOtpRequestDto model, CancellationToken cancellationToken = default)
     {
@@ -159,6 +171,28 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterRequestDto model, string ipAddress)
     {
+        // 0. Kiểm tra Họ tên & Mật khẩu bắt buộc
+        if (string.IsNullOrWhiteSpace(model.FullName))
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập họ và tên.", 400);
+        }
+
+        var cleanFullName = model.FullName.Trim();
+        if (cleanFullName.Length > 150)
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Họ và tên không được vượt quá 150 ký tự.", 400);
+        }
+
+        if (string.IsNullOrWhiteSpace(model.Password))
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập mật khẩu.", 400);
+        }
+
+        if (model.Password.Length < 6 || model.Password.Length > 128)
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Mật khẩu phải có từ 6 đến 128 ký tự.", 400);
+        }
+
         // 1. Kiểm tra định dạng Email hợp lệ (không ép cứng @gmail.com)
         if (string.IsNullOrWhiteSpace(model.Email) ||
             !Regex.IsMatch(model.Email.Trim(), @"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"))
@@ -245,7 +279,7 @@ public class AuthService : IAuthService
 
         var user = new User
         {
-            FullName = model.FullName.Trim(),
+            FullName = cleanFullName,
             Email = cleanEmail,
             Username = !string.IsNullOrWhiteSpace(model.Username) ? model.Username.Trim() : null,
             PhoneNumber = cleanPhone,
@@ -265,7 +299,7 @@ public class AuthService : IAuthService
 
         var primaryRole = userRolesList.FirstOrDefault() ?? "Customer";
         var accessToken = string.Empty;
-        var refreshToken = null as RefreshToken;
+        var rawRefreshToken = string.Empty;
 
         try
         {
@@ -292,7 +326,7 @@ public class AuthService : IAuthService
                     await _unitOfWork.Repository<Seller>().AddAsync(new Seller
                     {
                         UserId = user.UserId,
-                        BusinessName = !string.IsNullOrWhiteSpace(model.ShopName) ? model.ShopName : model.FullName,
+                        BusinessName = !string.IsNullOrWhiteSpace(model.ShopName) ? model.ShopName.Trim() : cleanFullName,
                         Status = SellerStatus.Pending,
                         CommissionRate = 5.00m,
                         CreatedAt = utcNow
@@ -300,8 +334,9 @@ public class AuthService : IAuthService
                 }
 
                 accessToken = GenerateJwtToken(user, userRolesList);
-                refreshToken = GenerateRefreshToken(ipAddress, user.UserId);
-                await _unitOfWork.Repository<RefreshToken>().AddAsync(refreshToken);
+                var generated = GenerateRefreshToken(ipAddress, user.UserId);
+                rawRefreshToken = generated.RawToken;
+                await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
                 await _unitOfWork.SaveChangesAsync(ct);
             });
         }
@@ -310,7 +345,7 @@ public class AuthService : IAuthService
             throw new BusinessException(ErrorCodes.EmailAlreadyExists, "Email này đã được sử dụng.", 409);
         }
 
-        return BuildAuthResponse(user, primaryRole, userRolesList, accessToken, refreshToken!.TokenHash);
+        return BuildAuthResponse(user, primaryRole, userRolesList, accessToken, rawRefreshToken);
     }
 
     private static bool IsUniqueEmailViolation(Exception ex)
@@ -332,13 +367,49 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponseDto> LoginAsync(LoginRequestDto model, string ipAddress)
     {
+        if (string.IsNullOrWhiteSpace(model.Email) || string.IsNullOrEmpty(model.Password))
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập email/tên đăng nhập và mật khẩu.", 400);
+        }
+
+        var identifier = model.Email.Trim();
+        var lockKey = $"login:{identifier.ToLowerInvariant()}";
+
+        if (_loginAttemptTracker.IsLockedOut(lockKey, out var retryAfter))
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+            throw new BusinessException(
+                ErrorCodes.AccountLocked,
+                $"Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau {seconds} giây.",
+                429);
+        }
+
         // Cho phép đăng nhập bằng cả Email hoặc Tên đăng nhập (Username)
         var users = await _unitOfWork.Repository<User>().FindAsync(u =>
-            u.Email == model.Email || (u.Username != null && u.Username == model.Email));
+            u.Email == identifier || (u.Username != null && u.Username == identifier));
         var user = users.FirstOrDefault();
 
         if (user == null)
         {
+            _loginAttemptTracker.RecordFailure(lockKey);
+            throw new BusinessException(ErrorCodes.InvalidCredentials, "Email hoặc mật khẩu không chính xác.", 401);
+        }
+
+        var userLockKey = $"login:u:{user.UserId}";
+        if (_loginAttemptTracker.IsLockedOut(userLockKey, out var userRetryAfter))
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(userRetryAfter.TotalSeconds));
+            throw new BusinessException(
+                ErrorCodes.AccountLocked,
+                $"Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau {seconds} giây.",
+                429);
+        }
+
+        var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, model.Password);
+        if (result == PasswordVerificationResult.Failed)
+        {
+            _loginAttemptTracker.RecordFailure(lockKey);
+            _loginAttemptTracker.RecordFailure(userLockKey);
             throw new BusinessException(ErrorCodes.InvalidCredentials, "Email hoặc mật khẩu không chính xác.", 401);
         }
 
@@ -347,22 +418,19 @@ public class AuthService : IAuthService
             throw new BusinessException(ErrorCodes.AccountLocked, "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.", 403);
         }
 
-        var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, model.Password);
-        if (result == PasswordVerificationResult.Failed)
-        {
-            throw new BusinessException(ErrorCodes.InvalidCredentials, "Email hoặc mật khẩu không chính xác.", 401);
-        }
+        _loginAttemptTracker.Reset(lockKey);
+        _loginAttemptTracker.Reset(userLockKey);
 
         var roleNames = await GetUserRolesAsync(user.UserId);
         var primaryRole = DeterminePrimaryRole(roleNames);
 
         var accessToken = GenerateJwtToken(user, roleNames);
-        var refreshToken = GenerateRefreshToken(ipAddress, user.UserId);
+        var generated = GenerateRefreshToken(ipAddress, user.UserId);
 
-        await _unitOfWork.Repository<RefreshToken>().AddAsync(refreshToken);
+        await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
         await _unitOfWork.SaveChangesAsync();
 
-        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, refreshToken.TokenHash);
+        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, generated.RawToken);
     }
 
     public async Task<AuthResponseDto> RefreshTokenAsync(
@@ -372,55 +440,99 @@ public class AuthService : IAuthService
     {
         await _refreshTokenValidator.ValidateAndThrowAsync(model, cancellationToken);
 
-        var incomingToken = model.RefreshToken.Trim();
-        var matchingTokens = await _unitOfWork.Repository<RefreshToken>()
-            .FindAsync(rt => rt.TokenHash == incomingToken);
-        var existingToken = matchingTokens.FirstOrDefault();
-
+        var incomingHash = ComputeTokenHash(model.RefreshToken.Trim());
         var utcNow = DateTime.UtcNow;
-        if (existingToken == null || existingToken.RevokedAt != null || existingToken.ExpiresAt <= utcNow)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidRefreshToken,
-                "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
-                401);
-        }
 
-        var user = await _unitOfWork.Repository<User>().GetByIdAsync(existingToken.UserId);
-        if (user == null)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidRefreshToken,
-                "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
-                401);
-        }
-
-        if (!user.IsActive)
-        {
-            throw new BusinessException(
-                ErrorCodes.AccountLocked,
-                "Tài khoản của bạn đang bị khóa.",
-                403);
-        }
-
-        // Tải lại danh sách Role mới nhất từ UserRoles (ví dụ ngay sau khi Customer được duyệt thành Seller)
-        var roleNames = await GetUserRolesAsync(user.UserId);
-        var primaryRole = DeterminePrimaryRole(roleNames);
-
-        var accessToken = GenerateJwtToken(user, roleNames);
-        var newRefreshToken = GenerateRefreshToken(ipAddress, user.UserId);
+        bool replayDetected = false;
+        AuthResponseDto? response = null;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var existingToken = _refreshTokenRepository != null
+                ? await _refreshTokenRepository.GetByTokenHashForUpdateAsync(incomingHash, ct)
+                : (await _unitOfWork.Repository<RefreshToken>().FindAsync(rt => rt.TokenHash == incomingHash)).FirstOrDefault();
+
+            if (existingToken == null)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidRefreshToken,
+                    "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
+                    401);
+            }
+
+            if (existingToken.RevokedAt != null)
+            {
+                if (_refreshTokenRepository != null)
+                {
+                    await _refreshTokenRepository.RevokeAllActiveForUserAsync(existingToken.UserId, utcNow, ct);
+                }
+                else
+                {
+                    var activeUserTokens = await _unitOfWork.Repository<RefreshToken>()
+                        .FindAsync(rt => rt.UserId == existingToken.UserId && rt.RevokedAt == null);
+                    foreach (var activeToken in activeUserTokens)
+                    {
+                        activeToken.RevokedAt = utcNow;
+                        _unitOfWork.Repository<RefreshToken>().Update(activeToken);
+                    }
+                }
+
+                await _unitOfWork.SaveChangesAsync(ct);
+                replayDetected = true;
+                return;
+            }
+
+            if (existingToken.ExpiresAt <= utcNow)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidRefreshToken,
+                    "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
+                    401);
+            }
+
+            var user = await _unitOfWork.Repository<User>().GetByIdAsync(existingToken.UserId);
+            if (user == null)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidRefreshToken,
+                    "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.",
+                    401);
+            }
+
+            if (!user.IsActive)
+            {
+                throw new BusinessException(
+                    ErrorCodes.AccountLocked,
+                    "Tài khoản của bạn đang bị khóa.",
+                    403);
+            }
+
+            // Tải lại danh sách Role mới nhất từ UserRoles (ví dụ ngay sau khi Customer được duyệt thành Seller)
+            var roleNames = await GetUserRolesAsync(user.UserId);
+            var primaryRole = DeterminePrimaryRole(roleNames);
+
+            var accessToken = GenerateJwtToken(user, roleNames);
+            var generated = GenerateRefreshToken(ipAddress, user.UserId);
+
             existingToken.RevokedAt = utcNow;
-            existingToken.ReplacedByHash = newRefreshToken.TokenHash;
+            existingToken.ReplacedByHash = generated.Entity.TokenHash;
 
             _unitOfWork.Repository<RefreshToken>().Update(existingToken);
-            await _unitOfWork.Repository<RefreshToken>().AddAsync(newRefreshToken);
+            await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
             await _unitOfWork.SaveChangesAsync(ct);
+
+            response = BuildAuthResponse(user, primaryRole, roleNames, accessToken, generated.RawToken);
         }, cancellationToken);
 
-        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, newRefreshToken.TokenHash);
+        if (replayDetected || response == null)
+        {
+            throw new BusinessException(
+                ErrorCodes.InvalidRefreshToken,
+                "Phát hiện phiên đăng nhập bất thường, toàn bộ phiên đã bị thu hồi. Vui lòng đăng nhập lại.",
+                401);
+        }
+
+        return response;
     }
 
     public async Task LogoutAsync(LogoutRequestDto model, CancellationToken cancellationToken = default)
@@ -430,9 +542,9 @@ public class AuthService : IAuthService
             return;
         }
 
-        var incomingToken = model.RefreshToken.Trim();
+        var incomingHash = ComputeTokenHash(model.RefreshToken.Trim());
         var matchingTokens = await _unitOfWork.Repository<RefreshToken>()
-            .FindAsync(rt => rt.TokenHash == incomingToken);
+            .FindAsync(rt => rt.TokenHash == incomingHash);
         var existingToken = matchingTokens.FirstOrDefault();
 
         if (existingToken != null && existingToken.RevokedAt == null)
@@ -591,7 +703,7 @@ public class AuthService : IAuthService
         var roleNames = await GetUserRolesAsync(user.UserId);
         var primaryRole = DeterminePrimaryRole(roleNames);
         var accessToken = GenerateJwtToken(user, roleNames);
-        var newRefreshToken = GenerateRefreshToken(ipAddress, user.UserId);
+        var generated = GenerateRefreshToken(ipAddress, user.UserId);
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
@@ -607,11 +719,11 @@ public class AuthService : IAuthService
                 _unitOfWork.Repository<RefreshToken>().Update(token);
             }
 
-            await _unitOfWork.Repository<RefreshToken>().AddAsync(newRefreshToken);
+            await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, newRefreshToken.TokenHash);
+        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, generated.RawToken);
     }
 
     public async Task<AuthResponseDto> GoogleLoginAsync(
@@ -640,7 +752,7 @@ public class AuthService : IAuthService
             .FirstOrDefault();
 
         User user;
-        RefreshToken refreshToken = null!;
+        string rawRefreshToken = string.Empty;
 
         if (bySubject != null)
         {
@@ -657,8 +769,9 @@ public class AuthService : IAuthService
                 _unitOfWork.Repository<User>().Update(user);
             }
 
-            refreshToken = GenerateRefreshToken(ipAddress, user.UserId);
-            await _unitOfWork.Repository<RefreshToken>().AddAsync(refreshToken);
+            var generated = GenerateRefreshToken(ipAddress, user.UserId);
+            rawRefreshToken = generated.RawToken;
+            await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
         else
@@ -704,8 +817,9 @@ public class AuthService : IAuthService
                         _unitOfWork.Repository<RefreshToken>().Update(token);
                     }
 
-                    refreshToken = GenerateRefreshToken(ipAddress, user.UserId);
-                    await _unitOfWork.Repository<RefreshToken>().AddAsync(refreshToken);
+                    var generated = GenerateRefreshToken(ipAddress, user.UserId);
+                    rawRefreshToken = generated.RawToken;
+                    await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
                     await _unitOfWork.SaveChangesAsync(ct);
                 }, cancellationToken);
             }
@@ -744,8 +858,9 @@ public class AuthService : IAuthService
                         });
                     }
 
-                    refreshToken = GenerateRefreshToken(ipAddress, user.UserId);
-                    await _unitOfWork.Repository<RefreshToken>().AddAsync(refreshToken);
+                    var generated = GenerateRefreshToken(ipAddress, user.UserId);
+                    rawRefreshToken = generated.RawToken;
+                    await _unitOfWork.Repository<RefreshToken>().AddAsync(generated.Entity);
                     await _unitOfWork.SaveChangesAsync(ct);
                 }, cancellationToken);
             }
@@ -754,7 +869,7 @@ public class AuthService : IAuthService
         var roleNames = await GetUserRolesAsync(user.UserId);
         var primaryRole = DeterminePrimaryRole(roleNames);
         var accessToken = GenerateJwtToken(user, roleNames);
-        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, refreshToken.TokenHash);
+        return BuildAuthResponse(user, primaryRole, roleNames, accessToken, rawRefreshToken);
     }
 
     private async Task<(User User, PasswordResetOtp Otp)> ValidateLatestOtpAsync(
@@ -898,8 +1013,12 @@ public class AuthService : IAuthService
     private string GenerateJwtToken(User user, IEnumerable<string> roles)
     {
         var jwtSettings = _configuration.GetSection("JwtSettings");
-        var secretKey = jwtSettings["Secret"] ?? throw new InvalidOperationException("JWT Secret not configured");
-        var key = Encoding.ASCII.GetBytes(secretKey);
+        var secretKey = jwtSettings["Secret"];
+        if (string.IsNullOrWhiteSpace(secretKey) || Encoding.UTF8.GetByteCount(secretKey) < 32)
+        {
+            throw new InvalidOperationException("JwtSettings:Secret phải được cấu hình và có tối thiểu 32 bytes (UTF-8).");
+        }
+        var key = Encoding.UTF8.GetBytes(secretKey);
 
         var claims = new List<Claim>
         {
@@ -918,10 +1037,13 @@ public class AuthService : IAuthService
             claims.Add(new Claim(ClaimTypes.Role, role));
         }
 
+        var now = DateTime.UtcNow;
         var tokenDescriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
-            Expires = DateTime.UtcNow.AddMinutes(double.Parse(jwtSettings["AccessTokenExpirationMinutes"] ?? "60")),
+            IssuedAt = now,
+            NotBefore = now,
+            Expires = now.AddMinutes(double.Parse(jwtSettings["AccessTokenExpirationMinutes"] ?? "60")),
             Issuer = jwtSettings["Issuer"],
             Audience = jwtSettings["Audience"],
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
@@ -932,14 +1054,15 @@ public class AuthService : IAuthService
         return tokenHandler.WriteToken(token);
     }
 
-    private RefreshToken GenerateRefreshToken(string ipAddress, long userId)
+    private (string RawToken, RefreshToken Entity) GenerateRefreshToken(string ipAddress, long userId)
     {
         var randomNumber = new byte[32];
         using var rng = RandomNumberGenerator.Create();
         rng.GetBytes(randomNumber);
-        var tokenHash = Convert.ToHexString(SHA256.HashData(randomNumber)).ToLowerInvariant();
+        var rawToken = Convert.ToHexString(randomNumber).ToLowerInvariant();
+        var tokenHash = ComputeTokenHash(rawToken);
 
-        return new RefreshToken
+        var entity = new RefreshToken
         {
             UserId = userId,
             TokenHash = tokenHash,
@@ -947,5 +1070,6 @@ public class AuthService : IAuthService
             CreatedAt = DateTime.UtcNow,
             CreatedByIp = ipAddress
         };
+        return (rawToken, entity);
     }
 }
