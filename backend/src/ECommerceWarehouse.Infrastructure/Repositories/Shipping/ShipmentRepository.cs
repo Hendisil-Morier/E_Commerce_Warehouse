@@ -194,6 +194,7 @@ public class ShipmentRepository : IShipmentRepository
             .Reference(so => so.Order)
             .Query()
             .Include(o => o.Payments)
+            .Include(o => o.SellerOrders)
             .LoadAsync(cancellationToken);
         await _context.Entry(sellerOrder).Collection(so => so.Shipments).LoadAsync(cancellationToken);
 

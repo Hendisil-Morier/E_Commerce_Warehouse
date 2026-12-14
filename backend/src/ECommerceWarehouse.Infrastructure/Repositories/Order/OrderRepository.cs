@@ -727,7 +727,11 @@ public class OrderRepository : IOrderRepository
                 so.Shipments.Any(s =>
                     s.ShippingStatus == ShippingStatuses.Delivered &&
                     s.DeliveredAt != null &&
-                    s.DeliveredAt <= cutoffUtc))
+                    s.DeliveredAt <= cutoffUtc) &&
+                !so.ReturnRequests.Any(rr =>
+                    rr.Status == ReturnStatuses.Requested ||
+                    rr.Status == ReturnStatuses.Approved ||
+                    rr.Status == ReturnStatuses.ItemsReceived))
             .ToListAsync(cancellationToken);
 
     public async Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(

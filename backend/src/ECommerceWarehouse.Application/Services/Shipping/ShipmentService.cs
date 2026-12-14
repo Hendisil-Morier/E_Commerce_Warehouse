@@ -203,6 +203,36 @@ public class ShipmentService : IShipmentService
             }
 
             var isCod = sellerOrder.Order.Payments.Any(p => p.PaymentMethod == PaymentMethods.COD);
+            decimal defaultCodAmount = 0m;
+            if (isCod)
+            {
+                var order = sellerOrder.Order;
+                if (order.TotalAmount > 0m)
+                {
+                    var activeSellerOrders = order.SellerOrders
+                        .Where(s => s.Status != SellerOrderStatuses.Cancelled)
+                        .ToList();
+
+                    if (order.SellerOrders.Count <= 1 || activeSellerOrders.Count <= 1)
+                    {
+                        defaultCodAmount = order.TotalAmount;
+                    }
+                    else
+                    {
+                        var netItemAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, sellerOrder);
+                        var activeSubtotalSum = activeSellerOrders.Sum(s => s.Subtotal);
+                        var allocatedShip = activeSubtotalSum > 0m && order.ShippingFee > 0m
+                            ? Math.Round(order.ShippingFee * (sellerOrder.Subtotal / activeSubtotalSum), 2, MidpointRounding.AwayFromZero)
+                            : 0m;
+                        defaultCodAmount = Math.Max(0m, netItemAmount + allocatedShip);
+                    }
+                }
+                else
+                {
+                    defaultCodAmount = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
+                }
+            }
+
             var shippedAt = sellerOrder.Status == SellerOrderStatuses.Shipped ? now : (DateTime?)null;
             var etaBaseTime = shippedAt ?? now;
             var estimatedDeliveryAt = _trackingPositionService.CalculateEstimatedDeliveryAt(
@@ -218,7 +248,7 @@ public class ShipmentService : IShipmentService
                 CarrierId = carrier.CarrierId,
                 TrackingNumber = trackingNumber,
                 ShippingStatus = ShippingStatuses.Preparing,
-                CodAmount = request.CodAmount ?? (isCod ? sellerOrder.Subtotal : 0m),
+                CodAmount = request.CodAmount ?? defaultCodAmount,
                 ShippedAt = shippedAt,
                 EstimatedDeliveryAt = estimatedDeliveryAt,
                 CreatedAt = now,
