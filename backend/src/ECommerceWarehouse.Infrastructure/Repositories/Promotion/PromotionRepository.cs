@@ -252,4 +252,51 @@ public class PromotionRepository : IPromotionRepository
             cancellationToken);
         return affected == 1;
     }
+
+    public Task<List<VoucherUsage>> GetVoucherUsagesByOrderIdAsync(long orderId, CancellationToken cancellationToken = default)
+        => _context.VoucherUsages
+            .Where(u => u.OrderId == orderId)
+            .ToListAsync(cancellationToken);
+
+    public void RemoveVoucherUsages(IEnumerable<VoucherUsage> usages)
+        => _context.VoucherUsages.RemoveRange(usages);
+
+    public Task ReleaseVoucherAtomicAsync(long voucherId, CancellationToken cancellationToken = default)
+        => _context.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE Vouchers SET UsedCount = GREATEST(0, UsedCount - 1) WHERE VoucherId = {voucherId}",
+            cancellationToken);
+
+    public async Task ReleaseFlashSaleItemsForOrderItemsAsync(
+        DateTime orderCreatedAtUtc,
+        IReadOnlyList<(long VariantId, decimal UnitPrice, int Quantity)> items,
+        CancellationToken cancellationToken = default)
+    {
+        if (items.Count == 0) return;
+
+        var variantIds = items.Select(i => i.VariantId).Distinct().ToList();
+        var candidateDeals = await _context.FlashSaleItems
+            .AsNoTracking()
+            .Where(i =>
+                variantIds.Contains(i.VariantId) &&
+                i.SoldQuantity > 0 &&
+                i.FlashSale.StartTime <= orderCreatedAtUtc &&
+                i.FlashSale.EndTime >= orderCreatedAtUtc)
+            .OrderBy(i => i.SalePrice)
+            .Select(i => new { i.FlashSaleItemId, i.VariantId, i.SalePrice })
+            .ToListAsync(cancellationToken);
+
+        if (candidateDeals.Count == 0) return;
+
+        foreach (var item in items)
+        {
+            if (item.Quantity <= 0) continue;
+            var match = candidateDeals.FirstOrDefault(d =>
+                d.VariantId == item.VariantId && d.SalePrice == item.UnitPrice);
+            if (match == null) continue;
+
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE FlashSaleItems SET SoldQuantity = GREATEST(0, SoldQuantity - {item.Quantity}) WHERE FlashSaleItemId = {match.FlashSaleItemId}",
+                cancellationToken);
+        }
+    }
 }

@@ -30,6 +30,14 @@ public interface IPromotionService
         VoucherEvaluationResult evaluation,
         CancellationToken cancellationToken = default);
 
+    Task ReleasePromotionsForCancelledOrderAsync(
+        long orderId,
+        DateTime orderCreatedAtUtc,
+        IReadOnlyCollection<long>? cancelledSellerOrderIds,
+        bool allSellerOrdersCancelled,
+        IReadOnlyList<(long VariantId, decimal UnitPrice, int Quantity)> cancelledItems,
+        CancellationToken cancellationToken = default);
+
     Task<List<FlashSaleDto>> GetActiveFlashSalesAsync(CancellationToken cancellationToken = default);
     Task<List<FlashSaleDto>> GetAdminFlashSalesAsync(CancellationToken cancellationToken = default);
     Task<FlashSaleDto> CreateFlashSaleAsync(CreateFlashSaleRequestDto request, CancellationToken cancellationToken = default);
@@ -286,6 +294,45 @@ public class PromotionService : IPromotionService
                 DiscountAmount = evaluation.PlatformDiscountAmount,
                 UsedAt = now
             }, cancellationToken);
+        }
+    }
+
+    public async Task ReleasePromotionsForCancelledOrderAsync(
+        long orderId,
+        DateTime orderCreatedAtUtc,
+        IReadOnlyCollection<long>? cancelledSellerOrderIds,
+        bool allSellerOrdersCancelled,
+        IReadOnlyList<(long VariantId, decimal UnitPrice, int Quantity)> cancelledItems,
+        CancellationToken cancellationToken = default)
+    {
+        var usages = await _repo.GetVoucherUsagesByOrderIdAsync(orderId, cancellationToken);
+        if (usages.Count > 0)
+        {
+            var cancelledSet = cancelledSellerOrderIds is { Count: > 0 }
+                ? new HashSet<long>(cancelledSellerOrderIds)
+                : null;
+
+            var toRelease = allSellerOrdersCancelled
+                ? usages
+                : usages.Where(u =>
+                    u.SellerOrderId.HasValue &&
+                    cancelledSet != null &&
+                    cancelledSet.Contains(u.SellerOrderId.Value)).ToList();
+
+            foreach (var usage in toRelease)
+            {
+                await _repo.ReleaseVoucherAtomicAsync(usage.VoucherId, cancellationToken);
+            }
+
+            if (toRelease.Count > 0)
+            {
+                _repo.RemoveVoucherUsages(toRelease);
+            }
+        }
+
+        if (cancelledItems.Count > 0)
+        {
+            await _repo.ReleaseFlashSaleItemsForOrderItemsAsync(orderCreatedAtUtc, cancelledItems, cancellationToken);
         }
     }
 

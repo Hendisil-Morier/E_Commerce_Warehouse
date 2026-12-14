@@ -798,6 +798,21 @@ public class OrderService : IOrderService
             order.CancelledAt = now;
             order.UpdatedAt = now;
 
+            if (_promotionService != null)
+            {
+                var cancelledItems = newlyCancelledSellerOrders
+                    .SelectMany(so => so.Items)
+                    .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                    .ToList();
+                await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                    order.OrderId,
+                    order.CreatedAt,
+                    cancellingSellerOrderIds,
+                    allSellerOrdersCancelled: true,
+                    cancelledItems,
+                    ct);
+            }
+
             await _trackingEventWriter.WriteOrderStatusEventAsync(
                 order.OrderId,
                 null,
@@ -1120,6 +1135,21 @@ public class OrderService : IOrderService
                 order.OrderStatus = OrderStatuses.Expired;
                 order.UpdatedAt = now;
 
+                if (_promotionService != null)
+                {
+                    var expiredItems = order.SellerOrders
+                        .SelectMany(so => so.Items)
+                        .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                        .ToList();
+                    await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                        order.OrderId,
+                        order.CreatedAt,
+                        order.SellerOrders.Select(s => s.SellerOrderId).ToList(),
+                        allSellerOrdersCancelled: true,
+                        expiredItems,
+                        ct);
+                }
+
                 await _trackingEventWriter.WriteOrderStatusEventAsync(
                     order.OrderId,
                     null,
@@ -1270,6 +1300,21 @@ public class OrderService : IOrderService
             }
 
             var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(order);
+            if (_promotionService != null)
+            {
+                var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var cancelledItems = sellerOrder.Items
+                    .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                    .ToList();
+                await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                    order.OrderId,
+                    order.CreatedAt,
+                    [sellerOrder.SellerOrderId],
+                    allCancelled,
+                    cancelledItems,
+                    ct);
+            }
+
             if (nextOrderStatus != order.OrderStatus)
             {
                 var prevOrderStatus = order.OrderStatus;
@@ -1411,16 +1456,19 @@ public class OrderService : IOrderService
         var candidates = await _orderRepository.GetDeliveredSellerOrdersOlderThanAsync(cutoffUtc, cancellationToken);
         var count = 0;
 
-        foreach (var sellerOrder in candidates)
+        foreach (var candidate in candidates)
         {
-            if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+            if (candidate.Status != SellerOrderStatuses.Delivered)
             {
                 continue;
             }
 
+            var completedInTx = false;
             await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
-                if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+                var lockedOrder = await _orderRepository.GetOrderWithDetailsForUpdateAsync(candidate.OrderId, ct);
+                var sellerOrder = lockedOrder?.SellerOrders.FirstOrDefault(so => so.SellerOrderId == candidate.SellerOrderId);
+                if (lockedOrder == null || sellerOrder == null || sellerOrder.Status != SellerOrderStatuses.Delivered)
                 {
                     return;
                 }
@@ -1438,12 +1486,12 @@ public class OrderService : IOrderService
                     now,
                     ct);
 
-                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(sellerOrder.Order);
-                if (nextOrderStatus != sellerOrder.Order.OrderStatus)
+                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(lockedOrder);
+                if (nextOrderStatus != lockedOrder.OrderStatus)
                 {
-                    var prevOrderStatus = sellerOrder.Order.OrderStatus;
-                    sellerOrder.Order.OrderStatus = nextOrderStatus;
-                    sellerOrder.Order.UpdatedAt = now;
+                    var prevOrderStatus = lockedOrder.OrderStatus;
+                    lockedOrder.OrderStatus = nextOrderStatus;
+                    lockedOrder.UpdatedAt = now;
 
                     await _trackingEventWriter.WriteOrderStatusEventAsync(
                         sellerOrder.OrderId,
@@ -1457,8 +1505,10 @@ public class OrderService : IOrderService
                 }
 
                 await _unitOfWork.SaveChangesAsync(ct);
-                count++;
+                completedInTx = true;
             }, cancellationToken);
+
+            if (completedInTx) count++;
         }
 
         return count;

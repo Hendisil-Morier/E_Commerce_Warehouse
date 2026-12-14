@@ -115,20 +115,28 @@ public class ShipmentRepository : IShipmentRepository
     }
 
     public async Task<Shipment?> GetByIdWithOrderAsync(long shipmentId, CancellationToken cancellationToken = default)
-        => await _context.Shipments
-            .Include(s => s.Carrier)
-            .Include(s => s.TrackingEvents)
-            .Include(s => s.SellerOrder)
-                .ThenInclude(so => so.Warehouse)
-            .Include(s => s.SellerOrder)
-                .ThenInclude(so => so.Items)
-            .Include(s => s.SellerOrder)
-                .ThenInclude(so => so.Order)
-                    .ThenInclude(o => o.SellerOrders)
-            .Include(s => s.SellerOrder)
-                .ThenInclude(so => so.Order)
-                    .ThenInclude(o => o.Payments)
-            .FirstOrDefaultAsync(s => s.ShipmentId == shipmentId, cancellationToken);
+    {
+        var shipment = await _context.Shipments
+            .FromSqlInterpolated($"SELECT * FROM Shipments WHERE ShipmentId = {shipmentId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (shipment == null) return null;
+
+        await _context.Entry(shipment).Reference(s => s.Carrier).LoadAsync(cancellationToken);
+        await _context.Entry(shipment).Collection(s => s.TrackingEvents).LoadAsync(cancellationToken);
+        await _context.Entry(shipment)
+            .Reference(s => s.SellerOrder)
+            .Query()
+            .Include(so => so.Warehouse)
+            .Include(so => so.Items)
+            .Include(so => so.Order)
+                .ThenInclude(o => o.SellerOrders)
+            .Include(so => so.Order)
+                .ThenInclude(o => o.Payments)
+            .LoadAsync(cancellationToken);
+
+        return shipment;
+    }
 
     public async Task<long?> GetReturnLocationIdAsync(long warehouseId, CancellationToken cancellationToken = default)
         => await _context.WarehouseLocations
@@ -174,12 +182,23 @@ public class ShipmentRepository : IShipmentRepository
     public async Task<SellerOrder?> GetSellerOrderForShipmentAsync(
         long sellerOrderId,
         CancellationToken cancellationToken = default)
-        => await _context.SellerOrders
-            .Include(so => so.Warehouse)
-            .Include(so => so.Order)
-                .ThenInclude(o => o.Payments)
-            .Include(so => so.Shipments)
-            .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
+    {
+        var sellerOrder = await _context.SellerOrders
+            .FromSqlInterpolated($"SELECT * FROM SellerOrders WHERE SellerOrderId = {sellerOrderId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sellerOrder == null) return null;
+
+        await _context.Entry(sellerOrder).Reference(so => so.Warehouse).LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder)
+            .Reference(so => so.Order)
+            .Query()
+            .Include(o => o.Payments)
+            .LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder).Collection(so => so.Shipments).LoadAsync(cancellationToken);
+
+        return sellerOrder;
+    }
 
     public async Task<bool> TrackingNumberExistsAsync(
         int carrierId,

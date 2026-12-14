@@ -682,13 +682,26 @@ public class OrderRepository : IOrderRepository
     public async Task<SellerOrder?> GetSellerOrderWithOrderAsync(
         long sellerOrderId,
         CancellationToken cancellationToken = default)
-        => await _context.SellerOrders
-            .Include(so => so.Items)
-            .Include(so => so.Order)
-                .ThenInclude(o => o.SellerOrders)
-            .Include(so => so.Order)
-                .ThenInclude(o => o.Payments)
-            .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
+    {
+        var sellerOrder = await _context.SellerOrders
+            .FromSqlInterpolated($"SELECT * FROM SellerOrders WHERE SellerOrderId = {sellerOrderId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sellerOrder == null) return null;
+
+        await _context.Entry(sellerOrder)
+            .Collection(so => so.Items)
+            .LoadAsync(cancellationToken);
+
+        await _context.Entry(sellerOrder)
+            .Reference(so => so.Order)
+            .Query()
+            .Include(o => o.SellerOrders)
+            .Include(o => o.Payments)
+            .LoadAsync(cancellationToken);
+
+        return sellerOrder;
+    }
 
     public async Task<List<Order>> GetExpiredPendingOrdersAsync(
         DateTime utcNow,
