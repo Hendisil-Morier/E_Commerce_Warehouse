@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ShieldAlert, XCircle } from "lucide-react";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ROUTES } from "@/constants/routes";
@@ -20,6 +20,7 @@ interface VnPayReturnResultDto {
 }
 
 export const VnPayReturnPage: React.FC = () => {
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const rawQuery = searchParams.toString();
 
@@ -36,6 +37,12 @@ export const VnPayReturnPage: React.FC = () => {
   });
 
   const data = verifyQuery.data;
+
+  useEffect(() => {
+    if (data?.success) {
+      void queryClient.invalidateQueries({ queryKey: ["orders"] });
+    }
+  }, [data?.success, queryClient]);
 
   return (
     <div className="ks-container" style={{ maxWidth: "620px", padding: "48px 16px" }}>

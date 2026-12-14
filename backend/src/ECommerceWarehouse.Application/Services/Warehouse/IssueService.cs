@@ -367,34 +367,37 @@ public class IssueService : IIssueService
                     now,
                     ct);
 
-                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(issue.SellerOrder.Order);
-                if (nextOrderStatus != issue.SellerOrder.Order.OrderStatus)
+                if (issue.SellerOrder.Order != null)
                 {
-                    var prevOrderStatus = issue.SellerOrder.Order.OrderStatus;
-                    issue.SellerOrder.Order.OrderStatus = nextOrderStatus;
-                    issue.SellerOrder.Order.UpdatedAt = now;
+                    var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(issue.SellerOrder.Order);
+                    if (nextOrderStatus != issue.SellerOrder.Order.OrderStatus)
+                    {
+                        var prevOrderStatus = issue.SellerOrder.Order.OrderStatus;
+                        issue.SellerOrder.Order.OrderStatus = nextOrderStatus;
+                        issue.SellerOrder.Order.UpdatedAt = now;
 
-                    await _trackingEventWriter.WriteOrderStatusEventAsync(
-                        issue.SellerOrder.OrderId,
-                        null,
-                        prevOrderStatus,
-                        nextOrderStatus,
-                        $"Đồng bộ từ phiếu xuất {issue.IssueCode}",
-                        userId,
-                        now,
-                        ct);
-                }
+                        await _trackingEventWriter.WriteOrderStatusEventAsync(
+                            issue.SellerOrder.OrderId,
+                            null,
+                            prevOrderStatus,
+                            nextOrderStatus,
+                            $"Đồng bộ từ phiếu xuất {issue.IssueCode}",
+                            userId,
+                            now,
+                            ct);
+                    }
 
-                if (_notificationService != null)
-                {
-                    await _notificationService.CreateForUserAsync(
-                        issue.SellerOrder.Order.CustomerId,
-                        NotificationTypes.OrderShipped,
-                        $"Đơn {issue.SellerOrder.Order.OrderCode} đã xuất kho",
-                        $"Kiện hàng đã xuất kho ({issue.IssueCode}) và bàn giao cho đơn vị vận chuyển.",
-                        $"/orders/{issue.SellerOrder.OrderId}",
-                        sendCustomerEmailIfImportant: true,
-                        ct);
+                    if (_notificationService != null)
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            issue.SellerOrder.Order.CustomerId,
+                            NotificationTypes.OrderShipped,
+                            $"Đơn {issue.SellerOrder.Order.OrderCode} đã xuất kho",
+                            $"Kiện hàng đã xuất kho ({issue.IssueCode}) và bàn giao cho đơn vị vận chuyển.",
+                            $"/orders/{issue.SellerOrder.OrderId}",
+                            sendCustomerEmailIfImportant: true,
+                            ct);
+                    }
                 }
             }
 

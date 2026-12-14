@@ -300,7 +300,7 @@ public class ShipmentService : IShipmentService
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
-                if (_notificationService != null)
+                if (_notificationService != null && shipment.SellerOrder.Order != null)
                 {
                     await _notificationService.CreateForUserAsync(
                         shipment.SellerOrder.Order.CustomerId,

@@ -8,7 +8,9 @@ import {
   useUnreadNotificationCount,
 } from "@/features/notifications/hooks/useNotifications";
 import { useAuthStore } from "@/stores/authStore";
+import { useToast } from "@/hooks/useToast";
 import type { NotificationDto } from "@/types/notification";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 interface NotificationBellProps {
@@ -19,6 +21,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   allNotificationsRoute,
 }) => {
   const navigate = useNavigate();
+  const toast = useToast();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -150,7 +153,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
             <button
               type="button"
               disabled={unreadCount === 0 || markAllMutation.isPending}
-              onClick={() => void markAllMutation.mutateAsync()}
+              onClick={() =>
+                markAllMutation.mutate(undefined, {
+                  onError: (err) => toast.error(getErrorMessage(err)),
+                })
+              }
               style={{
                 display: "inline-flex",
                 alignItems: "center",

@@ -157,7 +157,7 @@ export const CustomerOrderDetailPage: React.FC = () => {
     order.orderStatus !== "Expired" &&
     order.orderStatus !== "Completed" &&
     !order.sellerOrders.some((so) =>
-      ["Shipped", "Delivered"].includes(so.status)
+      ["Shipped", "Delivered", "Completed", "Returned", "DeliveryFailed"].includes(so.status)
     );
 
   const handleOpenSePayQr = async () => {
@@ -402,6 +402,7 @@ export const CustomerOrderDetailPage: React.FC = () => {
         const canCancelPackage =
           order.orderStatus !== "Cancelled" &&
           order.orderStatus !== "Expired" &&
+          order.orderStatus !== "Completed" &&
           !["Shipped", "Delivered", "Completed", "Returned", "DeliveryFailed", "Cancelled"].includes(
             so.status
           );
@@ -472,6 +473,7 @@ export const CustomerOrderDetailPage: React.FC = () => {
                           });
                           setReviewRating(5);
                           setReviewComment("");
+                          setReviewImages([]);
                         }}
                       >
                         {reviewedItemIds.includes(item.orderItemId) ? "Đã đánh giá" : "Đánh giá"}

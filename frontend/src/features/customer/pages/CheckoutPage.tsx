@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -75,11 +75,12 @@ export const CheckoutPage: React.FC = () => {
   const [appliedPlatformVoucher, setAppliedPlatformVoucher] = useState("");
   const [shopVoucherInputs, setShopVoucherInputs] = useState<Record<number, string>>({});
   const [appliedShopVouchers, setAppliedShopVouchers] = useState<Record<number, string>>({});
-  const [idempotencyKey] = useState(() =>
+  const createIdempotencyKey = () =>
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()
-      : `idem-${Date.now()}`
-  );
+      : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const [idempotencyKey, setIdempotencyKey] = useState(createIdempotencyKey);
 
   const [showAddAddress, setShowAddAddress] = useState(false);
   const [recipientName, setRecipientName] = useState("");
@@ -129,6 +130,30 @@ export const CheckoutPage: React.FC = () => {
     () => checkoutShops.flatMap((s) => s.items.map((i) => i.cartItemId)),
     [checkoutShops]
   );
+
+  const checkoutPayloadFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        addressId: effectiveAddressId,
+        paymentMethod,
+        note: note.trim(),
+        cartItemIds: checkoutItemIds,
+        platformVoucherCode: appliedPlatformVoucher,
+        shopVoucherCodes: appliedShopVouchers,
+      }),
+    [
+      effectiveAddressId,
+      paymentMethod,
+      note,
+      checkoutItemIds,
+      appliedPlatformVoucher,
+      appliedShopVouchers,
+    ]
+  );
+
+  useEffect(() => {
+    setIdempotencyKey(createIdempotencyKey());
+  }, [checkoutPayloadFingerprint]);
 
   const previewQuery = useQuery({
     queryKey: [
@@ -195,6 +220,18 @@ export const CheckoutPage: React.FC = () => {
       toast.error("Vui lòng chọn hoặc thêm địa chỉ nhận hàng.");
       return;
     }
+    if (checkoutItemIds.length === 0) {
+      toast.error("Không có sản phẩm khả dụng để đặt hàng.");
+      return;
+    }
+    if (previewQuery.isFetching) {
+      toast.error("Đang tính phí vận chuyển và khuyến mãi, vui lòng chờ giây lát.");
+      return;
+    }
+    if (previewQuery.isError) {
+      toast.error("Không thể xác thực phí vận chuyển hoặc voucher. Vui lòng kiểm tra lại.");
+      return;
+    }
 
     try {
       const created = await checkoutMutation.mutateAsync({
@@ -202,10 +239,7 @@ export const CheckoutPage: React.FC = () => {
           addressId: effectiveAddressId,
           paymentMethod,
           note: note.trim() || null,
-          cartItemIds:
-            selectedCartItemIds && selectedCartItemIds.length > 0
-              ? selectedCartItemIds
-              : null,
+          cartItemIds: checkoutItemIds,
           platformVoucherCode: appliedPlatformVoucher || null,
           shopVoucherCodes:
             Object.keys(appliedShopVouchers).length > 0 ? appliedShopVouchers : null,
@@ -678,7 +712,13 @@ export const CheckoutPage: React.FC = () => {
                 size="lg"
                 fullWidth
                 loading={checkoutMutation.isPending}
-                disabled={!effectiveAddressId || checkoutMutation.isPending}
+                disabled={
+                  !effectiveAddressId ||
+                  checkoutItemIds.length === 0 ||
+                  checkoutMutation.isPending ||
+                  previewQuery.isFetching ||
+                  previewQuery.isError
+                }
                 leftIcon={<CheckCircle2 size={18} />}
                 onClick={() => void handlePlaceOrder()}
               >

@@ -3,6 +3,7 @@ import { GoogleLogin, type CredentialResponse } from "@react-oauth/google";
 import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
 import type { AuthResponse } from "@/types/auth";
+import { mergeGuestSessionAfterLogin } from "@/utils/behaviorTracker";
 import { getErrorMessage } from "@/utils/errorHandler";
 
 interface GoogleSignInButtonProps {
@@ -36,6 +37,7 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
       setSubmitting(true);
       const authData = await authService.googleLogin(idToken);
       setAuth(authData);
+      void mergeGuestSessionAfterLogin();
       onSuccess(authData);
     } catch (err: unknown) {
       onError(getErrorMessage(err));

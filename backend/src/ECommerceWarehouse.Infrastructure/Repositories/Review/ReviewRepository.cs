@@ -40,7 +40,7 @@ public class ReviewRepository : IReviewRepository
             {
                 ReviewId = r.ReviewId,
                 CustomerId = r.CustomerId,
-                CustomerName = r.Customer.FullName ?? r.Customer.Username,
+                CustomerName = r.Customer.FullName ?? r.Customer.Username ?? $"Khách #{r.CustomerId}",
                 OrderItemId = r.OrderItemId,
                 VariantId = r.OrderItem.VariantId,
                 SKU = r.OrderItem.SKUSnapshot,
@@ -140,7 +140,7 @@ public class ReviewRepository : IReviewRepository
             {
                 ReviewId = r.ReviewId,
                 CustomerId = r.CustomerId,
-                CustomerName = r.Customer.FullName ?? r.Customer.Username,
+                CustomerName = r.Customer.FullName ?? r.Customer.Username ?? $"Khách #{r.CustomerId}",
                 OrderItemId = r.OrderItemId,
                 VariantId = r.OrderItem.VariantId,
                 SKU = r.OrderItem.SKUSnapshot,

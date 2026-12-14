@@ -796,12 +796,10 @@ public class AuthService : IAuthService
                 }
 
                 user = byEmail;
-                var randomPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
                 await _unitOfWork.ExecuteInTransactionAsync(async ct =>
                 {
                     user.GoogleSubject = payload.Subject;
-                    user.PasswordHash = _passwordHasher.HashPassword(user, randomPassword);
                     if (string.IsNullOrWhiteSpace(user.AvatarUrl) && !string.IsNullOrWhiteSpace(payload.AvatarUrl))
                     {
                         user.AvatarUrl = payload.AvatarUrl;

@@ -131,6 +131,7 @@ public class AuthController : ControllerBase
     /// Kiểm tra mã OTP đặt lại mật khẩu (không tiêu thụ OTP)
     /// </summary>
     [HttpPost("verify-otp")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthLoginPolicy)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
@@ -146,6 +147,7 @@ public class AuthController : ControllerBase
     /// Đặt lại mật khẩu mới bằng mã OTP và thu hồi toàn bộ Refresh Token
     /// </summary>
     [HttpPost("reset-password")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthLoginPolicy)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
@@ -184,6 +186,7 @@ public class AuthController : ControllerBase
     /// Đăng nhập bằng Google (ID Token Flow)
     /// </summary>
     [HttpPost("google")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthLoginPolicy)]
     [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
