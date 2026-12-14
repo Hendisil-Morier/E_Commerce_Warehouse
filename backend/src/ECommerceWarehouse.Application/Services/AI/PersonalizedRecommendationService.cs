@@ -399,21 +399,18 @@ public sealed class PersonalizedRecommendationService : IPersonalizedRecommendat
             .Take(15)
             .ToList();
 
-        var coOccurrenceTask = anchorIds.Count > 0
-            ? _repository.GetMultiAnchorCoOccurrenceAsync(anchorIds, lookbackDays: 180, maxNeighbors: 35, cancellationToken)
-            : Task.FromResult(new MultiAnchorCoOccurrenceResult(0, new Dictionary<long, AssociationPairStats>()));
+        var coOccurrence = anchorIds.Count > 0
+            ? await _repository.GetMultiAnchorCoOccurrenceAsync(anchorIds, lookbackDays: 180, maxNeighbors: 35, cancellationToken)
+            : new MultiAnchorCoOccurrenceResult(0, new Dictionary<long, AssociationPairStats>());
 
-        var candidatesTask = _repository.GetActiveCatalogCandidatesAsync(
+        var candidates = await _repository.GetActiveCatalogCandidatesAsync(
             categoryIds: topCategoryIds,
             shopIds: topShopIds,
             includeGeneralPool: true,
             maxCandidates: 160,
             cancellationToken: cancellationToken);
 
-        await Task.WhenAll(coOccurrenceTask, candidatesTask);
-
-        var coOccurrence = coOccurrenceTask.Result;
-        var candidateMap = candidatesTask.Result.ToDictionary(c => c.ProductId);
+        var candidateMap = candidates.ToDictionary(c => c.ProductId);
 
         // Nạp thêm các sản phẩm co-occurrence chưa nằm trong pool danh mục/shop
         var missingCoIds = coOccurrence.BestPairByCandidateId.Keys
@@ -769,22 +766,19 @@ public sealed class PersonalizedRecommendationService : IPersonalizedRecommendat
         var complementaryKeywords = ResolveComplementaryKeywords(
             cartItems.SelectMany(c => new[] { c.ProductName, c.CategoryName }));
 
-        var coStatsTask = _repository.GetMultiAnchorCoOccurrenceAsync(
+        var coStats = await _repository.GetMultiAnchorCoOccurrenceAsync(
             cartProductIds,
             lookbackDays: 180,
             maxNeighbors: 35,
             cancellationToken);
 
-        var poolTask = _repository.GetActiveCatalogCandidatesAsync(
+        var pool = await _repository.GetActiveCatalogCandidatesAsync(
             shopIds: cartShopSet.Take(5).ToList(),
             includeGeneralPool: true,
             maxCandidates: 150,
             cancellationToken: cancellationToken);
 
-        await Task.WhenAll(coStatsTask, poolTask);
-
-        var coStats = coStatsTask.Result;
-        var candidateMap = poolTask.Result
+        var candidateMap = pool
             .Where(p => p.InStock && !cartProductSet.Contains(p.ProductId))
             .ToDictionary(p => p.ProductId);
 
