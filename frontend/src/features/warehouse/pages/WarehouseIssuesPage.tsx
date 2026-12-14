@@ -1,14 +1,19 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowUpFromLine, Barcode, Eye, PackageCheck, RotateCcw } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUpFromLine, Barcode, Eye, PackageCheck, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { FormField } from "@/components/ui/FormField";
+import { Modal } from "@/components/ui/Modal";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Textarea } from "@/components/ui/Textarea";
+import { useToast } from "@/hooks/useToast";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { warehouseService } from "@/services/warehouse.service";
 import { ISSUE_TYPE_LABELS, type IssueStatus } from "@/types/operations";
@@ -27,8 +32,66 @@ const ISSUE_TABS: Array<{ value: "ALL" | IssueStatus; label: string }> = [
 
 export const WarehouseIssuesPage: React.FC = () => {
   const navigate = useNavigate();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const { filters, setFilter, resetFilters } = useUrlFilters({
     defaults: { status: "ALL", q: "" },
+  });
+
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>("");
+  const [issueType, setIssueType] = useState<"Adjustment" | "Disposal" | "ReturnToSeller">("Adjustment");
+  const [issueNote, setIssueNote] = useState("");
+  const [selectedLines, setSelectedLines] = useState<
+    Array<{ key: string; locationId: number; variantId: number; label: string; maxQty: number; quantity: number }>
+  >([]);
+  const [pickInventoryKey, setPickInventoryKey] = useState("");
+
+  const warehousesQuery = useQuery({
+    queryKey: ["warehouse", "warehouses", "active"],
+    queryFn: () => warehouseService.getWarehouses({ isActive: true, pageSize: 100 }),
+    enabled: showCreateModal,
+  });
+
+  const warehouseInventoryQuery = useQuery({
+    queryKey: ["warehouse", "inventory", "for-manual-issue", selectedWarehouseId],
+    queryFn: () =>
+      warehouseService.getInventory({
+        warehouseId: Number(selectedWarehouseId),
+        page: 1,
+        pageSize: 200,
+      }),
+    enabled: showCreateModal && Boolean(selectedWarehouseId),
+  });
+
+  const availableInventoryOptions = useMemo(() => {
+    const items = warehouseInventoryQuery.data?.items ?? [];
+    return items.filter((item) => item.availableQuantity > 0);
+  }, [warehouseInventoryQuery.data]);
+
+  const createManualIssueMutation = useMutation({
+    mutationFn: () =>
+      warehouseService.createManualIssue({
+        warehouseId: Number(selectedWarehouseId),
+        issueType,
+        note: issueNote.trim(),
+        details: selectedLines.map((l) => ({
+          locationId: l.locationId,
+          variantId: l.variantId,
+          quantity: l.quantity,
+        })),
+      }),
+    onSuccess: (created) => {
+      toast.success(`Đã tạo phiếu xuất đặc biệt ${created.issueCode} (chờ Quản lý kho duyệt).`);
+      setShowCreateModal(false);
+      setSelectedWarehouseId("");
+      setIssueType("Adjustment");
+      setIssueNote("");
+      setSelectedLines([]);
+      setPickInventoryKey("");
+      void queryClient.invalidateQueries({ queryKey: ["warehouse", "issues"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
   });
 
   const issuesQuery = useQuery({
@@ -56,6 +119,15 @@ export const WarehouseIssuesPage: React.FC = () => {
       <PageHeader
         title="Danh sách phiếu xuất kho (W6)"
         subtitle="Điều phối quy trình xuất kho chuẩn CSDL trực tiếp trên MySQL: Draft → Approved → Picking (W7-Pick) → Packed (W7-Pack) → Dispatched (trừ tồn)."
+        actions={
+          <Button
+            variant="primary"
+            leftIcon={<Plus size={15} />}
+            onClick={() => setShowCreateModal(true)}
+          >
+            Tạo phiếu xuất đặc biệt
+          </Button>
+        }
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái phiếu xuất">
@@ -200,6 +272,190 @@ export const WarehouseIssuesPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <Modal
+        open={showCreateModal}
+        title="Tạo phiếu xuất kho đặc biệt"
+        onClose={() => setShowCreateModal(false)}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!selectedWarehouseId) {
+              toast.error("Vui lòng chọn kho xuất hàng.");
+              return;
+            }
+            if (!issueNote.trim()) {
+              toast.error("Vui lòng nhập lý do xuất kho.");
+              return;
+            }
+            if (selectedLines.length === 0) {
+              toast.error("Vui lòng thêm ít nhất 1 dòng hàng cần xuất.");
+              return;
+            }
+            createManualIssueMutation.mutate();
+          }}
+          style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+        >
+          <FormField label="Kho xuất" required>
+            <Select
+              value={selectedWarehouseId}
+              onChange={(e) => {
+                setSelectedWarehouseId(e.target.value);
+                setSelectedLines([]);
+                setPickInventoryKey("");
+              }}
+              options={[
+                { value: "", label: "-- Chọn kho --" },
+                ...(warehousesQuery.data?.items ?? []).map((w) => ({
+                  value: String(w.warehouseId),
+                  label: `${w.warehouseName} (${w.warehouseType})`,
+                })),
+              ]}
+            />
+          </FormField>
+
+          <FormField label="Loại phiếu xuất đặc biệt" required>
+            <Select
+              value={issueType}
+              onChange={(e) =>
+                setIssueType(e.target.value as "Adjustment" | "Disposal" | "ReturnToSeller")
+              }
+              options={[
+                { value: "Adjustment", label: "Xuất điều chỉnh tồn kho (Adjustment)" },
+                { value: "Disposal", label: "Xuất hủy hàng hỏng / hết hạn (Disposal)" },
+                { value: "ReturnToSeller", label: "Xuất hoàn hàng cho Seller (ReturnToSeller)" },
+              ]}
+            />
+          </FormField>
+
+          {selectedWarehouseId && (
+            <FormField label="Thêm dòng hàng từ tồn khả dụng">
+              <div style={{ display: "flex", gap: "8px" }}>
+                <div style={{ flex: 1 }}>
+                  <Select
+                    value={pickInventoryKey}
+                    onChange={(e) => setPickInventoryKey(e.target.value)}
+                    options={[
+                      {
+                        value: "",
+                        label: warehouseInventoryQuery.isLoading
+                          ? "Đang tải tồn kho..."
+                          : "-- Chọn vị trí & sản phẩm khả dụng --",
+                      },
+                      ...availableInventoryOptions
+                        .filter((inv) => !selectedLines.some((l) => l.key === `${inv.locationId}-${inv.variantId}`))
+                        .map((inv) => ({
+                          value: `${inv.locationId}-${inv.variantId}`,
+                          label: `[${inv.locationCode}] ${inv.sku} · ${inv.productName} (khả dụng: ${inv.availableQuantity})`,
+                        })),
+                    ]}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!pickInventoryKey}
+                  onClick={() => {
+                    const found = availableInventoryOptions.find(
+                      (inv) => `${inv.locationId}-${inv.variantId}` === pickInventoryKey
+                    );
+                    if (!found) return;
+                    setSelectedLines((prev) => [
+                      ...prev,
+                      {
+                        key: pickInventoryKey,
+                        locationId: found.locationId,
+                        variantId: found.variantId,
+                        label: `[${found.locationCode}] ${found.sku} · ${found.productName}`,
+                        maxQty: found.availableQuantity,
+                        quantity: 1,
+                      },
+                    ]);
+                    setPickInventoryKey("");
+                  }}
+                >
+                  Thêm
+                </Button>
+              </div>
+            </FormField>
+          )}
+
+          {selectedLines.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              {selectedLines.map((line) => (
+                <div
+                  key={line.key}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "8px 10px",
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                  }}
+                >
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600 }}>{line.label}</div>
+                    <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                      Tối đa khả dụng: {line.maxQty}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={line.maxQty}
+                    value={line.quantity}
+                    onChange={(e) => {
+                      const q = Math.max(1, Math.min(line.maxQty, Number(e.target.value) || 1));
+                      setSelectedLines((prev) =>
+                        prev.map((item) => (item.key === line.key ? { ...item, quantity: q } : item))
+                      );
+                    }}
+                    style={{
+                      width: "72px",
+                      padding: "6px 8px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--color-border)",
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={() =>
+                      setSelectedLines((prev) => prev.filter((item) => item.key !== line.key))
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <FormField label="Lý do / Ghi chú xuất kho" required>
+            <Textarea
+              required
+              rows={3}
+              value={issueNote}
+              onChange={(e) => setIssueNote(e.target.value)}
+              placeholder="Ví dụ: Xuất hủy lô hàng vỡ hỏng tại khu Damaged, hoặc xuất trả hàng tồn cho Seller..."
+            />
+          </FormField>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+            <Button type="button" variant="secondary" onClick={() => setShowCreateModal(false)}>
+              Đóng
+            </Button>
+            <Button type="submit" variant="primary" loading={createManualIssueMutation.isPending}>
+              Tạo phiếu xuất (Draft)
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </section>
   );
 };

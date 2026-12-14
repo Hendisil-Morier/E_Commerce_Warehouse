@@ -60,6 +60,124 @@ public class IssueService : IIssueService
             ?? throw new NotFoundException("InventoryIssue", issueId);
     }
 
+    public async Task<IssueDto> CreateManualIssueAsync(
+        CreateManualIssueRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = RequireCurrentUserId();
+
+        if (!IssueTypes.RequireApproval.Contains(request.IssueType))
+        {
+            throw new BusinessException(
+                ErrorCodes.ValidationError,
+                $"Loại phiếu xuất đặc biệt phải thuộc nhóm: {string.Join(", ", IssueTypes.RequireApproval)}.",
+                400);
+        }
+
+        var note = request.Note?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(note))
+        {
+            throw new BusinessException(
+                ErrorCodes.ValidationError,
+                "Vui lòng nhập lý do/ghi chú khi tạo phiếu xuất đặc biệt.",
+                400);
+        }
+
+        if (request.Details == null || request.Details.Count == 0)
+        {
+            throw new BusinessException(
+                ErrorCodes.ValidationError,
+                "Phiếu xuất kho phải có ít nhất 1 dòng hàng.",
+                400);
+        }
+
+        if (!await _issueRepository.WarehouseExistsAsync(request.WarehouseId, cancellationToken))
+        {
+            throw new NotFoundException("Warehouse", request.WarehouseId);
+        }
+
+        var seenKeys = new HashSet<(long LocationId, long VariantId)>();
+        foreach (var line in request.Details)
+        {
+            if (line.Quantity <= 0)
+            {
+                throw new BusinessException(ErrorCodes.ValidationError, "Số lượng xuất phải lớn hơn 0.", 400);
+            }
+
+            if (!seenKeys.Add((line.LocationId, line.VariantId)))
+            {
+                throw new BusinessException(
+                    ErrorCodes.ValidationError,
+                    $"Bị trùng cặp vị trí #{line.LocationId} và biến thể #{line.VariantId} trong phiếu xuất.",
+                    400);
+            }
+
+            if (!await _issueRepository.LocationBelongsToWarehouseAsync(line.LocationId, request.WarehouseId, cancellationToken))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    $"Vị trí #{line.LocationId} không thuộc kho #{request.WarehouseId} hoặc đang ngừng hoạt động.",
+                    409);
+            }
+
+            var available = await _issueRepository.GetAvailableQuantityAsync(
+                request.WarehouseId, line.LocationId, line.VariantId, cancellationToken);
+            if (available < line.Quantity)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InsufficientStock,
+                    $"Tồn khả dụng tại vị trí #{line.LocationId} cho biến thể #{line.VariantId} chỉ còn {available}, không đủ để xuất {line.Quantity}.",
+                    409);
+            }
+        }
+
+        var now = DateTime.UtcNow;
+        long createdIssueId = 0;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var issue = new Domain.Entities.Warehouse.InventoryIssue
+            {
+                WarehouseId = request.WarehouseId,
+                SellerOrderId = null,
+                IssueCode = $"PX-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
+                IssueType = request.IssueType,
+                Status = IssueStatuses.Draft,
+                Note = note.Length <= 500 ? note : note[..500],
+                CreatedBy = userId,
+                CreatedAt = now,
+                Details = request.Details.Select(d => new Domain.Entities.Warehouse.IssueDetail
+                {
+                    WarehouseId = request.WarehouseId,
+                    LocationId = d.LocationId,
+                    VariantId = d.VariantId,
+                    Quantity = d.Quantity,
+                    PickedQuantity = 0,
+                    ReservationId = null
+                }).ToList()
+            };
+
+            await _issueRepository.AddAsync(issue, ct);
+
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForRolesAsync(
+                    [RoleNames.WarehouseManager],
+                    NotificationTypes.WarehouseIssueToPick,
+                    $"Phiếu xuất đặc biệt {issue.IssueCode} chờ duyệt",
+                    $"Loại: {issue.IssueType} — {issue.Note}",
+                    "/warehouse/issues",
+                    ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            createdIssueId = issue.IssueId;
+        }, cancellationToken);
+
+        return await _issueRepository.GetDtoByIdAsync(createdIssueId, cancellationToken)
+            ?? throw new NotFoundException("InventoryIssue", createdIssueId);
+    }
+
     public async Task<IssueDto> ApproveAsync(long issueId, CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
@@ -319,19 +437,36 @@ public class IssueService : IIssueService
 
             foreach (var detail in issue.Details)
             {
-                await _inventoryLedgerService.DispatchReservedStockAsync(
-                    detail.LocationId,
-                    detail.VariantId,
-                    detail.Quantity,
-                    issue.IssueId,
-                    userId,
-                    $"Xuất kho theo phiếu {issue.IssueCode}",
-                    ct);
-
-                if (detail.Reservation != null && detail.Reservation.Status == ReservationStatuses.Active)
+                if (detail.ReservationId.HasValue)
                 {
-                    detail.Reservation.Status = ReservationStatuses.Consumed;
-                    detail.Reservation.ResolvedAt = now;
+                    await _inventoryLedgerService.DispatchReservedStockAsync(
+                        detail.LocationId,
+                        detail.VariantId,
+                        detail.Quantity,
+                        issue.IssueId,
+                        userId,
+                        $"Xuất kho theo phiếu {issue.IssueCode}",
+                        ct);
+
+                    if (detail.Reservation != null && detail.Reservation.Status == ReservationStatuses.Active)
+                    {
+                        detail.Reservation.Status = ReservationStatuses.Consumed;
+                        detail.Reservation.ResolvedAt = now;
+                    }
+                }
+                else
+                {
+                    await _inventoryLedgerService.AdjustOnHandAsync(
+                        detail.WarehouseId,
+                        detail.LocationId,
+                        detail.VariantId,
+                        -detail.Quantity,
+                        StockMovementTypes.Issue,
+                        StockReferenceTypes.Issue,
+                        issue.IssueId,
+                        userId,
+                        $"Xuất kho ({issue.IssueType}) theo phiếu {issue.IssueCode}",
+                        ct);
                 }
             }
 

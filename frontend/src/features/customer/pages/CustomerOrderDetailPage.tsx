@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CheckCircle2, Copy, CreditCard, MapPin, QrCode, RefreshCw, Star, Store, XCircle } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, CheckCircle2, Copy, CreditCard, MapPin, QrCode, RefreshCw, RotateCcw, Star, Store, XCircle } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
@@ -44,7 +44,50 @@ export const CustomerOrderDetailPage: React.FC = () => {
   const [cancelTargetSellerOrderId, setCancelTargetSellerOrderId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [confirmReceivedTargetId, setConfirmReceivedTargetId] = useState<number | null>(null);
+  const [returnTargetSoId, setReturnTargetSoId] = useState<number | null>(null);
+  const [returnReason, setReturnReason] = useState("");
+  const [returnQuantities, setReturnQuantities] = useState<Record<number, number>>({});
   const [vnPayLoading, setVnPayLoading] = useState(false);
+
+  const myReturnsQuery = useQuery({
+    queryKey: ["customer", "returns"],
+    queryFn: () => orderService.getMyReturns(),
+    enabled: Number.isFinite(orderId),
+  });
+
+  const orderReturns = useMemo(() => {
+    const all = myReturnsQuery.data?.items ?? [];
+    if (!order) return [];
+    const soIds = new Set(order.sellerOrders.map((s) => s.sellerOrderId));
+    return all.filter((r) => soIds.has(r.sellerOrderId));
+  }, [myReturnsQuery.data, order]);
+
+  const createReturnMutation = useMutation({
+    mutationFn: (vars: { sellerOrderId: number; reason: string; items: Array<{ orderItemId: number; quantity: number }> }) =>
+      orderService.createReturnRequest(vars.sellerOrderId, {
+        reason: vars.reason,
+        items: vars.items,
+      }),
+    onSuccess: () => {
+      toast.success("Đã gửi yêu cầu trả hàng. Người bán/Quản trị sẽ sớm xem xét.");
+      setReturnTargetSoId(null);
+      setReturnReason("");
+      setReturnQuantities({});
+      void myReturnsQuery.refetch();
+      void refetch();
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const cancelReturnMutation = useMutation({
+    mutationFn: (returnRequestId: number) => orderService.cancelReturnRequest(returnRequestId),
+    onSuccess: () => {
+      toast.success("Đã hủy yêu cầu trả hàng.");
+      void myReturnsQuery.refetch();
+      void refetch();
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
   const [sePayQr, setSePayQr] = useState<SePayQrInfoDto | null>(null);
   const [sePayLoading, setSePayLoading] = useState(false);
   const [checkingSePay, setCheckingSePay] = useState(false);
@@ -417,14 +460,32 @@ export const CustomerOrderDetailPage: React.FC = () => {
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <StatusBadge status={so.status} domain="sellerOrder" />
                 {canConfirmPackage && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leftIcon={<CheckCircle2 size={14} />}
-                    onClick={() => setConfirmReceivedTargetId(so.sellerOrderId)}
-                  >
-                    Đã nhận hàng
-                  </Button>
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<RotateCcw size={14} />}
+                      onClick={() => {
+                        const initQty: Record<number, number> = {};
+                        so.items.forEach((it) => {
+                          initQty[it.orderItemId] = it.quantity;
+                        });
+                        setReturnQuantities(initQty);
+                        setReturnReason("");
+                        setReturnTargetSoId(so.sellerOrderId);
+                      }}
+                    >
+                      Yêu cầu trả hàng
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<CheckCircle2 size={14} />}
+                      onClick={() => setConfirmReceivedTargetId(so.sellerOrderId)}
+                    >
+                      Đã nhận hàng
+                    </Button>
+                  </>
                 )}
                 {canCancelPackage && (
                   <Button
@@ -492,6 +553,156 @@ export const CustomerOrderDetailPage: React.FC = () => {
           </div>
         );
       })}
+
+      {/* Danh sách yêu cầu trả hàng của đơn này */}
+      {orderReturns.length > 0 && (
+        <div className="ew-card" style={{ padding: "18px 20px", marginBottom: "18px" }}>
+          <h3 style={{ margin: "0 0 12px", fontSize: "15px", fontWeight: 700 }}>
+            Yêu cầu trả hàng / hoàn tiền ({orderReturns.length})
+          </h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {orderReturns.map((rr) => (
+              <div
+                key={rr.returnRequestId}
+                style={{
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "10px",
+                  padding: "12px 14px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong>{rr.requestCode}</strong>
+                    <StatusBadge status={rr.status} domain="return" />
+                    <span style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                      {formatDate(rr.createdAt)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "13px", color: "var(--color-text)" }}>
+                    Lý do: {rr.reason}
+                  </div>
+                  {rr.rejectReason && (
+                    <div style={{ fontSize: "12px", color: "#dc2626" }}>
+                      Lý do từ chối: {rr.rejectReason}
+                    </div>
+                  )}
+                </div>
+                {rr.status === "Requested" && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    leftIcon={<XCircle size={14} />}
+                    loading={cancelReturnMutation.isPending}
+                    onClick={() => cancelReturnMutation.mutate(rr.returnRequestId)}
+                  >
+                    Hủy yêu cầu trả hàng
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <Modal
+        open={returnTargetSoId !== null}
+        title="Tạo yêu cầu trả hàng / hoàn tiền"
+        onClose={() => setReturnTargetSoId(null)}
+      >
+        {(() => {
+          const targetSo = order.sellerOrders.find((s) => s.sellerOrderId === returnTargetSoId);
+          if (!targetSo) return null;
+          return (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const selectedItems = targetSo.items
+                  .map((it) => ({
+                    orderItemId: it.orderItemId,
+                    quantity: returnQuantities[it.orderItemId] ?? 0,
+                  }))
+                  .filter((it) => it.quantity > 0);
+                if (selectedItems.length === 0) {
+                  toast.error("Vui lòng chọn ít nhất 1 sản phẩm cần trả.");
+                  return;
+                }
+                if (!returnReason.trim()) {
+                  toast.error("Vui lòng nhập lý do trả hàng.");
+                  return;
+                }
+                createReturnMutation.mutate({
+                  sellerOrderId: targetSo.sellerOrderId,
+                  reason: returnReason.trim(),
+                  items: selectedItems,
+                });
+              }}
+              style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {targetSo.items.map((item) => (
+                  <div
+                    key={item.orderItemId}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "12px",
+                      padding: "8px 10px",
+                      border: "1px solid var(--color-border)",
+                      borderRadius: "8px",
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "13px" }}>{item.productName}</div>
+                      <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                        SKU: {item.sku} · Đã mua: {item.quantity}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={item.quantity}
+                      value={returnQuantities[item.orderItemId] ?? 0}
+                      onChange={(e) => {
+                        const val = Math.max(0, Math.min(item.quantity, Number(e.target.value) || 0));
+                        setReturnQuantities((prev) => ({ ...prev, [item.orderItemId]: val }));
+                      }}
+                      style={{
+                        width: "70px",
+                        padding: "6px 8px",
+                        borderRadius: "6px",
+                        border: "1px solid var(--color-border)",
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              <FormField label="Lý do trả hàng" required>
+                <Textarea
+                  required
+                  rows={3}
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder="Ví dụ: Sản phẩm bị lỗi, giao sai mẫu, hư hỏng khi vận chuyển..."
+                />
+              </FormField>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <Button type="button" variant="secondary" onClick={() => setReturnTargetSoId(null)}>
+                  Đóng
+                </Button>
+                <Button type="submit" variant="primary" loading={createReturnMutation.isPending}>
+                  Gửi yêu cầu trả hàng
+                </Button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
 
       <Modal
         open={reviewTarget !== null}

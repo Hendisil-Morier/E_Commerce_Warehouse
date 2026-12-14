@@ -356,6 +356,50 @@ public class ReturnService : IReturnService
             ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
+    public async Task<ReturnRequestDto> CancelAsync(
+        long returnRequestId,
+        CancellationToken cancellationToken = default)
+    {
+        var customerId = RequireCurrentUserId();
+        var now = DateTime.UtcNow;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct);
+            if (rr == null || rr.CustomerId != customerId)
+            {
+                throw new NotFoundException("ReturnRequest", returnRequestId);
+            }
+
+            if (rr.Status != ReturnStatuses.Requested)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể hủy yêu cầu trả hàng khi đang ở trạng thái Requested (hiện tại: '{rr.Status}').",
+                    409);
+            }
+
+            rr.Status = ReturnStatuses.Cancelled;
+            rr.UpdatedAt = now;
+
+            if (_notificationService != null && rr.SellerOrder?.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    rr.SellerOrder.Seller.UserId,
+                    NotificationTypes.ReturnUpdated,
+                    $"Khách đã hủy yêu cầu trả hàng {rr.RequestCode}",
+                    $"Khách hàng đã tự hủy yêu cầu trả hàng {rr.RequestCode} trước khi được duyệt.",
+                    "/seller/returns",
+                    cancellationToken: ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
+    }
+
     public async Task<ReturnRequestDto> ReceiveAsync(
         long returnRequestId,
         ReceiveReturnRequestDto? request,

@@ -1,5 +1,6 @@
 import { API_ENDPOINTS } from "@/constants/endpoints";
 import axiosClient from "@/lib/axios";
+import type { PagedResult } from "@/types/api";
 import type {
   CancelOrderRequest,
   CheckoutRequest,
@@ -170,7 +171,56 @@ export const orderService = {
     );
     return response.data;
   },
+
+  async getMyReturns(): Promise<PagedResult<CustomerReturnRequestDto>> {
+    const response = await axiosClient.get<PagedResult<CustomerReturnRequestDto>>(
+      "/api/v1/returns",
+      { params: { page: 1, pageSize: 100 } }
+    );
+    return response.data;
+  },
+
+  async createReturnRequest(
+    sellerOrderId: number,
+    payload: {
+      reason: string;
+      items: Array<{ orderItemId: number; quantity: number }>;
+      imageUrls?: string[];
+    }
+  ): Promise<CustomerReturnRequestDto> {
+    const response = await axiosClient.post<CustomerReturnRequestDto>(
+      `/api/v1/seller-orders/${sellerOrderId}/returns`,
+      payload
+    );
+    return response.data;
+  },
+
+  async cancelReturnRequest(returnRequestId: number): Promise<CustomerReturnRequestDto> {
+    const response = await axiosClient.post<CustomerReturnRequestDto>(
+      `/api/v1/returns/${returnRequestId}/cancel`
+    );
+    return response.data;
+  },
 };
+
+export interface CustomerReturnRequestDto {
+  returnRequestId: number;
+  requestCode: string;
+  sellerOrderId: number;
+  orderId: number;
+  orderCode: string;
+  reason: string;
+  status: string;
+  rejectReason: string | null;
+  createdAt: string;
+  items: Array<{
+    returnItemId: number;
+    orderItemId: number;
+    productName: string;
+    sku: string;
+    quantity: number;
+  }>;
+}
 
 export interface SePayQrInfoDto {
   orderId: number;

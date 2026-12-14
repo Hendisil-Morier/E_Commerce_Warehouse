@@ -15,6 +15,21 @@ public class ScanIssueLineRequestDto
     public int Quantity { get; set; } = 1;
 }
 
+public class CreateManualIssueDetailDto
+{
+    public long LocationId { get; set; }
+    public long VariantId { get; set; }
+    public int Quantity { get; set; }
+}
+
+public class CreateManualIssueRequestDto
+{
+    public long WarehouseId { get; set; }
+    public string IssueType { get; set; } = null!;
+    public string Note { get; set; } = null!;
+    public List<CreateManualIssueDetailDto> Details { get; set; } = new();
+}
+
 public class IssueDetailDto
 {
     public long IssueDetailId { get; set; }
