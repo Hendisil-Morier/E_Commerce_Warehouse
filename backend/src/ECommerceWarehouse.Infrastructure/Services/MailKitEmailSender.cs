@@ -1,4 +1,5 @@
 using ECommerceWarehouse.Application.Contracts.Services;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -71,7 +72,7 @@ public class MailKitEmailSender : IEmailSender
         using var client = new SmtpClient();
         await client.ConnectAsync(_settings.Host, _settings.Port, SecureSocketOptions.StartTls, cancellationToken);
         await client.AuthenticateAsync(_settings.User, _settings.Password, cancellationToken);
-        await client.SendAsync(message, cancellationToken: cancellationToken);
+        await client.SendAsync(new SendRequest(message), cancellationToken);
         await client.DisconnectAsync(true, cancellationToken);
     }
 }

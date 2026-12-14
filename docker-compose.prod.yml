@@ -1,0 +1,97 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ecommerce_warehouse_mysql
+    restart: unless-stopped
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: ${DB_NAME:-ECommerceWarehouse}
+      MYSQL_USER: ${DB_USER:-appuser}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ecommerce_warehouse_backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      PORT: 8080
+      ConnectionStrings__DefaultConnection: ${ConnectionStrings__DefaultConnection:?ConnectionStrings__DefaultConnection is required}
+      Cors__AllowedOrigins: ${Cors__AllowedOrigins:?Cors__AllowedOrigins is required}
+      JwtSettings__Secret: ${JwtSettings__Secret:?JwtSettings__Secret is required}
+      JwtSettings__Issuer: ${JwtSettings__Issuer:-ECommerceWarehouseAPI}
+      JwtSettings__Audience: ${JwtSettings__Audience:-ECommerceWarehouseClient}
+      JwtSettings__AccessTokenExpirationMinutes: ${JwtSettings__AccessTokenExpirationMinutes:-60}
+      Auth__OtpSecret: ${Auth__OtpSecret:?Auth__OtpSecret is required}
+      GoogleAuth__ClientId: ${GoogleAuth__ClientId:-}
+      EmailSettings__Host: ${EmailSettings__Host:-smtp.gmail.com}
+      EmailSettings__Port: ${EmailSettings__Port:-587}
+      EmailSettings__User: ${EmailSettings__User:-}
+      EmailSettings__Password: ${EmailSettings__Password:-}
+      EmailSettings__FromName: ${EmailSettings__FromName:-KHO SÀN+}
+      EmailSettings__FromAddress: ${EmailSettings__FromAddress:-}
+      Cloudinary__CloudName: ${Cloudinary__CloudName:-}
+      Cloudinary__ApiKey: ${Cloudinary__ApiKey:-}
+      Cloudinary__ApiSecret: ${Cloudinary__ApiSecret:-}
+      Cloudinary__Folder: ${Cloudinary__Folder:-ecommerce-warehouse}
+      Gemini__Enabled: ${Gemini__Enabled:-true}
+      Gemini__ApiKey: ${Gemini__ApiKey:-}
+      Gemini__Model: ${Gemini__Model:-gemini-flash-lite-latest}
+      Gemini__FallbackModel: ${Gemini__FallbackModel:-gemini-flash-latest}
+      VnPay__TmnCode: ${VnPay__TmnCode:-}
+      VnPay__HashSecret: ${VnPay__HashSecret:-}
+      VnPay__BaseUrl: ${VnPay__BaseUrl:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      VnPay__ReturnUrl: ${VnPay__ReturnUrl:-}
+      SePay__BankCode: ${SePay__BankCode:-}
+      SePay__AccountNumber: ${SePay__AccountNumber:-}
+      SePay__AccountName: ${SePay__AccountName:-}
+      SePay__WebhookApiKey: ${SePay__WebhookApiKey:-}
+      Payments__AllowSandboxCallback: ${Payments__AllowSandboxCallback:-false}
+    volumes:
+      - uploads_data:/app/wwwroot/uploads
+    networks:
+      - app_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+    container_name: ecommerce_warehouse_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    networks:
+      - app_net
+
+volumes:
+  mysql_data:
+    driver: local
+  uploads_data:
+    driver: local
+
+networks:
+  app_net:
+    driver: bridge
