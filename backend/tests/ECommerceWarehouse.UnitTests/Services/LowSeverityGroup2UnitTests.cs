@@ -69,7 +69,7 @@ public class LowSeverityGroup2UnitTests
 
         var createTablesSql = File.ReadAllText(Path.Combine(root, "database", "scripts", "02_CreateTables.sql"));
         var actualTableCount = Regex.Matches(createTablesSql, @"^\s*CREATE TABLE\s+", RegexOptions.Multiline | RegexOptions.IgnoreCase).Count;
-        Assert.Equal(42, actualTableCount);
+        Assert.Equal(45, actualTableCount);
         Assert.Contains($"{actualTableCount} bảng", createTablesSql);
 
         var seedSql = File.ReadAllText(Path.Combine(root, "database", "scripts", "06_SeedData.sql"));

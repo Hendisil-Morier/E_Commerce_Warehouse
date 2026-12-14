@@ -98,7 +98,7 @@ public class AuthServiceRefreshTests
         {
             RefreshTokenId = 1,
             UserId = 10,
-            TokenHash = "valid-refresh-token-value",
+            TokenHash = AuthService.ComputeTokenHash("valid-refresh-token-value"),
             ExpiresAt = DateTime.UtcNow.AddDays(3),
             CreatedAt = DateTime.UtcNow.AddMinutes(-5)
         });
@@ -155,7 +155,7 @@ public class AuthServiceRefreshTests
 
         var oldToken = refreshTokens.Items.Single(rt => rt.RefreshTokenId == 1);
         Assert.NotNull(oldToken.RevokedAt);
-        Assert.Equal(response.RefreshToken, oldToken.ReplacedByHash);
+        Assert.Equal(AuthService.ComputeTokenHash(response.RefreshToken), oldToken.ReplacedByHash);
         Assert.Equal(2, refreshTokens.Items.Count);
 
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(response.AccessToken);

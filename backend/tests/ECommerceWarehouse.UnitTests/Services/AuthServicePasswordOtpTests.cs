@@ -363,7 +363,8 @@ public class AuthServicePasswordOtpTests
         Assert.Equal(2, tokens.Items.Count);
         Assert.Null(tokens.Items[1].RevokedAt);
         Assert.False(string.IsNullOrWhiteSpace(res.AccessToken));
-        Assert.Equal(tokens.Items[1].TokenHash, res.RefreshToken);
+        Assert.NotEqual(tokens.Items[1].TokenHash, res.RefreshToken);
+        Assert.Equal(AuthService.ComputeTokenHash(res.RefreshToken), tokens.Items[1].TokenHash);
 
         var verify = new PasswordHasher<User>().VerifyHashedPassword(users.Items[0], users.Items[0].PasswordHash, "NewStrongPass123!");
         Assert.NotEqual(PasswordVerificationResult.Failed, verify);

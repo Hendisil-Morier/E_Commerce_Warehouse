@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { operationsApiService } from "@/services/operationsApi.service";
-import { PAYMENT_METHOD_LABELS, type SellerOrderStatus } from "@/types/operations";
+import { PAYMENT_METHOD_LABELS } from "@/types/operations";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
 

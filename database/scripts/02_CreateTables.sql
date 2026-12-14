@@ -3,13 +3,13 @@
  Dự án      : E-Commerce Marketplace (đa người bán) + Warehouse Management
  Database   : ECommerceWarehouse (MySQL 8.0.16+)
  File       : 02_CreateTables.sql
- Mục đích   : Tạo toàn bộ 39 bảng, khóa chính, UNIQUE và CHECK.
+ Mục đích   : Tạo toàn bộ 45 bảng, khóa chính, UNIQUE và CHECK.
               CHẠY LẠI ĐƯỢC NHIỀU LẦN: mỗi bảng có DROP TABLE IF EXISTS phía trước.
               CẢNH BÁO: chạy lại sẽ XÓA TOÀN BỘ DỮ LIỆU và các khóa ngoại/chỉ mục đã tạo.
               Sau khi chạy lại file này phải chạy lại 03, 04, 05, 06 theo thứ tự.
               Khóa ngoại nằm ở 03_CreateForeignKeys.sql, chỉ mục truy vấn ở 04.
 
- DANH SÁCH MỤC (39 bảng):
+ DANH SÁCH MỤC (45 bảng):
    1. Identity & Sellers        : Users, Roles, UserRoles, RefreshTokens, Sellers, Shops            (6)
    2. Product Catalog           : Categories, Products, ProductVariants, ProductImages               (4)
    3. Customer Interactions     : UserAddresses, Carts, CartItems, Wishlists, WishlistItems          (5)

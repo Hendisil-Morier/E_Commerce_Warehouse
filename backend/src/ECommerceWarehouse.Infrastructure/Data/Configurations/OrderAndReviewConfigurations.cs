@@ -257,7 +257,7 @@ public class ShipmentTrackingEventConfiguration : IEntityTypeConfiguration<Shipm
         builder.HasOne(x => x.Shipment)
                .WithMany(s => s.TrackingEvents)
                .HasForeignKey(x => x.ShipmentId)
-               .OnDelete(DeleteBehavior.Cascade);
+               .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(x => x.CreatedByUser)
                .WithMany()
