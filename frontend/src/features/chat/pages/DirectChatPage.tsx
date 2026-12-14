@@ -63,6 +63,7 @@ export const DirectChatPage: React.FC<DirectChatPageProps> = ({ mode }) => {
     queryKey: ["chat", "messages", effectiveConvId],
     queryFn: () => chatService.getMessages(effectiveConvId!),
     enabled: effectiveConvId !== null,
+    refetchInterval: hubStatus === "connected" ? false : 8_000,
   });
 
   const liveMessages = messagesQuery.data ?? [];

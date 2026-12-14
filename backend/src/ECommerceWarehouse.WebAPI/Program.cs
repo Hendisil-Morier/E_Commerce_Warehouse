@@ -134,45 +134,10 @@ builder.Services.AddHttpClient<IAiService, GeminiAiService>((sp, client) =>
 });
 builder.Services.AddAiRateLimiting();
 
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.OnRejected = async (context, cancellationToken) =>
-    {
-        context.HttpContext.Response.ContentType = "application/problem+json; charset=utf-8";
-        var problem = new ProblemDetails
-        {
-            Type = "https://httpstatuses.com/429",
-            Title = "Quá nhiều yêu cầu",
-            Status = StatusCodes.Status429TooManyRequests,
-            Detail = "Bạn đã gửi quá nhiều yêu cầu đặt lại mật khẩu. Vui lòng thử lại sau ít phút."
-        };
-        problem.Extensions["code"] = ErrorCodes.OtpResendTooSoon;
-        problem.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
-        await context.HttpContext.Response.WriteAsync(
-            JsonSerializer.Serialize(problem, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }),
-            cancellationToken);
-    };
-
-    options.AddPolicy("ForgotPasswordPolicy", httpContext =>
-    {
-        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        return RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: ip,
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 10,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            });
-    });
-});
-
 // Đăng ký JWT Bearer Authentication, Role Policies và ICurrentUser
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);
 
-// Cấu hình CORS cho React Frontend (hỗ trợ localhost cho Dev và Cors:AllowedOrigins cho Production)
+// Cấu hình CORS cho React Frontend (chỉ cho phép localhost/127.0.0.1 ở Development; Production dùng Cors:AllowedOrigins)
 var allowedCorsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? string.Empty)
     .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
     .Select(o => o.TrimEnd('/'))
@@ -191,8 +156,9 @@ builder.Services.AddCors(options =>
                     return false;
                 }
 
-                if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                    uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))
+                if (builder.Environment.IsDevelopment() &&
+                    (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
                 }
@@ -270,7 +236,6 @@ if (!app.Environment.IsProduction())
     app.UseHttpsRedirection();
 }
 
-app.UseRateLimiter();
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();

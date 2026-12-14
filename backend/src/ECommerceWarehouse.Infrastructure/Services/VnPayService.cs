@@ -207,6 +207,56 @@ public class VnPayService : IVnPayService
 
             if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
             {
+                if (isSuccessCode)
+                {
+                    var lateNow = DateTime.UtcNow;
+                    var latePayment = order.Payments
+                        .OrderByDescending(p => p.CreatedAt)
+                        .FirstOrDefault(p => p.PaymentMethod != PaymentMethods.COD);
+
+                    if (latePayment == null)
+                    {
+                        latePayment = new Payment
+                        {
+                            OrderId = order.OrderId,
+                            PaymentMethod = PaymentMethods.BankTransfer,
+                            Amount = callbackAmount,
+                            PaymentStatus = PaymentStatuses.Paid,
+                            TransactionCode = transactionNo,
+                            PaidAt = lateNow,
+                            CreatedAt = lateNow
+                        };
+                        _context.Payments.Add(latePayment);
+                        await _unitOfWork.SaveChangesAsync(ct);
+                    }
+                    else
+                    {
+                        latePayment.PaymentStatus = PaymentStatuses.Paid;
+                        latePayment.TransactionCode = transactionNo;
+                        latePayment.PaidAt = lateNow;
+                        latePayment.UpdatedAt = lateNow;
+                    }
+
+                    var hasRefund = await _context.Refunds.AnyAsync(
+                        r => r.PaymentId == latePayment.PaymentId && r.RefundStatus != RefundStatuses.Rejected,
+                        ct);
+                    if (!hasRefund && callbackAmount > 0m)
+                    {
+                        _context.Refunds.Add(new Refund
+                        {
+                            PaymentId = latePayment.PaymentId,
+                            Amount = callbackAmount,
+                            Reason = $"Hoàn tiền tự động do callback VNPay đến muộn khi đơn {order.OrderCode} đã {order.OrderStatus} (GD: {transactionNo})",
+                            RefundStatus = RefundStatuses.Pending,
+                            CreatedAt = lateNow
+                        });
+                    }
+
+                    await _unitOfWork.SaveChangesAsync(ct);
+                    outcome = new CallbackProcessingOutcome(true, false, responseCode, "00", "Late payment recorded for refund", $"Đơn hàng {order.OrderCode} đã {order.OrderStatus}. Hệ thống đã tự động tạo yêu cầu hoàn tiền cho giao dịch VNPay #{transactionNo}.", order.OrderId, order.OrderCode, transactionNo, callbackAmount);
+                    return;
+                }
+
                 outcome = new CallbackProcessingOutcome(true, false, responseCode, "02", "Order already cancelled or expired", $"Đơn hàng {order.OrderCode} đã bị hủy hoặc hết hạn thanh toán.", order.OrderId, order.OrderCode, transactionNo, callbackAmount);
                 return;
             }

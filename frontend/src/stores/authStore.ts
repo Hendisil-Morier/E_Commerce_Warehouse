@@ -10,6 +10,7 @@ interface AuthState {
   refreshToken: string | null;
   isAuthenticated: boolean;
   setAuth: (data: AuthResponse) => void;
+  setTokens: (data: AuthResponse) => void;
   logout: () => void;
 }
 
@@ -23,6 +24,21 @@ export const useAuthStore = create<AuthState>()(
 
       setAuth: (data: AuthResponse) => {
         queryClient.clear();
+        set({
+          user: {
+            userId: data.userId,
+            fullName: data.fullName,
+            email: data.email,
+            role: data.role || "Customer",
+            roles: data.roles || ["Customer"],
+          },
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+          isAuthenticated: true,
+        });
+      },
+
+      setTokens: (data: AuthResponse) => {
         set({
           user: {
             userId: data.userId,

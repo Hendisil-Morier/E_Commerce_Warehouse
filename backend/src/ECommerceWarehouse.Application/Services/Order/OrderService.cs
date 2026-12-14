@@ -766,9 +766,15 @@ public class OrderService : IOrderService
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
                 var remainingRefundable = lockedPayment.Amount - existingRefunds;
 
-                foreach (var so in newlyCancelledSellerOrders)
+                for (var idx = 0; idx < newlyCancelledSellerOrders.Count; idx++)
                 {
-                    var refundAmount = Math.Min(so.Subtotal, remainingRefundable);
+                    var so = newlyCancelledSellerOrders[idx];
+                    var isLast = idx == newlyCancelledSellerOrders.Count - 1;
+                    var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, so);
+                    // Đơn con cuối cùng khi hủy toàn bộ đơn sẽ gom cả phí ship & phần làm tròn còn lại của payment
+                    var refundAmount = isLast
+                        ? Math.Max(0m, remainingRefundable)
+                        : Math.Min(netSoAmount, remainingRefundable);
                     if (refundAmount <= 0) continue;
 
                     await _refundRepository.AddAsync(new Refund
@@ -1243,7 +1249,12 @@ public class OrderService : IOrderService
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
-                var refundAmount = Math.Min(sellerOrder.Subtotal, lockedPayment.Amount - existingRefunds);
+                var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+                var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, sellerOrder);
+                var refundAmount = allCancelled
+                    ? remainingRefundable
+                    : Math.Min(netSoAmount, remainingRefundable);
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund

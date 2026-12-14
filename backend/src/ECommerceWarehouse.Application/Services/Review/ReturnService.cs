@@ -535,27 +535,37 @@ public class ReturnService : IReturnService
                     var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                         ?? paidPayment;
 
-                    var refundAmount = rr.Items.Sum(i => i.OrderItem.UnitPrice * i.Quantity);
+                    var rawItemsTotal = rr.Items.Sum(i => i.OrderItem.UnitPrice * i.Quantity);
                     var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
+                    var remainingRefundable = lockedPayment.Amount - existingRefunds;
 
-                    if (existingRefunds + refundAmount > lockedPayment.Amount)
+                    if (rawItemsTotal > 0m && remainingRefundable <= 0m)
                     {
                         throw new BusinessException(
                             ErrorCodes.RefundExceedsPaid,
-                            $"Tổng hoàn tiền ({existingRefunds + refundAmount:N0}) vượt quá số đã thanh toán ({lockedPayment.Amount:N0}).",
+                            $"Tổng hoàn tiền ({existingRefunds + rawItemsTotal:N0}) vượt quá số đã thanh toán ({lockedPayment.Amount:N0}).",
                             409);
                     }
 
-                    await _refundRepository.AddAsync(new Refund
+                    var netReturnRefund = OrderRefundCalculator.ComputeReturnItemsNetRefund(
+                        rr.SellerOrder.Order,
+                        rr.SellerOrder,
+                        rawItemsTotal);
+                    var refundAmount = Math.Min(netReturnRefund, Math.Max(0m, remainingRefundable));
+
+                    if (refundAmount > 0m)
                     {
-                        PaymentId = lockedPayment.PaymentId,
-                        SellerOrderId = rr.SellerOrderId,
-                        ReturnRequestId = rr.ReturnRequestId,
-                        Amount = refundAmount,
-                        Reason = $"Hoàn tiền cho yêu cầu trả hàng {rr.RequestCode}",
-                        RefundStatus = RefundStatuses.Pending,
-                        CreatedAt = now
-                    }, ct);
+                        await _refundRepository.AddAsync(new Refund
+                        {
+                            PaymentId = lockedPayment.PaymentId,
+                            SellerOrderId = rr.SellerOrderId,
+                            ReturnRequestId = rr.ReturnRequestId,
+                            Amount = refundAmount,
+                            Reason = $"Hoàn tiền cho yêu cầu trả hàng {rr.RequestCode}",
+                            RefundStatus = RefundStatuses.Pending,
+                            CreatedAt = now
+                        }, ct);
+                    }
                 }
             }
 

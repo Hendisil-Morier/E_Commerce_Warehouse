@@ -319,15 +319,17 @@ export const CustomerOrderDetailPage: React.FC = () => {
               >
                 VNPay Sandbox
               </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                leftIcon={<CreditCard size={16} />}
-                loading={payMutation.isPending}
-                onClick={() => void handlePay()}
-              >
-                Xác nhận nhanh (Test)
-              </Button>
+              {import.meta.env.DEV && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  leftIcon={<CreditCard size={16} />}
+                  loading={payMutation.isPending}
+                  onClick={() => void handlePay()}
+                >
+                  Xác nhận nhanh (Test)
+                </Button>
+              )}
             </>
           )}
           {canCancel && (

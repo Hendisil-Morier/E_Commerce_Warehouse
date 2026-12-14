@@ -12,11 +12,22 @@ namespace ECommerceWarehouse.WebAPI.Controllers.Order;
 public class PaymentsController : ControllerBase
 {
     private readonly IOrderService _orderService;
+    private readonly IWebHostEnvironment _environment;
+    private readonly IConfiguration _configuration;
 
-    public PaymentsController(IOrderService orderService)
+    public PaymentsController(
+        IOrderService orderService,
+        IWebHostEnvironment environment,
+        IConfiguration configuration)
     {
         _orderService = orderService;
+        _environment = environment;
+        _configuration = configuration;
     }
+
+    private bool IsSandboxPaymentAllowed =>
+        _environment.IsDevelopment() ||
+        _configuration.GetValue<bool>("Payments:AllowSandboxCallback");
 
     /// <summary>
     /// Khởi tạo hoặc xác nhận thanh toán COD cho đơn hàng của khách hàng hiện tại
@@ -33,18 +44,29 @@ public class PaymentsController : ControllerBase
         [FromBody] CreatePaymentRequestDto request,
         CancellationToken cancellationToken)
     {
+        if (request.PaymentMethod != PaymentMethods.COD && !IsSandboxPaymentAllowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Title = "Forbidden",
+                Detail = "Thanh toán trực tuyến bắt buộc phải xác thực qua cổng VNPay hoặc SePay ở môi trường Production.",
+                Status = StatusCodes.Status403Forbidden
+            });
+        }
+
         var result = await _orderService.CreateCodPaymentAsync(orderId, request, cancellationToken);
         return Created($"/api/v1/orders/{orderId}/payments/{result.PaymentId}", result);
     }
 
     /// <summary>
-    /// Callback thanh toán trực tuyến sandbox idempotent (chốt Paid & xác nhận đơn hàng, yêu cầu Customer chủ đơn hoặc Admin)
+    /// Callback thanh toán trực tuyến sandbox idempotent (chỉ bật ở Development hoặc khi cấu hình Payments:AllowSandboxCallback=true)
     /// </summary>
     [HttpPost("/api/v1/payments/callback/{provider}")]
     [Authorize(Roles = $"{RoleNames.Customer},{RoleNames.Admin}")]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<PaymentDto>> ProcessPaymentCallback(
@@ -52,6 +74,16 @@ public class PaymentsController : ControllerBase
         [FromBody] PaymentCallbackRequestDto request,
         CancellationToken cancellationToken)
     {
+        if (!IsSandboxPaymentAllowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Title = "Forbidden",
+                Detail = "Endpoint callback thanh toán sandbox bị tắt ở môi trường Production. Vui lòng dùng VNPay IPN hoặc SePay Webhook.",
+                Status = StatusCodes.Status403Forbidden
+            });
+        }
+
         var result = await _orderService.ProcessPaymentCallbackAsync(provider, request, cancellationToken);
         return Ok(result);
     }

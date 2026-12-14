@@ -388,7 +388,12 @@ public class SellerOrderService : ISellerOrderService
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
-                var refundAmount = Math.Min(sellerOrder.Subtotal, lockedPayment.Amount - existingRefunds);
+                var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+                var allCancelled = sellerOrder.Order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(sellerOrder.Order, sellerOrder);
+                var refundAmount = allCancelled
+                    ? remainingRefundable
+                    : Math.Min(netSoAmount, remainingRefundable);
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund

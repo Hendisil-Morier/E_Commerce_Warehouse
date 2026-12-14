@@ -76,6 +76,12 @@ export const Header: React.FC = () => {
   const primaryWorkspaceRoute = getDefaultRouteForUser(user);
 
   const handleLogout = () => {
+    const refreshToken = useAuthStore.getState().refreshToken;
+    if (refreshToken) {
+      void import("@/services/authService").then(({ authService }) =>
+        authService.logout(refreshToken)
+      );
+    }
     logout();
     navigate(ROUTES.LOGIN);
   };
@@ -133,9 +139,11 @@ export const Header: React.FC = () => {
               </Link>
             )}
 
-            <Link to={ROUTES.ORDERS} className="ks-topbar-link--muted">
-              Theo dõi đơn hàng
-            </Link>
+            {canUseCart && (
+              <Link to={ROUTES.ORDERS} className="ks-topbar-link--muted">
+                Theo dõi đơn hàng
+              </Link>
+            )}
 
             <span className="ks-topbar-divider" aria-hidden="true">|</span>
 

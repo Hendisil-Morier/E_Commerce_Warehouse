@@ -160,8 +160,7 @@ public static class AuthExtensions
         }
 
         var rawIat = principal.FindFirstValue(JwtRegisteredClaimNames.Iat);
-        if (!userState.HasActiveRefreshToken &&
-            userState.LatestUnreplacedRevokedAt.HasValue &&
+        if (userState.LatestUnreplacedRevokedAt.HasValue &&
             long.TryParse(rawIat, out var iatSeconds))
         {
             var tokenIssuedAtUtc = DateTimeOffset.FromUnixTimeSeconds(iatSeconds).UtcDateTime;

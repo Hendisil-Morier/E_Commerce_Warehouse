@@ -68,10 +68,10 @@ axiosClient.interceptors.response.use(
     const originalRequest = error.config as RetryableRequestConfig | undefined;
     const status = error.response?.status;
     const requestUrl = originalRequest?.url ?? "";
+    const lowerUrl = requestUrl.toLowerCase();
     const isAuthEndpoint =
-      requestUrl.includes("/api/v1/Auth/login") ||
-      requestUrl.includes("/api/v1/Auth/register") ||
-      requestUrl.includes("/api/v1/Auth/refresh");
+      lowerUrl.includes("/api/v1/auth/") &&
+      !lowerUrl.includes("/api/v1/auth/change-password");
 
     // Không tự động ép chuyển sang /forbidden khi API phụ trả 403;
     // để ProtectedRoute bảo vệ cấp route và từng màn hình/thao tác hiển thị thông báo lỗi phù hợp.
@@ -115,8 +115,11 @@ axiosClient.interceptors.response.use(
           }
         );
 
-        const nextAuth = refreshRes.data.data;
-        useAuthStore.getState().setAuth(nextAuth);
+        const nextAuth = refreshRes.data?.data;
+        if (!nextAuth?.accessToken) {
+          throw new Error("Invalid refresh token response");
+        }
+        useAuthStore.getState().setTokens(nextAuth);
         processQueue(null, nextAuth.accessToken);
 
         originalRequest.headers.Authorization = `Bearer ${nextAuth.accessToken}`;

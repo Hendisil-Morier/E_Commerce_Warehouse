@@ -25,12 +25,21 @@ function canUserAccessPath(
     return hasRole(userData, ROLES.ADMIN);
   }
   if (pathname.startsWith(ROUTES.WAREHOUSE)) {
-    return hasRole(userData, ROLES.WAREHOUSE_MANAGER);
+    if (pathname.startsWith(ROUTES.WAREHOUSE_STOCK_MOVEMENTS)) {
+      return hasRole(userData, ROLES.WAREHOUSE_MANAGER);
+    }
+    return hasRole(userData, [ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF]);
   }
   if (pathname.startsWith(ROUTES.SELLER)) {
     return hasRole(userData, ROLES.SELLER);
   }
-  if (pathname === ROUTES.CART) {
+  if (
+    pathname === ROUTES.CART ||
+    pathname === ROUTES.CHECKOUT ||
+    pathname.startsWith(ROUTES.ORDERS) ||
+    pathname === ROUTES.ACCOUNT_WISHLIST ||
+    pathname === ROUTES.ACCOUNT_MESSAGES
+  ) {
     return hasRole(userData, ROLES.CUSTOMER);
   }
   if (pathname === ROUTES.BECOME_SELLER) {

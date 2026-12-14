@@ -344,12 +344,25 @@ const router = createBrowserRouter([
             element: withSuspense(<CustomerPortalLayout />),
             children: [
               {
-                path: ROUTES.ORDERS,
-                element: withSuspense(<CustomerOrdersPage />),
-              },
-              {
-                path: ROUTES.ORDER_DETAIL,
-                element: withSuspense(<CustomerOrderDetailPage />),
+                element: <ProtectedRoute allowedRoles={[ROLES.CUSTOMER]} />,
+                children: [
+                  {
+                    path: ROUTES.ORDERS,
+                    element: withSuspense(<CustomerOrdersPage />),
+                  },
+                  {
+                    path: ROUTES.ORDER_DETAIL,
+                    element: withSuspense(<CustomerOrderDetailPage />),
+                  },
+                  {
+                    path: ROUTES.ACCOUNT_WISHLIST,
+                    element: withSuspense(<CustomerWishlistPage />),
+                  },
+                  {
+                    path: ROUTES.ACCOUNT_MESSAGES,
+                    element: withSuspense(<DirectChatPage mode="customer" />),
+                  },
+                ],
               },
               {
                 path: ROUTES.ACCOUNT,
@@ -358,14 +371,6 @@ const router = createBrowserRouter([
               {
                 path: ROUTES.ACCOUNT_ADDRESSES,
                 element: withSuspense(<CustomerAccountPage />),
-              },
-              {
-                path: ROUTES.ACCOUNT_WISHLIST,
-                element: withSuspense(<CustomerWishlistPage />),
-              },
-              {
-                path: ROUTES.ACCOUNT_MESSAGES,
-                element: withSuspense(<DirectChatPage mode="customer" />),
               },
               {
                 path: ROUTES.CHANGE_PASSWORD,

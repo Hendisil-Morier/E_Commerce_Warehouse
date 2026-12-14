@@ -118,7 +118,7 @@ public class SettlementRepository : ISettlementRepository
         return await _context.SellerOrders
             .AsNoTracking()
             .Where(so => so.SellerId == sellerId
-                && so.Status == SellerOrderStatuses.Delivered
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed)
                 && so.CreatedAt >= periodStart
                 && so.CreatedAt <= periodEnd
                 && !_context.SellerSettlementItems.Any(si => si.SellerOrderId == so.SellerOrderId)
@@ -150,13 +150,14 @@ public class SettlementRepository : ISettlementRepository
 
         var totalDeliveredGross = await _context.SellerOrders
             .AsNoTracking()
-            .Where(so => so.SellerId == sellerId && so.Status == SellerOrderStatuses.Delivered)
+            .Where(so => so.SellerId == sellerId
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
             .SumAsync(so => (decimal?)(so.Subtotal - so.ShopDiscountAmount), cancellationToken) ?? 0m;
 
         var unsettled = await _context.SellerOrders
             .AsNoTracking()
             .Where(so => so.SellerId == sellerId
-                && so.Status == SellerOrderStatuses.Delivered
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed)
                 && !_context.SellerSettlementItems.Any(si => si.SellerOrderId == so.SellerOrderId))
             .Select(so => new
             {

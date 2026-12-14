@@ -24,6 +24,7 @@ public class ShipmentService : IShipmentService
     private readonly ITrackingEventWriter _trackingEventWriter;
     private readonly IConfiguration? _configuration;
     private readonly INotificationService? _notificationService;
+    private readonly IRefundRepository? _refundRepository;
 
     public ShipmentService(
         IShipmentRepository shipmentRepository,
@@ -36,7 +37,8 @@ public class ShipmentService : IShipmentService
         ITrackingPositionService? trackingPositionService = null,
         ITrackingEventWriter? trackingEventWriter = null,
         IConfiguration? configuration = null,
-        INotificationService? notificationService = null)
+        INotificationService? notificationService = null,
+        IRefundRepository? refundRepository = null)
     {
         _shipmentRepository = shipmentRepository;
         _orderRepository = orderRepository;
@@ -49,6 +51,7 @@ public class ShipmentService : IShipmentService
         _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository, shipmentRepository);
         _configuration = configuration;
         _notificationService = notificationService;
+        _refundRepository = refundRepository;
     }
 
     public async Task<List<CarrierDto>> GetActiveCarriersAsync(CancellationToken cancellationToken = default)
@@ -345,7 +348,11 @@ public class ShipmentService : IShipmentService
                 shipment.SellerOrder.Status = SellerOrderStatuses.Delivered;
                 shipment.SellerOrder.UpdatedAt = now;
 
-                if (shipment.SellerOrder.Order.Payments != null)
+                var allActiveDelivered = shipment.SellerOrder.Order.SellerOrders
+                    .Where(so => so.Status != SellerOrderStatuses.Cancelled && so.Status != SellerOrderStatuses.Returned)
+                    .All(so => so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed);
+
+                if (allActiveDelivered && shipment.SellerOrder.Order.Payments != null)
                 {
                     foreach (var codPayment in shipment.SellerOrder.Order.Payments
                         .Where(p => p.PaymentMethod == PaymentMethods.COD && p.PaymentStatus == PaymentStatuses.Pending))
@@ -456,6 +463,12 @@ public class ShipmentService : IShipmentService
                 var prevSo = shipment.SellerOrder.Status;
                 shipment.SellerOrder.Status = SellerOrderStatuses.Returned;
                 shipment.SellerOrder.UpdatedAt = now;
+
+                await TryCreateFailedDeliveryRefundAsync(
+                    shipment,
+                    $"Hoàn tiền do vận đơn {shipment.TrackingNumber} giao thất bại và hoàn về kho",
+                    now,
+                    ct);
 
                 await _trackingEventWriter.WriteOrderStatusEventAsync(
                     shipment.SellerOrder.OrderId,
@@ -730,6 +743,8 @@ public class ShipmentService : IShipmentService
             shipment.SellerOrder.Status = SellerOrderStatuses.Returned;
             shipment.SellerOrder.UpdatedAt = now;
 
+            await TryCreateFailedDeliveryRefundAsync(shipment, $"Hoàn tiền do vận đơn {shipment.TrackingNumber} hoàn về kho: {reason}", now, ct);
+
             await _trackingEventWriter.WriteOrderStatusEventAsync(
                 shipment.SellerOrder.OrderId,
                 shipment.SellerOrder.SellerOrderId,
@@ -878,6 +893,48 @@ public class ShipmentService : IShipmentService
 
         return await _shipmentRepository.GetByTrackingForCustomerAsync(customerId, trimmed, cancellationToken)
             ?? throw new NotFoundException("Shipment", trimmed);
+    }
+
+    private async Task TryCreateFailedDeliveryRefundAsync(
+        Shipment shipment,
+        string reason,
+        DateTime now,
+        CancellationToken ct)
+    {
+        if (_refundRepository == null || shipment.SellerOrder.Order?.Payments == null)
+        {
+            return;
+        }
+
+        var order = shipment.SellerOrder.Order;
+        var paidPayment = order.Payments.FirstOrDefault(p =>
+            p.PaymentMethod != PaymentMethods.COD &&
+            (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
+        if (paidPayment == null)
+        {
+            return;
+        }
+
+        var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
+            ?? paidPayment;
+        var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
+        var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+        var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, shipment.SellerOrder);
+        var refundAmount = Math.Min(netSoAmount, remainingRefundable);
+        if (refundAmount <= 0m)
+        {
+            return;
+        }
+
+        await _refundRepository.AddAsync(new Refund
+        {
+            PaymentId = lockedPayment.PaymentId,
+            SellerOrderId = shipment.SellerOrder.SellerOrderId,
+            Amount = refundAmount,
+            Reason = reason.Length <= 500 ? reason : reason[..500],
+            RefundStatus = RefundStatuses.Pending,
+            CreatedAt = now
+        }, ct);
     }
 
     private long RequireCurrentUserId()

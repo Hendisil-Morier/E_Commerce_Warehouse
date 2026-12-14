@@ -14,6 +14,7 @@ import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
+import { shipmentService } from "@/services/shipment.service";
 import { warehouseService, type ShipmentApiDto } from "@/services/warehouse.service";
 import type { ShippingStatus } from "@/types/operations";
 import { getErrorMessage } from "@/utils/errorHandler";
@@ -112,6 +113,42 @@ export const WarehouseShipmentsPage: React.FC = () => {
     },
     onError: (err) => toast.error(getErrorMessage(err)),
   });
+
+  const failMutation = useMutation({
+    mutationFn: (vars: { shipmentId: number; reason: string }) =>
+      shipmentService.failShipment(vars.shipmentId, vars.reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã ghi nhận giao thất bại cho vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`}.`);
+      setFailTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const redeliverMutation = useMutation({
+    mutationFn: (shipmentId: number) => shipmentService.redeliverShipment(shipmentId),
+    onSuccess: (updated) => {
+      toast.success(`Đã chuyển vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`} sang trạng thái giao lại.`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const returnMutation = useMutation({
+    mutationFn: (vars: { shipmentId: number; reason?: string }) =>
+      shipmentService.returnShipment(vars.shipmentId, vars.reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã chuyển hoàn vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`} về kho.`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const isStatusMutating =
+    updateStatusMutation.isPending ||
+    failMutation.isPending ||
+    redeliverMutation.isPending ||
+    returnMutation.isPending;
 
   const selected = shipments.find((s) => s.shipmentId === selectedId) ?? null;
 
@@ -301,13 +338,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              disabled={updateStatusMutation.isPending}
-                              onClick={() =>
-                                updateStatusMutation.mutate({
-                                  shipmentId: sh.shipmentId,
-                                  status: "InTransit",
-                                })
-                              }
+                              disabled={isStatusMutating}
+                              onClick={() => redeliverMutation.mutate(sh.shipmentId)}
                             >
                               Giao lại
                             </Button>
@@ -316,13 +348,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="secondary"
                               size="sm"
-                              disabled={updateStatusMutation.isPending}
-                              onClick={() =>
-                                updateStatusMutation.mutate({
-                                  shipmentId: sh.shipmentId,
-                                  status: "Returned",
-                                })
-                              }
+                              disabled={isStatusMutating}
+                              onClick={() => returnMutation.mutate({ shipmentId: sh.shipmentId })}
                             >
                               Hoàn hàng
                             </Button>
@@ -389,14 +416,9 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 <Button
                   variant="primary"
                   fullWidth
-                  loading={updateStatusMutation.isPending}
+                  loading={redeliverMutation.isPending}
                   leftIcon={<Truck size={15} />}
-                  onClick={() =>
-                    updateStatusMutation.mutate({
-                      shipmentId: selected.shipmentId,
-                      status: "InTransit",
-                    })
-                  }
+                  onClick={() => redeliverMutation.mutate(selected.shipmentId)}
                 >
                   Giao lại (Lần {(selected.deliveryAttempts ?? 0) + 1}/3)
                 </Button>
@@ -405,13 +427,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 <Button
                   variant="secondary"
                   fullWidth
-                  loading={updateStatusMutation.isPending}
-                  onClick={() =>
-                    updateStatusMutation.mutate({
-                      shipmentId: selected.shipmentId,
-                      status: "Returned",
-                    })
-                  }
+                  loading={returnMutation.isPending}
+                  onClick={() => returnMutation.mutate({ shipmentId: selected.shipmentId })}
                 >
                   Chuyển hoàn hàng về kho (Returned)
                 </Button>
@@ -542,10 +559,9 @@ export const WarehouseShipmentsPage: React.FC = () => {
         reasonLabel="Lý do giao thất bại (FailedReason)"
         onConfirm={async (reason) => {
           if (!failTarget) return;
-          await updateStatusMutation.mutateAsync({
+          await failMutation.mutateAsync({
             shipmentId: failTarget.shipmentId,
-            status: "Failed",
-            failedReason: reason,
+            reason,
           });
         }}
         onClose={() => setFailTarget(null)}

@@ -55,7 +55,8 @@ public class ReviewService : IReviewService
             throw new NotFoundException("OrderItem", request.OrderItemId);
         }
 
-        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered)
+        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered &&
+            orderItem.SellerOrder.Status != SellerOrderStatuses.Completed)
         {
             throw new BusinessException(
                 ErrorCodes.BusinessRuleViolation,

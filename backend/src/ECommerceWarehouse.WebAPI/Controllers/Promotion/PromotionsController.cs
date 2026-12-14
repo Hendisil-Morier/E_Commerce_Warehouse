@@ -111,18 +111,18 @@ public class PromotionsController : ControllerBase
 [Authorize(Policy = RoleNames.Customer)]
 public class CustomerUploadsController : ControllerBase
 {
-    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".jpg", ".jpeg", ".png", ".webp"
-    };
-
     private readonly IFileStorageService _fileStorageService;
     private readonly FileStorageOptions _options;
+    private readonly FluentValidation.IValidator<UploadImageInput> _imageValidator;
 
-    public CustomerUploadsController(IFileStorageService fileStorageService, FileStorageOptions options)
+    public CustomerUploadsController(
+        IFileStorageService fileStorageService,
+        FileStorageOptions options,
+        FluentValidation.IValidator<UploadImageInput> imageValidator)
     {
         _fileStorageService = fileStorageService;
         _options = options;
+        _imageValidator = imageValidator;
     }
 
     public sealed class UploadEvidenceFormRequest
@@ -131,7 +131,7 @@ public class CustomerUploadsController : ControllerBase
     }
 
     /// <summary>
-    /// Khách hàng tải lên ảnh bằng chứng cho Đánh giá hoặc Yêu cầu trả hàng (jpg, png, webp <= 5MB)
+    /// Khách hàng tải lên ảnh bằng chứng cho Đánh giá hoặc Yêu cầu trả hàng (jpg, png, webp <= 5MB, kiểm tra magic-bytes)
     /// </summary>
     [HttpPost("images")]
     [Consumes("multipart/form-data")]
@@ -151,19 +151,33 @@ public class CustomerUploadsController : ControllerBase
             throw new BusinessException(ErrorCodes.ValidationError, "Dung lượng ảnh vượt quá giới hạn 5MB.", 400);
         }
 
-        var ext = Path.GetExtension(form.File.FileName);
-        if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
-        {
-            throw new BusinessException(ErrorCodes.ValidationError, "Chỉ hỗ trợ định dạng ảnh jpg, jpeg, png hoặc webp.", 400);
-        }
+        await using var rawStream = form.File.OpenReadStream();
+        await using var buffered = new MemoryStream();
+        await rawStream.CopyToAsync(buffered, cancellationToken);
+        buffered.Position = 0;
 
-        await using var stream = form.File.OpenReadStream();
-        var stored = await _fileStorageService.SaveProductImageAsync(stream, ext.ToLowerInvariant(), cancellationToken);
+        var input = new UploadImageInput
+        {
+            FileName = form.File.FileName,
+            ContentType = form.File.ContentType,
+            SizeBytes = buffered.Length,
+            Content = buffered
+        };
+
+        await FluentValidation.DefaultValidatorExtensions.ValidateAndThrowAsync(_imageValidator, input, cancellationToken);
+
+        ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.TryGetExpectedFormat(
+            input.FileName, input.ContentType, out var format);
+        var canonicalExt = ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.GetCanonicalExtension(format);
+        var canonicalContentType = ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.GetCanonicalContentType(format);
+
+        buffered.Position = 0;
+        var stored = await _fileStorageService.SaveProductImageAsync(buffered, canonicalExt, cancellationToken);
         var dto = new ImageUploadResponseDto
         {
             Url = stored.Url,
             FileName = stored.FileName,
-            ContentType = form.File.ContentType,
+            ContentType = canonicalContentType,
             SizeBytes = stored.SizeBytes
         };
         return Created(stored.Url, dto);

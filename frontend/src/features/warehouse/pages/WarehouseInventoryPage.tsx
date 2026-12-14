@@ -14,10 +14,12 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { aiService } from "@/services/ai.service";
 import { warehouseService } from "@/services/warehouse.service";
+import { useAuthStore } from "@/stores/authStore";
 import { STORAGE_TYPE_META, type StorageType } from "@/types/operations";
 import type { StockoutRiskLevel } from "@/types/ai";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 const LOW_STOCK_THRESHOLD = 10;
 
@@ -31,6 +33,8 @@ const FORECAST_BADGE: Record<StockoutRiskLevel, { label: string; bg: string; col
 
 export const WarehouseInventoryPage: React.FC = () => {
   const navigate = useNavigate();
+  const user = useAuthStore((state) => state.user);
+  const isManager = hasRole(user, ROLES.WAREHOUSE_MANAGER);
 
   const [warehouseFilter, setWarehouseFilter] = useState("ALL");
   const [zoneFilter, setZoneFilter] = useState<"ALL" | StorageType>("ALL");
@@ -59,6 +63,7 @@ export const WarehouseInventoryPage: React.FC = () => {
   const forecastQuery = useQuery({
     queryKey: ["warehouse", "ai-stockout-forecast", { warehouseId: parsedWhId }],
     queryFn: () => aiService.getWarehouseStockoutForecast({ warehouseId: parsedWhId }),
+    enabled: isManager,
   });
 
   const warehouses = warehousesQuery.data?.items ?? [];

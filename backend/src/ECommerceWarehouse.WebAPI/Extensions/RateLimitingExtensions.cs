@@ -22,6 +22,7 @@ public static class RateLimitingExtensions
     public const string AuthLoginPolicy = "auth-login";
     public const string AuthRegisterPolicy = "auth-register";
     public const string AuthRefreshPolicy = "auth-refresh";
+    public const string ForgotPasswordPolicy = "ForgotPasswordPolicy";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -128,6 +129,17 @@ public static class RateLimitingExtensions
                         SegmentsPerWindow = 4,
                         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                         QueueLimit = 0
+                    }));
+
+            options.AddPolicy(ForgotPasswordPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetIpPartitionKey(context, "forgot-password"),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
                     }));
 
             options.OnRejected = async (context, cancellationToken) =>
