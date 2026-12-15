@@ -319,7 +319,7 @@ BEGIN
     JOIN Orders o        ON o.OrderId = so.OrderId
     WHERE oi.OrderItemId = NEW.OrderItemId;
 
-    IF v_status IS NULL OR v_status <> 'Delivered' THEN
+    IF v_status IS NULL OR v_status NOT IN ('Delivered', 'Completed') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Chỉ được đánh giá sau khi đơn đã giao thành công.';
     END IF;
 

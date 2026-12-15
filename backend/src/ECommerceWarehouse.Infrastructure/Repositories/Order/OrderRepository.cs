@@ -687,8 +687,8 @@ public class OrderRepository : IOrderRepository
         long sellerOrderId,
         CancellationToken cancellationToken = default)
     {
-        // Khi đang ở trong transaction, khóa dòng Order cha (FOR UPDATE) trước để đồng bộ thứ tự khóa với OrderService,
-        // chặn race condition giữa Seller xác nhận/hủy đơn và Customer hủy đơn hoặc hoàn tiền trùng lặp.
+        // Khi đang ở trong transaction, khóa dòng Order cha (FOR UPDATE) trước rồi mới khóa SellerOrder
+        // để giữ thứ tự khóa chuẩn Orders -> SellerOrders -> Payments, tránh deadlock AB-BA với OrderService/SePayService.
         if (_context.Database.CurrentTransaction != null)
         {
             var orderId = await _context.SellerOrders
@@ -704,6 +704,10 @@ public class OrderRepository : IOrderRepository
 
             await _context.Orders
                 .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {orderId.Value} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+
+            await _context.SellerOrders
+                .FromSqlInterpolated($"SELECT * FROM SellerOrders WHERE SellerOrderId = {sellerOrderId} FOR UPDATE")
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -747,7 +751,11 @@ public class OrderRepository : IOrderRepository
                 so.Shipments.Any(s =>
                     s.ShippingStatus == ShippingStatuses.Delivered &&
                     s.DeliveredAt != null &&
-                    s.DeliveredAt <= cutoffUtc))
+                    s.DeliveredAt <= cutoffUtc) &&
+                !so.ReturnRequests.Any(rr =>
+                    rr.Status == ReturnStatuses.Requested ||
+                    rr.Status == ReturnStatuses.Approved ||
+                    rr.Status == ReturnStatuses.ItemsReceived))
             .ToListAsync(cancellationToken);
 
     public async Task<List<InventoryIssue>> GetUnDispatchedIssuesBySellerOrderIdsAsync(

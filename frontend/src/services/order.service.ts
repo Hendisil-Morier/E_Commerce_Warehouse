@@ -1,5 +1,6 @@
 import { API_ENDPOINTS } from "@/constants/endpoints";
 import axiosClient from "@/lib/axios";
+import type { PagedResult } from "@/types/api";
 import type {
   CancelOrderRequest,
   CheckoutRequest,
@@ -181,6 +182,13 @@ export const orderService = {
     );
     return response.data;
   },
+
+  async cancelReturnRequest(returnRequestId: number): Promise<CustomerReturnRequestDto> {
+    const response = await axiosClient.post<CustomerReturnRequestDto>(
+      `/api/v1/returns/${returnRequestId}/cancel`
+    );
+    return response.data;
+  },
 };
 
 export interface CustomerReturnRequestDto {
@@ -194,6 +202,13 @@ export interface CustomerReturnRequestDto {
   rejectReason?: string | null;
   createdAt: string;
   imageUrls?: string[];
+  items?: Array<{
+    returnItemId: number;
+    orderItemId: number;
+    productName: string;
+    sku: string;
+    quantity: number;
+  }>;
 }
 
 export interface SePayQrInfoDto {

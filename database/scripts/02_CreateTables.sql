@@ -3,13 +3,13 @@
  Dự án      : E-Commerce Marketplace (đa người bán) + Warehouse Management
  Database   : ECommerceWarehouse (MySQL 8.0.16+)
  File       : 02_CreateTables.sql
- Mục đích   : Tạo toàn bộ 45 bảng, khóa chính, UNIQUE và CHECK.
+ Mục đích   : Tạo toàn bộ 55 bảng, khóa chính, UNIQUE và CHECK.
               CHẠY LẠI ĐƯỢC NHIỀU LẦN: mỗi bảng có DROP TABLE IF EXISTS phía trước.
               CẢNH BÁO: chạy lại sẽ XÓA TOÀN BỘ DỮ LIỆU và các khóa ngoại/chỉ mục đã tạo.
               Sau khi chạy lại file này phải chạy lại 03, 04, 05, 06 theo thứ tự.
               Khóa ngoại nằm ở 03_CreateForeignKeys.sql, chỉ mục truy vấn ở 04.
 
- DANH SÁCH MỤC (45 bảng):
+ DANH SÁCH MỤC (55 bảng):
    1. Identity & Sellers        : Users, Roles, UserRoles, RefreshTokens, Sellers, Shops            (6)
    2. Product Catalog           : Categories, Products, ProductVariants, ProductImages               (4)
    3. Customer Interactions     : UserAddresses, Carts, CartItems, Wishlists, WishlistItems          (5)
@@ -360,9 +360,10 @@ CREATE TABLE SellerOrders (
     SellerOrderId  BIGINT        NOT NULL AUTO_INCREMENT,
     OrderId        BIGINT        NOT NULL,
     SellerId       BIGINT        NOT NULL,
-    WarehouseId    BIGINT        NULL,
-    Subtotal       DECIMAL(18,2) NOT NULL,
-    Status         VARCHAR(30)   NOT NULL DEFAULT 'Pending',
+    WarehouseId        BIGINT        NULL,
+    Subtotal           DECIMAL(18,2) NOT NULL,
+    ShopDiscountAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+    Status             VARCHAR(30)   NOT NULL DEFAULT 'Pending',
     CancelReason   VARCHAR(500)  NULL,
     CancelledAt    DATETIME(3)   NULL,
     CancelledBy    BIGINT        NULL,
@@ -461,6 +462,7 @@ CREATE TABLE Warehouses (
     WarehouseType  VARCHAR(20)   NOT NULL,
     OwnerSellerId  BIGINT        NULL,
     Address        VARCHAR(500)  NOT NULL,
+    Province       VARCHAR(100)  NULL,
     Latitude       DECIMAL(9,6)  NULL,
     Longitude      DECIMAL(9,6)  NULL,
     IsActive       BOOLEAN       NOT NULL DEFAULT TRUE,
@@ -921,4 +923,193 @@ CREATE TABLE Notifications (
 ) ENGINE=InnoDB;
 
 -- Bật lại kiểm tra khóa ngoại.
+-- ============================================================================
+-- PHẦN MỞ RỘNG (ĐỒNG BỘ TỪ MIGRATIONS 20261130_01..04):
+-- ShippingRates, Vouchers, VoucherUsages, FlashSales, FlashSaleItems,
+-- ReviewImages, ReturnRequestImages, ChatConversations, ChatMessages, UserBehaviorEvents
+-- ============================================================================
+
+DROP TABLE IF EXISTS ShippingRates;
+CREATE TABLE ShippingRates (
+    ShippingRateId     INT           NOT NULL AUTO_INCREMENT,
+    ZoneType           VARCHAR(30)   NOT NULL,
+    ZoneName           VARCHAR(100)  NOT NULL,
+    BaseFee            DECIMAL(18,2) NOT NULL,
+    BaseWeightGrams    INT           NOT NULL DEFAULT 1000,
+    ExtraFeePerKg      DECIMAL(18,2) NOT NULL DEFAULT 5000,
+    FreeShipThreshold  DECIMAL(18,2) NULL,
+    EstimatedDaysMin   INT           NOT NULL DEFAULT 1,
+    EstimatedDaysMax   INT           NOT NULL DEFAULT 3,
+    IsActive           BOOLEAN       NOT NULL DEFAULT TRUE,
+    UpdatedAt          DATETIME(3)   NULL,
+    CONSTRAINT PK_ShippingRates PRIMARY KEY (ShippingRateId),
+    CONSTRAINT UQ_ShippingRates_Zone UNIQUE (ZoneType),
+    CONSTRAINT CK_ShippingRates_Zone CHECK (ZoneType IN ('IntraProvince','IntraRegion','InterRegion')),
+    CONSTRAINT CK_ShippingRates_Fee CHECK (BaseFee >= 0 AND ExtraFeePerKg >= 0 AND BaseWeightGrams > 0)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS VoucherUsages;
+DROP TABLE IF EXISTS Vouchers;
+CREATE TABLE Vouchers (
+    VoucherId          BIGINT        NOT NULL AUTO_INCREMENT,
+    Code               VARCHAR(40)   NOT NULL,
+    Title              VARCHAR(200)  NOT NULL,
+    Scope              VARCHAR(20)   NOT NULL DEFAULT 'Platform',
+    ShopId             BIGINT        NULL,
+    DiscountType       VARCHAR(20)   NOT NULL DEFAULT 'FixedAmount',
+    DiscountValue      DECIMAL(18,2) NOT NULL,
+    MaxDiscountAmount  DECIMAL(18,2) NULL,
+    MinOrderAmount     DECIMAL(18,2) NOT NULL DEFAULT 0,
+    UsageLimit         INT           NOT NULL DEFAULT 100,
+    UsedCount          INT           NOT NULL DEFAULT 0,
+    PerUserLimit       INT           NOT NULL DEFAULT 1,
+    StartTime          DATETIME(3)   NOT NULL,
+    EndTime            DATETIME(3)   NOT NULL,
+    IsActive           BOOLEAN       NOT NULL DEFAULT TRUE,
+    CreatedBy          BIGINT        NOT NULL,
+    CreatedAt          DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    RowVersion         TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT PK_Vouchers PRIMARY KEY (VoucherId),
+    CONSTRAINT UQ_Vouchers_Code UNIQUE (Code),
+    CONSTRAINT CK_Vouchers_Scope CHECK (
+        (Scope = 'Platform' AND ShopId IS NULL) OR
+        (Scope = 'Shop'     AND ShopId IS NOT NULL)),
+    CONSTRAINT CK_Vouchers_Type CHECK (DiscountType IN ('FixedAmount','Percentage')),
+    CONSTRAINT CK_Vouchers_Values CHECK (
+        DiscountValue > 0 AND MinOrderAmount >= 0 AND UsageLimit > 0 AND UsedCount >= 0 AND UsedCount <= UsageLimit AND PerUserLimit > 0),
+    CONSTRAINT FK_Vouchers_Shop FOREIGN KEY (ShopId) REFERENCES Shops(ShopId) ON DELETE RESTRICT,
+    CONSTRAINT FK_Vouchers_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(UserId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE VoucherUsages (
+    VoucherUsageId  BIGINT        NOT NULL AUTO_INCREMENT,
+    VoucherId       BIGINT        NOT NULL,
+    OrderId         BIGINT        NOT NULL,
+    SellerOrderId   BIGINT        NULL,
+    CustomerId      BIGINT        NOT NULL,
+    DiscountAmount  DECIMAL(18,2) NOT NULL,
+    UsedAt          DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_VoucherUsages PRIMARY KEY (VoucherUsageId),
+    CONSTRAINT CK_VoucherUsages_Amount CHECK (DiscountAmount >= 0),
+    CONSTRAINT FK_VoucherUsages_Voucher FOREIGN KEY (VoucherId) REFERENCES Vouchers(VoucherId) ON DELETE RESTRICT,
+    CONSTRAINT FK_VoucherUsages_Order FOREIGN KEY (OrderId) REFERENCES Orders(OrderId) ON DELETE RESTRICT,
+    CONSTRAINT FK_VoucherUsages_SellerOrder FOREIGN KEY (SellerOrderId) REFERENCES SellerOrders(SellerOrderId) ON DELETE RESTRICT,
+    CONSTRAINT FK_VoucherUsages_Customer FOREIGN KEY (CustomerId) REFERENCES Users(UserId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS FlashSaleItems;
+DROP TABLE IF EXISTS FlashSales;
+CREATE TABLE FlashSales (
+    FlashSaleId  BIGINT        NOT NULL AUTO_INCREMENT,
+    Title        VARCHAR(200)  NOT NULL,
+    Description  VARCHAR(1000) NULL,
+    StartTime    DATETIME(3)   NOT NULL,
+    EndTime      DATETIME(3)   NOT NULL,
+    IsActive     BOOLEAN       NOT NULL DEFAULT TRUE,
+    CreatedBy    BIGINT        NOT NULL,
+    CreatedAt    DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_FlashSales PRIMARY KEY (FlashSaleId),
+    CONSTRAINT CK_FlashSales_Time CHECK (EndTime > StartTime),
+    CONSTRAINT FK_FlashSales_CreatedBy FOREIGN KEY (CreatedBy) REFERENCES Users(UserId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE FlashSaleItems (
+    FlashSaleItemId  BIGINT        NOT NULL AUTO_INCREMENT,
+    FlashSaleId      BIGINT        NOT NULL,
+    VariantId        BIGINT        NOT NULL,
+    SalePrice        DECIMAL(18,2) NOT NULL,
+    QuantityLimit    INT           NOT NULL,
+    SoldQuantity     INT           NOT NULL DEFAULT 0,
+    MaxPerCustomer   INT           NOT NULL DEFAULT 2,
+    RowVersion       TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT PK_FlashSaleItems PRIMARY KEY (FlashSaleItemId),
+    CONSTRAINT UQ_FlashSaleItems_Sale_Variant UNIQUE (FlashSaleId, VariantId),
+    CONSTRAINT CK_FlashSaleItems_Qty CHECK (SalePrice >= 0 AND QuantityLimit > 0 AND SoldQuantity >= 0 AND SoldQuantity <= QuantityLimit AND MaxPerCustomer > 0),
+    CONSTRAINT FK_FlashSaleItems_FlashSale FOREIGN KEY (FlashSaleId) REFERENCES FlashSales(FlashSaleId) ON DELETE CASCADE,
+    CONSTRAINT FK_FlashSaleItems_Variant FOREIGN KEY (VariantId) REFERENCES ProductVariants(VariantId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS ReviewImages;
+CREATE TABLE ReviewImages (
+    ReviewImageId  BIGINT        NOT NULL AUTO_INCREMENT,
+    ReviewId       BIGINT        NOT NULL,
+    ImageUrl       VARCHAR(1000) NOT NULL,
+    DisplayOrder   INT           NOT NULL DEFAULT 0,
+    CONSTRAINT PK_ReviewImages PRIMARY KEY (ReviewImageId),
+    CONSTRAINT FK_ReviewImages_Review FOREIGN KEY (ReviewId) REFERENCES Reviews(ReviewId) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS ReturnRequestImages;
+CREATE TABLE ReturnRequestImages (
+    ReturnImageId    BIGINT        NOT NULL AUTO_INCREMENT,
+    ReturnRequestId  BIGINT        NOT NULL,
+    ImageUrl         VARCHAR(1000) NOT NULL,
+    DisplayOrder     INT           NOT NULL DEFAULT 0,
+    CONSTRAINT PK_ReturnRequestImages PRIMARY KEY (ReturnImageId),
+    CONSTRAINT FK_ReturnRequestImages_Return FOREIGN KEY (ReturnRequestId) REFERENCES ReturnRequests(ReturnRequestId) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS ChatMessages;
+DROP TABLE IF EXISTS ChatConversations;
+CREATE TABLE ChatConversations (
+    ConversationId      BIGINT        NOT NULL AUTO_INCREMENT,
+    CustomerId          BIGINT        NOT NULL,
+    ShopId              BIGINT        NOT NULL,
+    LastMessagePreview  VARCHAR(300)  NULL,
+    LastMessageAt       DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CreatedAt           DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_ChatConversations PRIMARY KEY (ConversationId),
+    CONSTRAINT UQ_ChatConversations_Customer_Shop UNIQUE (CustomerId, ShopId),
+    CONSTRAINT FK_ChatConversations_Customer FOREIGN KEY (CustomerId) REFERENCES Users(UserId) ON DELETE RESTRICT,
+    CONSTRAINT FK_ChatConversations_Shop FOREIGN KEY (ShopId) REFERENCES Shops(ShopId) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE ChatMessages (
+    MessageId       BIGINT         NOT NULL AUTO_INCREMENT,
+    ConversationId  BIGINT         NOT NULL,
+    SenderUserId    BIGINT         NOT NULL,
+    SenderRole      VARCHAR(20)    NOT NULL,
+    Content         VARCHAR(2000)  NOT NULL,
+    IsRead          BOOLEAN        NOT NULL DEFAULT FALSE,
+    CreatedAt       DATETIME(3)    NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_ChatMessages PRIMARY KEY (MessageId),
+    CONSTRAINT CK_ChatMessages_Role CHECK (SenderRole IN ('Customer','Seller')),
+    CONSTRAINT FK_ChatMessages_Conversation FOREIGN KEY (ConversationId) REFERENCES ChatConversations(ConversationId) ON DELETE CASCADE,
+    CONSTRAINT FK_ChatMessages_Sender FOREIGN KEY (SenderUserId) REFERENCES Users(UserId) ON DELETE RESTRICT,
+    INDEX IX_ChatMessages_Conv_Time (ConversationId, CreatedAt)
+) ENGINE=InnoDB;
+
+DROP TABLE IF EXISTS UserBehaviorEvents;
+CREATE TABLE UserBehaviorEvents (
+    EventId               BIGINT        NOT NULL AUTO_INCREMENT,
+    UserId                BIGINT        NULL,
+    SessionId             VARCHAR(64)   NOT NULL,
+    EventType             VARCHAR(40)   NOT NULL,
+    ProductId             BIGINT        NULL,
+    CategoryId            BIGINT        NULL,
+    SearchQuery           VARCHAR(200)  NULL,
+    RecommendationSource  VARCHAR(50)   NULL,
+    MetadataJson          VARCHAR(500)  NULL,
+    CreatedAt             DATETIME(3)   NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+    CONSTRAINT PK_UserBehaviorEvents PRIMARY KEY (EventId),
+    CONSTRAINT CK_UserBehaviorEvents_EventType CHECK (
+        EventType IN (
+            'ViewProduct',
+            'Search',
+            'ClickRecommendation',
+            'AddToCart',
+            'AddWishlist',
+            'RecommendationImpression',
+            'PurchaseFromRecommendation'
+        )
+    ),
+    CONSTRAINT FK_UserBehaviorEvents_User FOREIGN KEY (UserId) REFERENCES Users(UserId) ON DELETE SET NULL,
+    CONSTRAINT FK_UserBehaviorEvents_Product FOREIGN KEY (ProductId) REFERENCES Products(ProductId) ON DELETE SET NULL,
+    CONSTRAINT FK_UserBehaviorEvents_Category FOREIGN KEY (CategoryId) REFERENCES Categories(CategoryId) ON DELETE SET NULL,
+    INDEX IX_UserBehaviorEvents_User_CreatedAt (UserId, CreatedAt DESC),
+    INDEX IX_UserBehaviorEvents_Session_CreatedAt (SessionId, CreatedAt DESC),
+    INDEX IX_UserBehaviorEvents_Type_CreatedAt (EventType, CreatedAt DESC),
+    INDEX IX_UserBehaviorEvents_Product_CreatedAt (ProductId, CreatedAt DESC)
+) ENGINE=InnoDB;
+
 SET FOREIGN_KEY_CHECKS = 1;

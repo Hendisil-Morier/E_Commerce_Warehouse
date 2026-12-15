@@ -451,7 +451,7 @@ public class Track2OrderAndShipmentTests
         };
         order.SellerOrders.Add(so);
 
-        var orderRepo = new InMemoryOrderRepo();
+        var orderRepo = new InMemoryOrderRepo { Order = order };
         orderRepo.DeliveredCandidates.Add(so);
 
         var config = new ConfigurationBuilder()

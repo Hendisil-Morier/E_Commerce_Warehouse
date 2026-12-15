@@ -136,9 +136,11 @@ export const Header: React.FC = () => {
               </Link>
             )}
 
-            <Link to={ROUTES.ORDERS} className="ks-topbar-link--muted">
-              Theo dõi đơn hàng
-            </Link>
+            {canUseCart && (
+              <Link to={ROUTES.ORDERS} className="ks-topbar-link--muted">
+                Theo dõi đơn hàng
+              </Link>
+            )}
 
             <span className="ks-topbar-divider" aria-hidden="true">|</span>
 

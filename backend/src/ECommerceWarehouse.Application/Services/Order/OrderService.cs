@@ -770,24 +770,27 @@ public class OrderService : IOrderService
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
                 var remainingRefundable = lockedPayment.Amount - existingRefunds;
 
-                var totalShopDiscounts = order.SellerOrders.Sum(s => s.ShopDiscountAmount);
-                var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
-                var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
-                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
-                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
-                    : 1m;
                 var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
 
                 for (var idx = 0; idx < newlyCancelledSellerOrders.Count; idx++)
                 {
                     var so = newlyCancelledSellerOrders[idx];
-                    var soNet = Math.Max(0m, so.Subtotal - so.ShopDiscountAmount);
-                    var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
-
-                    // Nếu toàn bộ đơn đều bị hủy trước khi giao, hoàn thêm phí vận chuyển ở gói cuối (giới hạn trong số tiền còn có thể hoàn)
                     var isLastOfFullCancel = allCancelled && idx == newlyCancelledSellerOrders.Count - 1;
-                    var targetRefund = prorated + (isLastOfFullCancel ? order.ShippingFee : 0m);
-                    var refundAmount = Math.Min(targetRefund, remainingRefundable);
+                    var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, so);
+                    // Chỉ khi toàn bộ đơn tổng đều đã bị hủy, đơn con cuối cùng mới cộng phí ship (và gom sai số làm tròn <= 1đ nếu có)
+                    decimal refundAmount;
+                    if (isLastOfFullCancel)
+                    {
+                        var targetRefund = netSoAmount + order.ShippingFee;
+                        var remaining = Math.Max(0m, remainingRefundable);
+                        refundAmount = remaining > targetRefund && remaining - targetRefund <= 1m
+                            ? remaining
+                            : Math.Min(targetRefund, remaining);
+                    }
+                    else
+                    {
+                        refundAmount = Math.Min(netSoAmount, Math.Max(0m, remainingRefundable));
+                    }
                     if (refundAmount <= 0) continue;
 
                     await _refundRepository.AddAsync(new Refund
@@ -811,6 +814,21 @@ public class OrderService : IOrderService
             order.CancelledBy = customerId;
             order.CancelledAt = now;
             order.UpdatedAt = now;
+
+            if (_promotionService != null)
+            {
+                var cancelledItems = newlyCancelledSellerOrders
+                    .SelectMany(so => so.Items)
+                    .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                    .ToList();
+                await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                    order.OrderId,
+                    order.CreatedAt,
+                    cancellingSellerOrderIds,
+                    allSellerOrdersCancelled: true,
+                    cancelledItems,
+                    ct);
+            }
 
             await _trackingEventWriter.WriteOrderStatusEventAsync(
                 order.OrderId,
@@ -1202,6 +1220,21 @@ public class OrderService : IOrderService
                 order.OrderStatus = OrderStatuses.Expired;
                 order.UpdatedAt = now;
 
+                if (_promotionService != null)
+                {
+                    var expiredItems = order.SellerOrders
+                        .SelectMany(so => so.Items)
+                        .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                        .ToList();
+                    await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                        order.OrderId,
+                        order.CreatedAt,
+                        order.SellerOrders.Select(s => s.SellerOrderId).ToList(),
+                        allSellerOrdersCancelled: true,
+                        expiredItems,
+                        ct);
+                }
+
                 await _trackingEventWriter.WriteOrderStatusEventAsync(
                     order.OrderId,
                     null,
@@ -1346,17 +1379,20 @@ public class OrderService : IOrderService
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
                 var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
-                var totalShopDiscounts = order.SellerOrders.Sum(s => s.ShopDiscountAmount);
-                var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
-                var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
-                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
-                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
-                    : 1m;
-                var soNet = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
-                var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
-                var allCancelledNow = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
-                var targetRefund = prorated + (allCancelledNow ? order.ShippingFee : 0m);
-                var refundAmount = Math.Min(targetRefund, remainingRefundable);
+                var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, sellerOrder);
+                decimal refundAmount;
+                if (allCancelled)
+                {
+                    var targetRefund = netSoAmount + order.ShippingFee;
+                    refundAmount = remainingRefundable > targetRefund && remainingRefundable - targetRefund <= 1m
+                        ? remainingRefundable
+                        : Math.Min(targetRefund, remainingRefundable);
+                }
+                else
+                {
+                    refundAmount = Math.Min(netSoAmount, remainingRefundable);
+                }
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund
@@ -1373,6 +1409,21 @@ public class OrderService : IOrderService
             }
 
             var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(order);
+            if (_promotionService != null)
+            {
+                var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var cancelledItems = sellerOrder.Items
+                    .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                    .ToList();
+                await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                    order.OrderId,
+                    order.CreatedAt,
+                    [sellerOrder.SellerOrderId],
+                    allCancelled,
+                    cancelledItems,
+                    ct);
+            }
+
             if (nextOrderStatus != order.OrderStatus)
             {
                 var prevOrderStatus = order.OrderStatus;
@@ -1560,16 +1611,19 @@ public class OrderService : IOrderService
         var candidates = await _orderRepository.GetDeliveredSellerOrdersOlderThanAsync(cutoffUtc, cancellationToken);
         var count = 0;
 
-        foreach (var sellerOrder in candidates)
+        foreach (var candidate in candidates)
         {
-            if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+            if (candidate.Status != SellerOrderStatuses.Delivered)
             {
                 continue;
             }
 
+            var completedInTx = false;
             await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
-                if (sellerOrder.Status != SellerOrderStatuses.Delivered)
+                var lockedOrder = await _orderRepository.GetOrderWithDetailsForUpdateAsync(candidate.OrderId, ct);
+                var sellerOrder = lockedOrder?.SellerOrders.FirstOrDefault(so => so.SellerOrderId == candidate.SellerOrderId);
+                if (lockedOrder == null || sellerOrder == null || sellerOrder.Status != SellerOrderStatuses.Delivered)
                 {
                     return;
                 }
@@ -1597,12 +1651,12 @@ public class OrderService : IOrderService
                     now,
                     ct);
 
-                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(sellerOrder.Order);
-                if (nextOrderStatus != sellerOrder.Order.OrderStatus)
+                var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(lockedOrder);
+                if (nextOrderStatus != lockedOrder.OrderStatus)
                 {
-                    var prevOrderStatus = sellerOrder.Order.OrderStatus;
-                    sellerOrder.Order.OrderStatus = nextOrderStatus;
-                    sellerOrder.Order.UpdatedAt = now;
+                    var prevOrderStatus = lockedOrder.OrderStatus;
+                    lockedOrder.OrderStatus = nextOrderStatus;
+                    lockedOrder.UpdatedAt = now;
 
                     await _trackingEventWriter.WriteOrderStatusEventAsync(
                         sellerOrder.OrderId,
@@ -1627,8 +1681,10 @@ public class OrderService : IOrderService
                 }
 
                 await _unitOfWork.SaveChangesAsync(ct);
-                count++;
+                completedInTx = true;
             }, cancellationToken);
+
+            if (completedInTx) count++;
         }
 
         return count;

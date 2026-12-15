@@ -52,83 +52,88 @@ public class SettlementService : ISettlementService
     {
         await _generateValidator.ValidateAndThrowAsync(request, cancellationToken);
         var adminId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
+        long createdSettlementId = 0;
 
-        var seller = await _settlementRepository.GetSellerForUpdateAsync(request.SellerId, cancellationToken)
-            ?? throw new NotFoundException("Seller", request.SellerId);
-
-        var eligibleOrders = await _settlementRepository.GetEligibleOrdersForSellerAsync(
-            request.SellerId, request.PeriodStart, request.PeriodEnd, cancellationToken);
-
-        if (eligibleOrders.Count == 0)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                "Không có đơn hàng đủ điều kiện đối soát trong khoảng thời gian đã chọn.",
-                409);
-        }
+            var seller = await _settlementRepository.GetSellerForUpdateAsync(request.SellerId, ct)
+                ?? throw new NotFoundException("Seller", request.SellerId);
 
-        var rate = seller.CommissionRate;
-        var items = new List<SellerSettlementItem>();
-        decimal totalGross = 0m;
-        decimal totalRefund = 0m;
-        decimal totalCommission = 0m;
-        decimal totalNet = 0m;
+            var eligibleOrders = await _settlementRepository.GetEligibleOrdersForSellerAsync(
+                request.SellerId, request.PeriodStart, request.PeriodEnd, ct);
 
-        foreach (var order in eligibleOrders)
-        {
-            var refundDeduction = Math.Min(order.Subtotal, order.NonRejectedRefundAmount);
-            var taxable = Math.Max(0m, order.Subtotal - refundDeduction);
-            var commission = Math.Round(taxable * (rate / 100m), 2, MidpointRounding.AwayFromZero);
-            var net = taxable - commission;
-
-            totalGross += order.Subtotal;
-            totalRefund += refundDeduction;
-            totalCommission += commission;
-            totalNet += net;
-
-            items.Add(new SellerSettlementItem
+            if (eligibleOrders.Count == 0)
             {
-                SellerOrderId = order.SellerOrderId,
-                GrossAmount = order.Subtotal,
-                RefundAmount = refundDeduction,
-                CommissionAmount = commission,
-                NetAmount = net
-            });
-        }
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    "Không có đơn hàng đủ điều kiện đối soát trong khoảng thời gian đã chọn.",
+                    409);
+            }
 
-        var now = DateTime.UtcNow;
-        var settlement = new SellerSettlement
-        {
-            SellerId = seller.SellerId,
-            SettlementCode = $"STL-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
-            PeriodStart = request.PeriodStart,
-            PeriodEnd = request.PeriodEnd,
-            GrossAmount = totalGross,
-            RefundDeductionAmount = totalRefund,
-            CommissionRateSnapshot = rate,
-            CommissionAmount = totalCommission,
-            NetPayoutAmount = totalNet,
-            Status = SettlementStatuses.Pending,
-            Note = request.Note?.Trim(),
-            CreatedBy = adminId,
-            CreatedAt = now,
-            Items = items
-        };
+            var rate = seller.CommissionRate;
+            var items = new List<SellerSettlementItem>();
+            decimal totalGross = 0m;
+            decimal totalRefund = 0m;
+            decimal totalCommission = 0m;
+            decimal totalNet = 0m;
 
-        await _settlementRepository.AddAsync(settlement, cancellationToken);
-        if (_notificationService != null)
-        {
-            await _notificationService.CreateForUserAsync(
-                seller.UserId,
-                NotificationTypes.SellerSettlementUpdated,
-                $"Phiếu đối soát mới {settlement.SettlementCode}",
-                $"Quản trị viên đã tạo phiếu đối soát kỳ {settlement.PeriodStart:dd/MM/yyyy} - {settlement.PeriodEnd:dd/MM/yyyy}. Thực nhận dự kiến: {settlement.NetPayoutAmount:N0}₫.",
-                "/seller/finance",
-                cancellationToken: cancellationToken);
-        }
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            foreach (var order in eligibleOrders)
+            {
+                var refundDeduction = Math.Min(order.Subtotal, order.NonRejectedRefundAmount);
+                var taxable = Math.Max(0m, order.Subtotal - refundDeduction);
+                var commission = Math.Round(taxable * (rate / 100m), 2, MidpointRounding.AwayFromZero);
+                var net = taxable - commission;
 
-        return await GetSettlementByIdAsync(settlement.SettlementId, cancellationToken);
+                totalGross += order.Subtotal;
+                totalRefund += refundDeduction;
+                totalCommission += commission;
+                totalNet += net;
+
+                items.Add(new SellerSettlementItem
+                {
+                    SellerOrderId = order.SellerOrderId,
+                    GrossAmount = order.Subtotal,
+                    RefundAmount = refundDeduction,
+                    CommissionAmount = commission,
+                    NetAmount = net
+                });
+            }
+
+            var now = DateTime.UtcNow;
+            var settlement = new SellerSettlement
+            {
+                SellerId = seller.SellerId,
+                SettlementCode = $"STL-{now:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}",
+                PeriodStart = request.PeriodStart,
+                PeriodEnd = request.PeriodEnd,
+                GrossAmount = totalGross,
+                RefundDeductionAmount = totalRefund,
+                CommissionRateSnapshot = rate,
+                CommissionAmount = totalCommission,
+                NetPayoutAmount = totalNet,
+                Status = SettlementStatuses.Pending,
+                Note = request.Note?.Trim(),
+                CreatedBy = adminId,
+                CreatedAt = now,
+                Items = items
+            };
+
+            await _settlementRepository.AddAsync(settlement, ct);
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    seller.UserId,
+                    NotificationTypes.SellerSettlementUpdated,
+                    $"Phiếu đối soát mới {settlement.SettlementCode}",
+                    $"Quản trị viên đã tạo phiếu đối soát kỳ {settlement.PeriodStart:dd/MM/yyyy} - {settlement.PeriodEnd:dd/MM/yyyy}. Thực nhận dự kiến: {settlement.NetPayoutAmount:N0}₫.",
+                    "/seller/finance",
+                    cancellationToken: ct);
+            }
+            await _unitOfWork.SaveChangesAsync(ct);
+            createdSettlementId = settlement.SettlementId;
+        }, cancellationToken);
+
+        return await GetSettlementByIdAsync(createdSettlementId, cancellationToken);
     }
 
     public async Task<SettlementDetailDto> ApproveSettlementAsync(long settlementId, CancellationToken cancellationToken = default)

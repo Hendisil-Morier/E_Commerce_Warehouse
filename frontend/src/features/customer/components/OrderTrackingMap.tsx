@@ -73,8 +73,17 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       attribution: "&copy; OpenStreetMap",
     }).addTo(map);
 
-    const whName = sellerOrder?.warehouse?.name || sellerOrder?.warehouseName || "Kho xuất hàng";
-    const whAddr = sellerOrder?.warehouse?.address || sellerOrder?.warehouseAddress || "";
+    const escapeHtml = (value: string) =>
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+    const whName = escapeHtml(sellerOrder?.warehouse?.name || sellerOrder?.warehouseName || "Kho xuất hàng");
+    const whAddr = escapeHtml(sellerOrder?.warehouse?.address || sellerOrder?.warehouseAddress || "");
+    const safeDestinationAddress = escapeHtml(destinationAddress);
 
     const isSameCoords =
       hasDestinationCoords &&
@@ -86,7 +95,7 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
         icon: createPinIcon("#0f766e", "📍"),
       })
         .bindPopup(
-          `<strong>Kho xuất:</strong> ${whName}<br/>${whAddr}<hr style="margin:4px 0"/><strong>Điểm giao:</strong> ${destinationAddress}`
+          `<strong>Kho xuất:</strong> ${whName}<br/>${whAddr}<hr style="margin:4px 0"/><strong>Điểm giao:</strong> ${safeDestinationAddress}`
         )
         .addTo(map);
 
@@ -138,14 +147,14 @@ export const OrderTrackingMap: React.FC<OrderTrackingMapProps> = ({
       L.marker([pt.lat, pt.lng], {
         icon: createPinIcon("#0284c7", "📦"),
       })
-        .bindPopup(pt.label)
+        .bindPopup(escapeHtml(pt.label))
         .addTo(map);
     });
 
     L.marker([destLat!, destLng!], {
       icon: createPinIcon("#dc2626", "📍"),
     })
-      .bindPopup(`<strong>Điểm giao hàng:</strong> ${destinationAddress}`)
+      .bindPopup(`<strong>Điểm giao hàng:</strong> ${safeDestinationAddress}`)
       .addTo(map);
 
     const initialLat = prevTruckPosRef.current?.lat ?? estLat ?? whLat!;

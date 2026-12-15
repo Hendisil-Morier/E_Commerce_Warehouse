@@ -14,8 +14,13 @@ interface FailedQueueItem {
   reject: (error: unknown) => void;
 }
 
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:5126";
+  rawApiBaseUrl !== undefined
+    ? rawApiBaseUrl.trim()
+    : import.meta.env.DEV
+      ? "http://localhost:5126"
+      : "";
 
 const BASE_URL = API_BASE_URL;
 
@@ -121,8 +126,11 @@ axiosClient.interceptors.response.use(
           }
         );
 
-        const nextAuth = refreshRes.data.data;
-        useAuthStore.getState().setAuth(nextAuth);
+        const nextAuth = refreshRes.data?.data;
+        if (!nextAuth?.accessToken) {
+          throw new Error("Invalid refresh token response");
+        }
+        useAuthStore.getState().setTokens(nextAuth);
         processQueue(null, nextAuth.accessToken);
 
         originalRequest.headers.Authorization = `Bearer ${nextAuth.accessToken}`;

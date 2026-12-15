@@ -24,6 +24,7 @@ public class ShipmentService : IShipmentService
     private readonly ITrackingEventWriter _trackingEventWriter;
     private readonly IConfiguration? _configuration;
     private readonly INotificationService? _notificationService;
+    private readonly IRefundRepository? _refundRepository;
 
     public ShipmentService(
         IShipmentRepository shipmentRepository,
@@ -36,7 +37,8 @@ public class ShipmentService : IShipmentService
         ITrackingPositionService? trackingPositionService = null,
         ITrackingEventWriter? trackingEventWriter = null,
         IConfiguration? configuration = null,
-        INotificationService? notificationService = null)
+        INotificationService? notificationService = null,
+        IRefundRepository? refundRepository = null)
     {
         _shipmentRepository = shipmentRepository;
         _orderRepository = orderRepository;
@@ -49,6 +51,7 @@ public class ShipmentService : IShipmentService
         _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository, shipmentRepository);
         _configuration = configuration;
         _notificationService = notificationService;
+        _refundRepository = refundRepository;
     }
 
     public async Task<List<CarrierDto>> GetActiveCarriersAsync(CancellationToken cancellationToken = default)
@@ -151,93 +154,127 @@ public class ShipmentService : IShipmentService
         CancellationToken cancellationToken = default)
     {
         await _createValidator.ValidateAndThrowAsync(request, cancellationToken);
-        RequireCurrentUserId();
-
-        var sellerOrder = await _shipmentRepository.GetSellerOrderForShipmentAsync(sellerOrderId, cancellationToken)
-            ?? throw new NotFoundException("SellerOrder", sellerOrderId);
-
-        if (sellerOrder.Status != SellerOrderStatuses.ReadyToShip &&
-            sellerOrder.Status != SellerOrderStatuses.Shipped)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể tạo vận đơn khi đơn con ở trạng thái ReadyToShip hoặc Shipped (hiện tại: '{sellerOrder.Status}').",
-                409);
-        }
-
-        if (sellerOrder.Shipments.Any(s =>
-            s.ShippingStatus != ShippingStatuses.Failed &&
-            s.ShippingStatus != ShippingStatuses.Returned))
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                $"Đơn con #{sellerOrder.SellerOrderId} đã có vận đơn đang hoạt động, không thể tạo trùng vận đơn mới.",
-                409);
-        }
-
-        var carrier = await _shipmentRepository.GetCarrierByIdAsync(request.CarrierId, cancellationToken)
-            ?? throw new NotFoundException("Carrier", request.CarrierId);
-
-        if (!carrier.IsActive)
-        {
-            throw new BusinessException(
-                ErrorCodes.BusinessRuleViolation,
-                $"Hãng vận chuyển '{carrier.CarrierName}' hiện đang ngừng hoạt động.",
-                409);
-        }
-
-        var trackingNumber = request.TrackingNumber.Trim();
-        if (await _shipmentRepository.TrackingNumberExistsAsync(carrier.CarrierId, trackingNumber, cancellationToken))
-        {
-            throw new BusinessException(
-                ErrorCodes.ConcurrencyConflict,
-                $"Mã vận đơn '{trackingNumber}' đã tồn tại ở hãng {carrier.CarrierName}.",
-                409);
-        }
-
         var userId = RequireCurrentUserId();
         var now = DateTime.UtcNow;
-        var isCod = sellerOrder.Order.Payments.Any(p => p.PaymentMethod == PaymentMethods.COD);
-        var shippedAt = sellerOrder.Status == SellerOrderStatuses.Shipped ? now : (DateTime?)null;
-        var etaBaseTime = shippedAt ?? now;
-        var estimatedDeliveryAt = _trackingPositionService.CalculateEstimatedDeliveryAt(
-            etaBaseTime,
-            sellerOrder.Warehouse?.Latitude,
-            sellerOrder.Warehouse?.Longitude,
-            sellerOrder.Order.ShippingLatitude,
-            sellerOrder.Order.ShippingLongitude);
+        var trackingNumber = request.TrackingNumber.Trim();
+        long createdShipmentId = 0;
 
-        var shipment = new Shipment
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            SellerOrderId = sellerOrder.SellerOrderId,
-            CarrierId = carrier.CarrierId,
-            TrackingNumber = trackingNumber,
-            ShippingStatus = ShippingStatuses.Preparing,
-            CodAmount = request.CodAmount ?? (isCod ? sellerOrder.Subtotal : 0m),
-            ShippedAt = shippedAt,
-            EstimatedDeliveryAt = estimatedDeliveryAt,
-            CreatedAt = now,
-            TrackingEvents = new List<ShipmentTrackingEvent>
+            var sellerOrder = await _shipmentRepository.GetSellerOrderForShipmentAsync(sellerOrderId, ct)
+                ?? throw new NotFoundException("SellerOrder", sellerOrderId);
+
+            if (sellerOrder.Status != SellerOrderStatuses.ReadyToShip &&
+                sellerOrder.Status != SellerOrderStatuses.Shipped)
             {
-                new()
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể tạo vận đơn khi đơn con ở trạng thái ReadyToShip hoặc Shipped (hiện tại: '{sellerOrder.Status}').",
+                    409);
+            }
+
+            if (sellerOrder.Shipments.Any(s =>
+                s.ShippingStatus != ShippingStatuses.Failed &&
+                s.ShippingStatus != ShippingStatuses.Returned))
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    $"Đơn con #{sellerOrder.SellerOrderId} đã có vận đơn đang hoạt động, không thể tạo trùng vận đơn mới.",
+                    409);
+            }
+
+            var carrier = await _shipmentRepository.GetCarrierByIdAsync(request.CarrierId, ct)
+                ?? throw new NotFoundException("Carrier", request.CarrierId);
+
+            if (!carrier.IsActive)
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    $"Hãng vận chuyển '{carrier.CarrierName}' hiện đang ngừng hoạt động.",
+                    409);
+            }
+
+            if (await _shipmentRepository.TrackingNumberExistsAsync(carrier.CarrierId, trackingNumber, ct))
+            {
+                throw new BusinessException(
+                    ErrorCodes.ConcurrencyConflict,
+                    $"Mã vận đơn '{trackingNumber}' đã tồn tại ở hãng {carrier.CarrierName}.",
+                    409);
+            }
+
+            var isCod = sellerOrder.Order.Payments.Any(p => p.PaymentMethod == PaymentMethods.COD);
+            decimal defaultCodAmount = 0m;
+            if (isCod)
+            {
+                var order = sellerOrder.Order;
+                if (order.TotalAmount > 0m)
                 {
-                    Milestone = "Preparing",
-                    Title = "Đơn hàng đã được tạo vận đơn và đang chuẩn bị bàn giao",
-                    Description = $"ĐVVC: {carrier.CarrierName} · Mã vận đơn: {trackingNumber}",
-                    LocationName = sellerOrder.Warehouse?.WarehouseName,
-                    Latitude = sellerOrder.Warehouse?.Latitude,
-                    Longitude = sellerOrder.Warehouse?.Longitude,
-                    EventTime = now,
-                    CreatedByUserId = userId
+                    var activeSellerOrders = order.SellerOrders
+                        .Where(s => s.Status != SellerOrderStatuses.Cancelled)
+                        .ToList();
+
+                    if (order.SellerOrders.Count <= 1 || activeSellerOrders.Count <= 1)
+                    {
+                        defaultCodAmount = order.TotalAmount;
+                    }
+                    else
+                    {
+                        var netItemAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, sellerOrder);
+                        var activeSubtotalSum = activeSellerOrders.Sum(s => s.Subtotal);
+                        var allocatedShip = activeSubtotalSum > 0m && order.ShippingFee > 0m
+                            ? Math.Round(order.ShippingFee * (sellerOrder.Subtotal / activeSubtotalSum), 2, MidpointRounding.AwayFromZero)
+                            : 0m;
+                        defaultCodAmount = Math.Max(0m, netItemAmount + allocatedShip);
+                    }
+                }
+                else
+                {
+                    defaultCodAmount = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
                 }
             }
-        };
 
-        await _shipmentRepository.AddShipmentAsync(shipment, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var shippedAt = sellerOrder.Status == SellerOrderStatuses.Shipped ? now : (DateTime?)null;
+            var etaBaseTime = shippedAt ?? now;
+            var estimatedDeliveryAt = _trackingPositionService.CalculateEstimatedDeliveryAt(
+                etaBaseTime,
+                sellerOrder.Warehouse?.Latitude,
+                sellerOrder.Warehouse?.Longitude,
+                sellerOrder.Order.ShippingLatitude,
+                sellerOrder.Order.ShippingLongitude);
 
-        return await _shipmentRepository.GetDtoByIdAsync(shipment.ShipmentId, cancellationToken)
-            ?? throw new NotFoundException("Shipment", shipment.ShipmentId);
+            var shipment = new Shipment
+            {
+                SellerOrderId = sellerOrder.SellerOrderId,
+                CarrierId = carrier.CarrierId,
+                TrackingNumber = trackingNumber,
+                ShippingStatus = ShippingStatuses.Preparing,
+                CodAmount = request.CodAmount ?? defaultCodAmount,
+                ShippedAt = shippedAt,
+                EstimatedDeliveryAt = estimatedDeliveryAt,
+                CreatedAt = now,
+                TrackingEvents = new List<ShipmentTrackingEvent>
+                {
+                    new()
+                    {
+                        Milestone = "Preparing",
+                        Title = "Đơn hàng đã được tạo vận đơn và đang chuẩn bị bàn giao",
+                        Description = $"ĐVVC: {carrier.CarrierName} · Mã vận đơn: {trackingNumber}",
+                        LocationName = sellerOrder.Warehouse?.WarehouseName,
+                        Latitude = sellerOrder.Warehouse?.Latitude,
+                        Longitude = sellerOrder.Warehouse?.Longitude,
+                        EventTime = now,
+                        CreatedByUserId = userId
+                    }
+                }
+            };
+
+            await _shipmentRepository.AddShipmentAsync(shipment, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+            createdShipmentId = shipment.ShipmentId;
+        }, cancellationToken);
+
+        return await _shipmentRepository.GetDtoByIdAsync(createdShipmentId, cancellationToken)
+            ?? throw new NotFoundException("Shipment", createdShipmentId);
     }
 
     public async Task<ShipmentDto> UpdateShipmentStatusAsync(
@@ -247,15 +284,15 @@ public class ShipmentService : IShipmentService
     {
         await _updateStatusValidator.ValidateAndThrowAsync(request, cancellationToken);
         var userId = RequireCurrentUserId();
-
+        var next = request.Status;
         var now = DateTime.UtcNow;
+
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
             var shipment = await _shipmentRepository.GetByIdWithOrderAsync(shipmentId, ct)
                 ?? throw new NotFoundException("Shipment", shipmentId);
 
             var current = shipment.ShippingStatus;
-            var next = request.Status;
 
             var isValidTransition = (current, next) switch
             {
@@ -290,7 +327,6 @@ public class ShipmentService : IShipmentService
                     $"Không thể cập nhật vận đơn khi đơn con đang ở trạng thái '{sellerOrderStatus}' (phải hoàn tất xuất kho 'Shipped' trước khi bàn giao vận chuyển).",
                     409);
             }
-
             shipment.ShippingStatus = next;
             shipment.UpdatedAt = now;
 
@@ -311,7 +347,7 @@ public class ShipmentService : IShipmentService
                     createdByUserId: userId,
                     eventTime: now,
                     cancellationToken: ct);
-                if (_notificationService != null)
+                if (_notificationService != null && shipment.SellerOrder.Order != null)
                 {
                     await _notificationService.CreateForUserAsync(
                         shipment.SellerOrder.Order.CustomerId,
@@ -514,6 +550,12 @@ public class ShipmentService : IShipmentService
                 var prevSo = shipment.SellerOrder.Status;
                 shipment.SellerOrder.Status = SellerOrderStatuses.Returned;
                 shipment.SellerOrder.UpdatedAt = now;
+
+                await TryCreateFailedDeliveryRefundAsync(
+                    shipment,
+                    $"Hoàn tiền do vận đơn {shipment.TrackingNumber} giao thất bại và hoàn về kho",
+                    now,
+                    ct);
 
                 await _trackingEventWriter.WriteOrderStatusEventAsync(
                     shipment.SellerOrder.OrderId,
@@ -789,6 +831,8 @@ public class ShipmentService : IShipmentService
             shipment.SellerOrder.Status = SellerOrderStatuses.Returned;
             shipment.SellerOrder.UpdatedAt = now;
 
+            await TryCreateFailedDeliveryRefundAsync(shipment, $"Hoàn tiền do vận đơn {shipment.TrackingNumber} hoàn về kho: {reason}", now, ct);
+
             await _trackingEventWriter.WriteOrderStatusEventAsync(
                 shipment.SellerOrder.OrderId,
                 shipment.SellerOrder.SellerOrderId,
@@ -937,6 +981,48 @@ public class ShipmentService : IShipmentService
 
         return await _shipmentRepository.GetByTrackingForCustomerAsync(customerId, trimmed, cancellationToken)
             ?? throw new NotFoundException("Shipment", trimmed);
+    }
+
+    private async Task TryCreateFailedDeliveryRefundAsync(
+        Shipment shipment,
+        string reason,
+        DateTime now,
+        CancellationToken ct)
+    {
+        if (_refundRepository == null || shipment.SellerOrder.Order?.Payments == null)
+        {
+            return;
+        }
+
+        var order = shipment.SellerOrder.Order;
+        var paidPayment = order.Payments.FirstOrDefault(p =>
+            p.PaymentMethod != PaymentMethods.COD &&
+            (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
+        if (paidPayment == null)
+        {
+            return;
+        }
+
+        var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
+            ?? paidPayment;
+        var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
+        var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+        var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(order, shipment.SellerOrder);
+        var refundAmount = Math.Min(netSoAmount, remainingRefundable);
+        if (refundAmount <= 0m)
+        {
+            return;
+        }
+
+        await _refundRepository.AddAsync(new Refund
+        {
+            PaymentId = lockedPayment.PaymentId,
+            SellerOrderId = shipment.SellerOrder.SellerOrderId,
+            Amount = refundAmount,
+            Reason = reason.Length <= 500 ? reason : reason[..500],
+            RefundStatus = RefundStatuses.Pending,
+            CreatedAt = now
+        }, ct);
     }
 
     private long RequireCurrentUserId()

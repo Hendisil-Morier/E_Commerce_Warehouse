@@ -109,7 +109,9 @@ public class SettlementRepository : ISettlementRepository
             .FirstOrDefaultAsync(x => x.SettlementId == settlementId, cancellationToken);
 
     public Task<Domain.Entities.Seller.Seller?> GetSellerForUpdateAsync(long sellerId, CancellationToken cancellationToken = default)
-        => _context.Sellers.FirstOrDefaultAsync(s => s.SellerId == sellerId, cancellationToken);
+        => _context.Sellers
+            .FromSqlInterpolated($"SELECT * FROM Sellers WHERE SellerId = {sellerId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<List<EligibleSettlementOrderData>> GetEligibleOrdersForSellerAsync(
         long sellerId,

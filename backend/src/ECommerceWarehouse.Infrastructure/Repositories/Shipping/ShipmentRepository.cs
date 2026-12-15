@@ -116,8 +116,25 @@ public class ShipmentRepository : IShipmentRepository
 
     public async Task<Shipment?> GetByIdWithOrderAsync(long shipmentId, CancellationToken cancellationToken = default)
     {
+        // Khi đang ở trong transaction, khóa dòng Order cha trước rồi mới khóa Shipment
+        // để giữ thứ tự khóa chuẩn Orders -> Shipments -> Payments, tránh deadlock AB-BA với OrderService.
         if (_context.Database.CurrentTransaction != null)
         {
+            var orderId = await _context.Shipments
+                .AsNoTracking()
+                .Where(s => s.ShipmentId == shipmentId)
+                .Select(s => (long?)s.SellerOrder.OrderId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!orderId.HasValue)
+            {
+                return null;
+            }
+
+            await _context.Orders
+                .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {orderId.Value} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+
             var locked = await _context.Shipments
                 .FromSqlInterpolated($"SELECT * FROM Shipments WHERE ShipmentId = {shipmentId} FOR UPDATE")
                 .FirstOrDefaultAsync(cancellationToken);
@@ -186,12 +203,24 @@ public class ShipmentRepository : IShipmentRepository
     public async Task<SellerOrder?> GetSellerOrderForShipmentAsync(
         long sellerOrderId,
         CancellationToken cancellationToken = default)
-        => await _context.SellerOrders
-            .Include(so => so.Warehouse)
-            .Include(so => so.Order)
-                .ThenInclude(o => o.Payments)
-            .Include(so => so.Shipments)
-            .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
+    {
+        var sellerOrder = await _context.SellerOrders
+            .FromSqlInterpolated($"SELECT * FROM SellerOrders WHERE SellerOrderId = {sellerOrderId} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sellerOrder == null) return null;
+
+        await _context.Entry(sellerOrder).Reference(so => so.Warehouse).LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder)
+            .Reference(so => so.Order)
+            .Query()
+            .Include(o => o.Payments)
+            .Include(o => o.SellerOrders)
+            .LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder).Collection(so => so.Shipments).LoadAsync(cancellationToken);
+
+        return sellerOrder;
+    }
 
     public async Task<bool> TrackingNumberExistsAsync(
         int carrierId,

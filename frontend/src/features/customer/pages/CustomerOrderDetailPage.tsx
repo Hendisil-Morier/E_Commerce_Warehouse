@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, CheckCircle2, Copy, MapPin, QrCode, RefreshCw, RotateCcw, Star, Store, XCircle } from "lucide-react";
@@ -108,6 +108,24 @@ export const CustomerOrderDetailPage: React.FC = () => {
   const [cancelTargetSellerOrderId, setCancelTargetSellerOrderId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [confirmReceivedTargetId, setConfirmReceivedTargetId] = useState<number | null>(null);
+
+  const orderReturns = useMemo(() => {
+    const all = myReturnsQuery.data?.items ?? [];
+    if (!order) return [];
+    const soIds = new Set(order.sellerOrders.map((s) => s.sellerOrderId));
+    return all.filter((r) => soIds.has(r.sellerOrderId));
+  }, [myReturnsQuery.data, order]);
+
+  const cancelReturnMutation = useMutation({
+    mutationFn: (returnRequestId: number) => orderService.cancelReturnRequest(returnRequestId),
+    onSuccess: () => {
+      toast.success("Đã hủy yêu cầu trả hàng.");
+      void queryClient.invalidateQueries({ queryKey: ["orders"] });
+      void myReturnsQuery.refetch();
+      void refetch();
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
   const [sePayQr, setSePayQr] = useState<SePayQrInfoDto | null>(null);
   const [sePayLoading, setSePayLoading] = useState(false);
   const [checkingSePay, setCheckingSePay] = useState(false);
@@ -419,12 +437,16 @@ export const CustomerOrderDetailPage: React.FC = () => {
         const canCancelPackage =
           order.orderStatus !== "Cancelled" &&
           order.orderStatus !== "Expired" &&
+          order.orderStatus !== "Completed" &&
           !["Shipped", "Delivered", "Completed", "Returned", "DeliveryFailed", "Cancelled"].includes(
             so.status
           );
         const canConfirmPackage = so.status === "Delivered";
         const existingReturn = (myReturnsQuery.data?.items ?? []).find(
-          (r) => r.sellerOrderId === so.sellerOrderId
+          (r) =>
+            r.sellerOrderId === so.sellerOrderId &&
+            r.status !== "Cancelled" &&
+            r.status !== "Rejected"
         );
         const canRequestReturn = so.status === "Delivered" && !existingReturn;
 
@@ -527,6 +549,61 @@ export const CustomerOrderDetailPage: React.FC = () => {
           </div>
         );
       })}
+
+      {/* Danh sách yêu cầu trả hàng của đơn này */}
+      {orderReturns.length > 0 && (
+        <div className="ew-card" style={{ padding: "18px 20px", marginBottom: "18px" }}>
+          <h3 style={{ margin: "0 0 12px", fontSize: "15px", fontWeight: 700 }}>
+            Yêu cầu trả hàng / hoàn tiền ({orderReturns.length})
+          </h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {orderReturns.map((rr) => (
+              <div
+                key={rr.returnRequestId}
+                style={{
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "10px",
+                  padding: "12px 14px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong>{rr.requestCode}</strong>
+                    <StatusBadge status={rr.status} domain="return" />
+                    <span style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                      {formatDate(rr.createdAt)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "13px", color: "var(--color-text)" }}>
+                    Lý do: {rr.reason}
+                  </div>
+                  {rr.rejectReason && (
+                    <div style={{ fontSize: "12px", color: "#dc2626" }}>
+                      Lý do từ chối: {rr.rejectReason}
+                    </div>
+                  )}
+                </div>
+                {rr.status === "Requested" && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    leftIcon={<XCircle size={14} />}
+                    loading={cancelReturnMutation.isPending}
+                    onClick={() => cancelReturnMutation.mutate(rr.returnRequestId)}
+                  >
+                    Hủy yêu cầu trả hàng
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <Modal
         open={reviewTarget !== null}

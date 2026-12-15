@@ -148,3 +148,48 @@ public static class OrderTabClassifier
         };
     }
 }
+
+public static class OrderRefundCalculator
+{
+    /// <summary>
+    /// Tính số tiền thực trả của một SellerOrder sau khi trừ mã giảm giá Shop (ShopDiscountAmount)
+    /// và phần phân bổ mã giảm giá Sàn (Platform discount).
+    /// </summary>
+    public static decimal ComputeSellerOrderNetPaid(Order order, SellerOrder sellerOrder)
+    {
+        var soAfterShop = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
+        if (soAfterShop <= 0m) return 0m;
+
+        var hasSellerOrders = order.SellerOrders != null && order.SellerOrders.Count > 0;
+        var totalShopDiscounts = hasSellerOrders
+            ? order.SellerOrders!.Sum(s => s.ShopDiscountAmount)
+            : sellerOrder.ShopDiscountAmount;
+        var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
+        if (platformDiscount <= 0m) return soAfterShop;
+
+        var orderAfterShop = hasSellerOrders
+            ? order.SellerOrders!.Sum(s => Math.Max(0m, s.Subtotal - s.ShopDiscountAmount))
+            : Math.Max(0m, order.Subtotal - totalShopDiscounts);
+        if (orderAfterShop <= 0m) return soAfterShop;
+
+        var proratedPlatformDiscount = Math.Round(
+            platformDiscount * (soAfterShop / orderAfterShop),
+            2,
+            MidpointRounding.AwayFromZero);
+
+        return Math.Max(0m, soAfterShop - proratedPlatformDiscount);
+    }
+
+    /// <summary>
+    /// Tính số tiền hoàn dự kiến cho danh sách sản phẩm trả hàng thuộc một SellerOrder (có trừ tỷ lệ voucher).
+    /// </summary>
+    public static decimal ComputeReturnItemsNetRefund(Order order, SellerOrder sellerOrder, decimal rawReturnedItemsTotal)
+    {
+        if (rawReturnedItemsTotal <= 0m) return 0m;
+        var soNet = ComputeSellerOrderNetPaid(order, sellerOrder);
+        if (sellerOrder.Subtotal <= 0m) return Math.Min(rawReturnedItemsTotal, soNet > 0m ? soNet : rawReturnedItemsTotal);
+
+        var ratio = Math.Min(1m, rawReturnedItemsTotal / sellerOrder.Subtotal);
+        return Math.Round(soNet * ratio, 2, MidpointRounding.AwayFromZero);
+    }
+}

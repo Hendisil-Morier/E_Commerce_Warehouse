@@ -121,7 +121,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
     mutationFn: (vars: { shipmentId: number; reason: string }) =>
       warehouseService.failShipment(vars.shipmentId, vars.reason),
     onSuccess: (updated) => {
-      toast.success(`Đã ghi nhận giao thất bại cho vận đơn ${updated.trackingNumber} (lần ${updated.deliveryAttempts}/3).`);
+      toast.success(`Đã ghi nhận giao thất bại cho vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`} (lần ${updated.deliveryAttempts}/3).`);
       setFailTarget(null);
       queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
     },
@@ -131,7 +131,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
   const redeliverMutation = useMutation({
     mutationFn: (shipmentId: number) => warehouseService.redeliverShipment(shipmentId),
     onSuccess: (updated) => {
-      toast.success(`Đã kích hoạt giao lại vận đơn ${updated.trackingNumber}.`);
+      toast.success(`Đã kích hoạt giao lại vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`}.`);
       queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
     },
     onError: (err) => toast.error(getErrorMessage(err)),
@@ -141,7 +141,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
     mutationFn: (vars: { shipmentId: number; reason?: string }) =>
       warehouseService.returnShipment(vars.shipmentId, vars.reason),
     onSuccess: (updated) => {
-      toast.success(`Đã chuyển hoàn vận đơn ${updated.trackingNumber} về kho và tạo phiếu nhập hoàn nháp.`);
+      toast.success(`Đã chuyển hoàn vận đơn ${updated.trackingNumber ?? `#${updated.shipmentId}`} về kho và tạo phiếu nhập hoàn nháp.`);
       queryClient.invalidateQueries({ queryKey: ["warehouse"] });
     },
     onError: (err) => toast.error(getErrorMessage(err)),

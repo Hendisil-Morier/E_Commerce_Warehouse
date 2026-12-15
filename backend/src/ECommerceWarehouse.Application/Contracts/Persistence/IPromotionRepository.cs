@@ -15,7 +15,10 @@ public interface IPromotionRepository
     Task<int> CountCustomerVoucherUsagesAsync(long voucherId, long customerId, CancellationToken cancellationToken = default);
     Task AddVoucherAsync(Voucher voucher, CancellationToken cancellationToken = default);
     Task AddVoucherUsageAsync(VoucherUsage usage, CancellationToken cancellationToken = default);
+    Task<List<VoucherUsage>> GetVoucherUsagesByOrderIdAsync(long orderId, CancellationToken cancellationToken = default);
+    void RemoveVoucherUsages(IEnumerable<VoucherUsage> usages);
     Task<bool> TryConsumeVoucherAtomicAsync(long voucherId, CancellationToken cancellationToken = default);
+    Task ReleaseVoucherAtomicAsync(long voucherId, CancellationToken cancellationToken = default);
     Task<bool> ShopBelongsToSellerAsync(long shopId, long sellerId, CancellationToken cancellationToken = default);
 
     // Flash Sales
@@ -25,4 +28,8 @@ public interface IPromotionRepository
     Task AddFlashSaleAsync(FlashSale flashSale, CancellationToken cancellationToken = default);
     Task<Dictionary<long, ActiveFlashSaleDeal>> GetActiveFlashSaleDealsAsync(IReadOnlyCollection<long> variantIds, DateTime utcNow, CancellationToken cancellationToken = default);
     Task<bool> TryConsumeFlashSaleItemAtomicAsync(long flashSaleItemId, int quantity, CancellationToken cancellationToken = default);
+    Task ReleaseFlashSaleItemsForOrderItemsAsync(
+        DateTime orderCreatedAtUtc,
+        IReadOnlyList<(long VariantId, decimal UnitPrice, int Quantity)> items,
+        CancellationToken cancellationToken = default);
 }

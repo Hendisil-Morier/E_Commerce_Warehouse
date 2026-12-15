@@ -138,7 +138,7 @@ builder.Services.AddAiRateLimiting();
 // Đăng ký JWT Bearer Authentication, Role Policies và ICurrentUser
 builder.Services.AddJwtAuthenticationAndPolicies(builder.Configuration);
 
-// Cấu hình CORS cho React Frontend (hỗ trợ localhost cho Dev và Cors:AllowedOrigins cho Production)
+// Cấu hình CORS cho React Frontend (chỉ cho phép localhost/127.0.0.1 ở Development; Production dùng Cors:AllowedOrigins)
 var allowedCorsOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? string.Empty)
     .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
     .Select(o => o.TrimEnd('/'))

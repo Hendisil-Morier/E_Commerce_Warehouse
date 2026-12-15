@@ -1,5 +1,5 @@
 import * as signalR from "@microsoft/signalr";
-import axiosClient from "@/lib/axios";
+import axiosClient, { API_BASE_URL } from "@/lib/axios";
 import { useAuthStore } from "@/stores/authStore";
 
 export interface ChatConversationApiDto {
@@ -26,13 +26,7 @@ export interface ChatMessageApiDto {
 }
 
 function resolveHubUrl(): string {
-  const apiBase =
-    (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
-    (import.meta.env.DEV ? "http://localhost:5126" : "");
-  if (apiBase) {
-    return `${apiBase.replace(/\/$/, "")}/hubs/chat`;
-  }
-  return "/hubs/chat";
+  return `${API_BASE_URL.replace(/\/$/, "")}/hubs/chat`;
 }
 
 export const chatService = {

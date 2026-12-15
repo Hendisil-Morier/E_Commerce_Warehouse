@@ -210,4 +210,23 @@ public class InventoryIssueRepository : IInventoryIssueRepository
 
     public async Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default)
         => await _context.InventoryIssues.AddAsync(issue, cancellationToken);
+
+    public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default)
+        => _context.Warehouses.AsNoTracking().AnyAsync(w => w.WarehouseId == warehouseId && w.IsActive, cancellationToken);
+
+    public Task<bool> LocationBelongsToWarehouseAsync(long locationId, long warehouseId, CancellationToken cancellationToken = default)
+        => _context.WarehouseLocations.AsNoTracking().AnyAsync(
+            l => l.LocationId == locationId && l.WarehouseId == warehouseId && l.IsActive,
+            cancellationToken);
+
+    public async Task<int> GetAvailableQuantityAsync(long warehouseId, long locationId, long variantId, CancellationToken cancellationToken = default)
+    {
+        var inv = await _context.Inventories
+            .AsNoTracking()
+            .Where(i => i.WarehouseId == warehouseId && i.LocationId == locationId && i.VariantId == variantId)
+            .Select(i => new { i.QuantityOnHand, i.QuantityReserved })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return inv == null ? 0 : Math.Max(0, inv.QuantityOnHand - inv.QuantityReserved);
+    }
 }

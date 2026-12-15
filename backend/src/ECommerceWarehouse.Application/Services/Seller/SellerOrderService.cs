@@ -23,6 +23,7 @@ public class SellerOrderService : ISellerOrderService
     private readonly IValidator<CancelSellerOrderRequestDto> _cancelValidator;
     private readonly ITrackingEventWriter _trackingEventWriter;
     private readonly INotificationService? _notificationService;
+    private readonly IPromotionService? _promotionService;
 
     public SellerOrderService(
         IOrderRepository orderRepository,
@@ -35,7 +36,8 @@ public class SellerOrderService : ISellerOrderService
         IValidator<SellerOrderQueryDto> queryValidator,
         IValidator<CancelSellerOrderRequestDto> cancelValidator,
         ITrackingEventWriter? trackingEventWriter = null,
-        INotificationService? notificationService = null)
+        INotificationService? notificationService = null,
+        IPromotionService? promotionService = null)
     {
         _orderRepository = orderRepository;
         _refundRepository = refundRepository;
@@ -48,6 +50,7 @@ public class SellerOrderService : ISellerOrderService
         _cancelValidator = cancelValidator;
         _trackingEventWriter = trackingEventWriter ?? new TrackingEventWriter(orderRepository);
         _notificationService = notificationService;
+        _promotionService = promotionService;
     }
 
     public async Task<PagedResult<SellerOrderListItemDto>> GetMySellerOrdersAsync(
@@ -80,7 +83,6 @@ public class SellerOrderService : ISellerOrderService
         var approvedSeller = await _approvedSellerResolver.RequireApprovedSellerAsync(cancellationToken);
         var sellerId = approvedSeller.SellerId;
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-
         var now = DateTime.UtcNow;
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
@@ -393,17 +395,20 @@ public class SellerOrderService : ISellerOrderService
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
                 var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
-                var totalShopDiscounts = sellerOrder.Order.SellerOrders.Sum(s => s.ShopDiscountAmount);
-                var platformDiscount = Math.Max(0m, sellerOrder.Order.DiscountAmount - totalShopDiscounts);
-                var orderNetGoods = Math.Max(0m, sellerOrder.Order.Subtotal - totalShopDiscounts);
-                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
-                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
-                    : 1m;
-                var soNet = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
-                var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
-                var allCancelledNow = sellerOrder.Order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
-                var targetRefund = prorated + (allCancelledNow ? sellerOrder.Order.ShippingFee : 0m);
-                var refundAmount = Math.Min(targetRefund, remainingRefundable);
+                var allCancelled = sellerOrder.Order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var netSoAmount = OrderRefundCalculator.ComputeSellerOrderNetPaid(sellerOrder.Order, sellerOrder);
+                decimal refundAmount;
+                if (allCancelled)
+                {
+                    var targetRefund = netSoAmount + sellerOrder.Order.ShippingFee;
+                    refundAmount = remainingRefundable > targetRefund && remainingRefundable - targetRefund <= 1m
+                        ? remainingRefundable
+                        : Math.Min(targetRefund, remainingRefundable);
+                }
+                else
+                {
+                    refundAmount = Math.Min(netSoAmount, remainingRefundable);
+                }
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund
@@ -420,6 +425,21 @@ public class SellerOrderService : ISellerOrderService
             }
 
             var nextOrderStatus = OrderStatusCalculator.ComputeAggregateOrderStatus(sellerOrder.Order);
+            if (_promotionService != null)
+            {
+                var allCancelled = sellerOrder.Order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var cancelledItems = sellerOrder.Items
+                    .Select(i => (i.VariantId, i.UnitPrice, i.Quantity))
+                    .ToList();
+                await _promotionService.ReleasePromotionsForCancelledOrderAsync(
+                    sellerOrder.OrderId,
+                    sellerOrder.Order.CreatedAt,
+                    [sellerOrder.SellerOrderId],
+                    allCancelled,
+                    cancelledItems,
+                    ct);
+            }
+
             if (nextOrderStatus != sellerOrder.Order.OrderStatus)
             {
                 var prevOrderStatus = sellerOrder.Order.OrderStatus;

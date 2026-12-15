@@ -436,6 +436,20 @@ export const warehouseService = {
     return res.data;
   },
 
+  async createManualIssue(payload: {
+    warehouseId: number;
+    issueType: "Adjustment" | "Disposal" | "ReturnToSeller";
+    note: string;
+    details: Array<{
+      locationId: number;
+      variantId: number;
+      quantity: number;
+    }>;
+  }): Promise<IssueApiDto> {
+    const res = await axiosClient.post<IssueApiDto>("/api/v1/issues", payload);
+    return res.data;
+  },
+
   async approveIssue(issueId: number): Promise<IssueApiDto> {
     const res = await axiosClient.post<IssueApiDto>(`/api/v1/issues/${issueId}/approve`);
     return res.data;

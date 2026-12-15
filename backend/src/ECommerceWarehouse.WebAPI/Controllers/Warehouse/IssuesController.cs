@@ -53,6 +53,25 @@ public class IssuesController : ControllerBase
     }
 
     /// <summary>
+    /// Tạo phiếu xuất kho đặc biệt (Adjustment / Disposal / ReturnToSeller — trạng thái Draft, cần Quản lý kho duyệt)
+    /// </summary>
+    [HttpPost]
+    [Authorize(Roles = $"{RoleNames.WarehouseStaff},{RoleNames.WarehouseManager}")]
+    [ProducesResponseType(typeof(IssueDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<IssueDto>> CreateManualIssue(
+        [FromBody] CreateManualIssueRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var created = await _issueService.CreateManualIssueAsync(request, cancellationToken);
+        return CreatedAtAction(nameof(GetIssueById), new { id = created.IssueId }, created);
+    }
+
+    /// <summary>
     /// Duyệt phiếu xuất kho (Draft -> Approved; chỉ Quản lý kho, tách quyền người tạo)
     /// </summary>
     [HttpPost("{id:long}/approve")]

@@ -109,6 +109,24 @@ public class ReturnsController : ControllerBase
     }
 
     /// <summary>
+    /// Khách hàng tự hủy yêu cầu trả hàng khi còn ở trạng thái Requested
+    /// </summary>
+    [HttpPost("returns/{id:long}/cancel")]
+    [Authorize(Policy = RoleNames.Customer)]
+    [ProducesResponseType(typeof(ReturnRequestDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ReturnRequestDto>> Cancel(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _returnService.CancelAsync(id, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Kho tiếp nhận hàng hoàn về khu Returns (Approved -> ItemsReceived; ghi sổ cái ReturnIn)
     /// </summary>
     [HttpPost("returns/{id:long}/receive")]

@@ -86,6 +86,7 @@ public class GlobalExceptionMiddleware
         string title;
         string detail;
         IDictionary<string, string[]>? errors = null;
+        IReadOnlyDictionary<string, object?>? extraExtensions = null;
 
         switch (exception)
         {
@@ -113,6 +114,10 @@ public class GlobalExceptionMiddleware
                 code = businessEx.Code;
                 title = GetDefaultTitleForStatus(status);
                 detail = businessEx.Message;
+                if (businessEx.Extensions is { Count: > 0 })
+                {
+                    extraExtensions = businessEx.Extensions;
+                }
                 break;
 
             case DbUpdateConcurrencyException:
@@ -164,6 +169,17 @@ public class GlobalExceptionMiddleware
         if (errors != null)
         {
             problem.Extensions["errors"] = errors;
+        }
+
+        if (extraExtensions != null)
+        {
+            foreach (var kv in extraExtensions)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null && !problem.Extensions.ContainsKey(kv.Key))
+                {
+                    problem.Extensions[kv.Key] = kv.Value;
+                }
+            }
         }
 
         if (exception is BusinessException bizEx && bizEx.Extensions != null)

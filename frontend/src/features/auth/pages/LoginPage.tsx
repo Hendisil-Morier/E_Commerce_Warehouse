@@ -25,6 +25,9 @@ function canUserAccessPath(
     return hasRole(userData, ROLES.ADMIN);
   }
   if (pathname.startsWith(ROUTES.WAREHOUSE)) {
+    if (pathname.startsWith(ROUTES.WAREHOUSE_STOCK_MOVEMENTS)) {
+      return hasRole(userData, ROLES.WAREHOUSE_MANAGER);
+    }
     return hasRole(userData, [ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF]);
   }
   if (pathname.startsWith(ROUTES.SELLER)) {

@@ -12,5 +12,8 @@ public interface IInventoryIssueRepository
     Task<IssueDto?> GetDtoByIdAsync(long issueId, CancellationToken cancellationToken = default);
     Task<bool> ExistsForSellerOrderAsync(long sellerOrderId, CancellationToken cancellationToken = default);
     Task<List<InventoryIssue>> GetBySellerOrderIdsAsync(IReadOnlyCollection<long> sellerOrderIds, CancellationToken cancellationToken = default);
+    Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    Task<bool> LocationBelongsToWarehouseAsync(long locationId, long warehouseId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    Task<int> GetAvailableQuantityAsync(long warehouseId, long locationId, long variantId, CancellationToken cancellationToken = default) => Task.FromResult(int.MaxValue);
     Task AddAsync(InventoryIssue issue, CancellationToken cancellationToken = default);
 }

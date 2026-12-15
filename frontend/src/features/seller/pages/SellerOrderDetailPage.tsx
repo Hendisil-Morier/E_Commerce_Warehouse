@@ -103,7 +103,14 @@ export const SellerOrderDetailPage: React.FC = () => {
   }
 
   const canConfirm = order.status === "Pending";
-  const canCancel = !["Shipped", "Delivered", "Completed", "DeliveryFailed", "Cancelled", "Returned"].includes(order.status);
+  const canCancel = ![
+    "Shipped",
+    "Delivered",
+    "Completed",
+    "Cancelled",
+    "Returned",
+    "DeliveryFailed",
+  ].includes(order.status);
   const fullAddress = [
     order.shippingStreetAddress,
     order.shippingWard,

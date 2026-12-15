@@ -11,6 +11,7 @@ interface AuthState {
   isAuthenticated: boolean;
   setAuth: (data: AuthResponse) => void;
   updateUser: (patch: Partial<User>) => void;
+  setTokens: (data: AuthResponse) => void;
   logout: () => void;
 }
 
@@ -51,6 +52,23 @@ export const useAuthStore = create<AuthState>()(
               }
             : state
         );
+      },
+
+      setTokens: (data: AuthResponse) => {
+        set((state) => ({
+          user: {
+            userId: data.userId,
+            fullName: data.fullName,
+            username: data.username ?? state.user?.username,
+            email: data.email,
+            avatarUrl: data.avatarUrl ?? state.user?.avatarUrl ?? null,
+            role: data.role || "Customer",
+            roles: data.roles || ["Customer"],
+          },
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+          isAuthenticated: true,
+        }));
       },
 
       logout: () => {

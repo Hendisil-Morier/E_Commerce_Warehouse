@@ -367,6 +367,50 @@ public class ReturnService : IReturnService
             ?? throw new NotFoundException("ReturnRequest", returnRequestId);
     }
 
+    public async Task<ReturnRequestDto> CancelAsync(
+        long returnRequestId,
+        CancellationToken cancellationToken = default)
+    {
+        var customerId = RequireCurrentUserId();
+        var now = DateTime.UtcNow;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var rr = await _returnRepository.GetByIdWithDetailsForUpdateAsync(returnRequestId, ct);
+            if (rr == null || rr.CustomerId != customerId)
+            {
+                throw new NotFoundException("ReturnRequest", returnRequestId);
+            }
+
+            if (rr.Status != ReturnStatuses.Requested)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể hủy yêu cầu trả hàng khi đang ở trạng thái Requested (hiện tại: '{rr.Status}').",
+                    409);
+            }
+
+            rr.Status = ReturnStatuses.Cancelled;
+            rr.UpdatedAt = now;
+
+            if (_notificationService != null && rr.SellerOrder?.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    rr.SellerOrder.Seller.UserId,
+                    NotificationTypes.ReturnUpdated,
+                    $"Khách đã hủy yêu cầu trả hàng {rr.RequestCode}",
+                    $"Khách hàng đã tự hủy yêu cầu trả hàng {rr.RequestCode} trước khi được duyệt.",
+                    "/seller/returns",
+                    cancellationToken: ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await _returnRepository.GetDtoByIdAsync(returnRequestId, cancellationToken)
+            ?? throw new NotFoundException("ReturnRequest", returnRequestId);
+    }
+
     public async Task<ReturnRequestDto> ReceiveAsync(
         long returnRequestId,
         ReceiveReturnRequestDto? request,
@@ -547,58 +591,46 @@ public class ReturnService : IReturnService
                         ?? paidPayment;
 
                     var rawItemsTotal = rr.Items.Sum(i => i.OrderItem.UnitPrice * i.Quantity);
-                    var soSubtotal = rr.SellerOrder.Subtotal;
-                    var soNetAfterShopDiscount = Math.Max(0m, soSubtotal - rr.SellerOrder.ShopDiscountAmount);
-                    var afterShopDiscount = soSubtotal > 0m
-                        ? Math.Round(rawItemsTotal * (soNetAfterShopDiscount / soSubtotal), 2, MidpointRounding.AwayFromZero)
-                        : rawItemsTotal;
-
-                    var order = rr.SellerOrder.Order;
-                    decimal refundAmount = afterShopDiscount;
-                    if (order != null && order.DiscountAmount > 0m)
-                    {
-                        var totalShopDiscounts = order.SellerOrders != null && order.SellerOrders.Count > 0
-                            ? order.SellerOrders.Sum(s => s.ShopDiscountAmount)
-                            : rr.SellerOrder.ShopDiscountAmount;
-                        var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
-                        var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
-                        if (platformDiscount > 0m && orderNetGoods > 0m)
-                        {
-                            var platformRatio = Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m);
-                            refundAmount = Math.Round(afterShopDiscount * platformRatio, 2, MidpointRounding.AwayFromZero);
-                        }
-                    }
-
                     var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
+                    var remainingRefundable = lockedPayment.Amount - existingRefunds;
 
-                    if (existingRefunds + refundAmount > lockedPayment.Amount)
+                    if (rawItemsTotal > 0m && remainingRefundable <= 0m)
                     {
                         throw new BusinessException(
                             ErrorCodes.RefundExceedsPaid,
-                            $"Tổng hoàn tiền ({existingRefunds + refundAmount:N0}) vượt quá số đã thanh toán ({lockedPayment.Amount:N0}).",
+                            $"Tổng hoàn tiền ({existingRefunds + rawItemsTotal:N0}) vượt quá số đã thanh toán ({lockedPayment.Amount:N0}).",
                             409);
                     }
 
-                    await _refundRepository.AddAsync(new Refund
-                    {
-                        PaymentId = lockedPayment.PaymentId,
-                        SellerOrderId = rr.SellerOrderId,
-                        ReturnRequestId = rr.ReturnRequestId,
-                        Amount = refundAmount,
-                        Reason = $"Hoàn tiền cho yêu cầu trả hàng {rr.RequestCode}",
-                        RefundStatus = RefundStatuses.Pending,
-                        CreatedAt = now
-                    }, ct);
+                    var netReturnRefund = OrderRefundCalculator.ComputeReturnItemsNetRefund(
+                        rr.SellerOrder.Order,
+                        rr.SellerOrder,
+                        rawItemsTotal);
+                    var refundAmount = Math.Min(netReturnRefund, Math.Max(0m, remainingRefundable));
 
-                    if (_notificationService != null)
+                    if (refundAmount > 0m)
                     {
-                        await _notificationService.CreateForRolesAsync(
-                            [RoleNames.Admin],
-                            NotificationTypes.AdminRefundPending,
-                            $"Yêu cầu hoàn tiền mới từ đơn trả hàng {rr.RequestCode}",
-                            $"Kho đã kiểm định xong hàng hoàn. Số tiền hoàn chờ Admin duyệt: {refundAmount:N0}₫.",
-                            "/admin/refunds",
-                            ct);
+                        await _refundRepository.AddAsync(new Refund
+                        {
+                            PaymentId = lockedPayment.PaymentId,
+                            SellerOrderId = rr.SellerOrderId,
+                            ReturnRequestId = rr.ReturnRequestId,
+                            Amount = refundAmount,
+                            Reason = $"Hoàn tiền cho yêu cầu trả hàng {rr.RequestCode}",
+                            RefundStatus = RefundStatuses.Pending,
+                            CreatedAt = now
+                        }, ct);
+
+                        if (_notificationService != null)
+                        {
+                            await _notificationService.CreateForRolesAsync(
+                                [RoleNames.Admin],
+                                NotificationTypes.AdminRefundPending,
+                                $"Yêu cầu hoàn tiền mới từ đơn trả hàng {rr.RequestCode}",
+                                $"Kho đã kiểm định xong hàng hoàn. Số tiền hoàn chờ Admin duyệt: {refundAmount:N0}₫.",
+                                "/admin/refunds",
+                                ct);
+                        }
                     }
                 }
 

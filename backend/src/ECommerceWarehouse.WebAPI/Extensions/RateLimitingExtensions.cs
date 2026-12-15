@@ -180,7 +180,6 @@ public static class RateLimitingExtensions
                         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                         QueueLimit = 0
                     }));
-
             options.OnRejected = async (context, cancellationToken) =>
             {
                 var httpContext = context.HttpContext;

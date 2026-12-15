@@ -172,15 +172,40 @@ public class ReturnRepository : IReturnRepository
         long returnRequestId,
         CancellationToken cancellationToken = default)
     {
-        var rr = await _context.ReturnRequests
-            .FromSqlInterpolated($"SELECT * FROM ReturnRequests WHERE ReturnRequestId = {returnRequestId} FOR UPDATE")
-            .FirstOrDefaultAsync(cancellationToken);
+        ReturnRequest? rr;
+        if (_context.Database.CurrentTransaction != null)
+        {
+            // Khóa dòng Order cha trước rồi mới khóa ReturnRequest để đồng bộ thứ tự khóa chuẩn Orders -> ReturnRequests -> Payments
+            var orderId = await _context.ReturnRequests
+                .AsNoTracking()
+                .Where(r => r.ReturnRequestId == returnRequestId)
+                .Select(r => (long?)r.SellerOrder.OrderId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!orderId.HasValue) return null;
+
+            await _context.Orders
+                .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {orderId.Value} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+
+            rr = await _context.ReturnRequests
+                .FromSqlInterpolated($"SELECT * FROM ReturnRequests WHERE ReturnRequestId = {returnRequestId} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        else
+        {
+            rr = await _context.ReturnRequests
+                .FirstOrDefaultAsync(r => r.ReturnRequestId == returnRequestId, cancellationToken);
+        }
 
         if (rr == null) return null;
 
         await _context.Entry(rr)
             .Reference(r => r.SellerOrder)
             .Query()
+            .Include(so => so.Seller)
+            .Include(so => so.Order)
+                .ThenInclude(o => o.SellerOrders)
             .Include(so => so.Order)
                 .ThenInclude(o => o.Payments)
             .LoadAsync(cancellationToken);

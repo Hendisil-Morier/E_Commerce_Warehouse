@@ -247,10 +247,73 @@ public class SePayService : ISePayService
 
             if (order.OrderStatus == OrderStatuses.Cancelled || order.OrderStatus == OrderStatuses.Expired)
             {
+                if (payload.TransferAmount > 0m)
+                {
+                    var lateNow = DateTime.UtcNow;
+                    var lateTxCode = string.IsNullOrWhiteSpace(payload.ReferenceCode)
+                        ? $"SEPAY-{payload.Id}"
+                        : payload.ReferenceCode.Trim();
+
+                    var latePayment = order.Payments
+                        .OrderByDescending(p => p.CreatedAt)
+                        .FirstOrDefault(p => p.PaymentMethod != PaymentMethods.COD);
+
+                    if (latePayment == null)
+                    {
+                        latePayment = new Payment
+                        {
+                            OrderId = order.OrderId,
+                            PaymentMethod = PaymentMethods.BankTransfer,
+                            Amount = payload.TransferAmount,
+                            PaymentStatus = PaymentStatuses.Paid,
+                            TransactionCode = lateTxCode,
+                            PaidAt = lateNow,
+                            CreatedAt = lateNow
+                        };
+                        _context.Payments.Add(latePayment);
+                        await _unitOfWork.SaveChangesAsync(ct);
+                    }
+                    else
+                    {
+                        latePayment.PaymentStatus = PaymentStatuses.Paid;
+                        latePayment.TransactionCode = lateTxCode;
+                        latePayment.PaidAt = lateNow;
+                        latePayment.UpdatedAt = lateNow;
+                    }
+
+                    var hasRefund = await _context.Refunds.AnyAsync(
+                        r => r.PaymentId == latePayment.PaymentId && r.RefundStatus != RefundStatuses.Rejected,
+                        ct);
+                    if (!hasRefund)
+                    {
+                        _context.Refunds.Add(new Refund
+                        {
+                            PaymentId = latePayment.PaymentId,
+                            Amount = payload.TransferAmount,
+                            Reason = $"Hoàn tiền tự động do chuyển khoản SePay đến muộn khi đơn {order.OrderCode} đã {order.OrderStatus} (GD: {lateTxCode})",
+                            RefundStatus = RefundStatuses.Pending,
+                            CreatedAt = lateNow
+                        });
+
+                        if (_notificationService != null)
+                        {
+                            await _notificationService.CreateForRolesAsync(
+                                [RoleNames.Admin],
+                                NotificationTypes.AdminRefundPending,
+                                $"Chuyển khoản SePay đến muộn cho đơn {order.OrderCode}",
+                                $"Đơn đã {order.OrderStatus} nhưng nhận được {payload.TransferAmount:N0}₫ (GD: {lateTxCode}). Hệ thống đã tự tạo yêu cầu hoàn tiền chờ Admin duyệt.",
+                                "/admin/refunds",
+                                ct);
+                        }
+                    }
+
+                    await _unitOfWork.SaveChangesAsync(ct);
+                }
+
                 response = new SePayWebhookResponseDto
                 {
                     Success = true,
-                    Message = $"Order {order.OrderCode} is {order.OrderStatus}; skipped auto-confirm for manual review.",
+                    Message = $"Order {order.OrderCode} is {order.OrderStatus}; recorded late payment and created pending refund.",
                     OrderId = order.OrderId,
                     OrderCode = order.OrderCode
                 };

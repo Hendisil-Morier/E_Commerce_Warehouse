@@ -12,10 +12,13 @@ import {
   useNotifications,
 } from "@/features/notifications/hooks/useNotifications";
 import type { NotificationDto } from "@/types/notification";
+import { useToast } from "@/hooks/useToast";
+import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
 
 export const NotificationsPage: React.FC = () => {
   const navigate = useNavigate();
+  const toast = useToast();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
 
@@ -67,9 +70,11 @@ export const NotificationsPage: React.FC = () => {
           size="sm"
           leftIcon={<CheckCheck size={15} />}
           loading={markAllMutation.isPending}
-          onClick={() => {
-            void markAllMutation.mutateAsync().catch(() => undefined);
-          }}
+          onClick={() =>
+            markAllMutation.mutate(undefined, {
+              onError: (err) => toast.error(getErrorMessage(err)),
+            })
+          }
         >
           Đánh dấu tất cả đã đọc
         </Button>
