@@ -1,6 +1,5 @@
 import { API_ENDPOINTS } from "@/constants/endpoints";
 import axiosClient from "@/lib/axios";
-import type { PagedResult } from "@/types/api";
 import type {
   CancelOrderRequest,
   CheckoutRequest,
