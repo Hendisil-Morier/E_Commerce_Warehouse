@@ -149,7 +149,10 @@ export const WarehouseIssuesPage: React.FC = () => {
               role="tab"
               aria-selected={active}
               className={`ew-tab-btn ${active ? "ew-tab-btn--active" : ""}`}
-              onClick={() => setFilter("status", tab.value)}
+              onClick={() => {
+                setFilter("status", tab.value);
+                setPage(1);
+              }}
             >
               <span>{tab.label}</span>
               <span className="ew-tab-count ks-tabular">{count}</span>
@@ -162,13 +165,24 @@ export const WarehouseIssuesPage: React.FC = () => {
         <div className="ew-toolbar__search">
           <SearchInput
             value={filters.q}
-            onChange={(v) => setFilter("q", v)}
+            onChange={(v) => {
+              setFilter("q", v);
+              setPage(1);
+            }}
             placeholder="Tìm mã phiếu xuất (ISS-...), mã đơn tổng hoặc ghi chú..."
             ariaLabel="Tìm kiếm phiếu xuất kho"
           />
         </div>
         {(filters.status !== "ALL" || filters.q !== "") && (
-          <Button variant="secondary" size="sm" leftIcon={<RotateCcw size={14} />} onClick={resetFilters}>
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<RotateCcw size={14} />}
+            onClick={() => {
+              resetFilters();
+              setPage(1);
+            }}
+          >
             Đặt lại
           </Button>
         )}
