@@ -25,23 +25,25 @@
 
 Cơ sở dữ liệu phục vụ **sàn thương mại điện tử đa người bán**: nhiều seller mở shop, khách đặt một đơn có thể chứa hàng của nhiều seller, mỗi seller (hoặc kho sàn) soạn và xuất phần hàng của mình. Phần quản lý kho theo dõi tồn kho theo từng **vị trí kệ**, giữ chỗ hàng cho đơn, ghi **sổ cái** mọi biến động tồn, và hỗ trợ nhập, xuất, điều chuyển, kiểm kê, nhận hàng trả.
 
-Số liệu: **39 bảng**, **86 khóa ngoại**, **70 ràng buộc CHECK**, **32 chỉ mục phụ**, **13 trigger**, **2 view**, chia thành 6 phân hệ:
+Số liệu: **55 bảng**, **13 trigger**, **2 view** (đã hợp nhất đầy đủ 4 migration `20261130_01..04` vào `02_CreateTables.sql`), chia thành **7 phân hệ**:
 
 | # | Phân hệ | Bảng | Mô tả |
 |---|---|---|---|
-| 1 | Identity & Sellers | 6 | Tài khoản, phân quyền, người bán, gian hàng |
-| 2 | Product Catalog | 4 | Danh mục, sản phẩm, biến thể (SKU), hình ảnh |
+| 1 | Identity & Sellers | 8 | Tài khoản, phân quyền, OTP xác thực/đặt lại mật khẩu, người bán, gian hàng |
+| 2 | Product Catalog | 4 | Danh mục, sản phẩm, biến thể (SKU/Barcode), hình ảnh |
 | 3 | Customer Interactions | 5 | Sổ địa chỉ, giỏ hàng, yêu thích |
-| 4 | Orders & Payments | 6 | Đơn tổng, đơn theo seller, dòng hàng, lịch sử trạng thái, thanh toán, hoàn tiền |
-| 5 | Warehouse & Inventory | 13 | Kho, vị trí, tồn kho, giữ chỗ, nhập/xuất/điều chuyển/kiểm kê, sổ cái tồn kho |
-| 6 | Shipping, Returns & Reviews | 5 | Hãng vận chuyển, kiện hàng, trả hàng, đánh giá |
+| 4 | Orders, Payments & Settlement | 8 | Đơn tổng, đơn theo seller (kèm `ShopDiscountAmount`), dòng hàng, lịch sử trạng thái, thanh toán, hoàn tiền, đối soát & quyết toán Seller |
+| 5 | Warehouse & Inventory (WMS) | 13 | Kho (kèm `Province`), vị trí, tồn kho, giữ chỗ, nhập/xuất/điều chuyển/kiểm kê, sổ cái tồn kho |
+| 6 | Shipping, Returns & Reviews | 8 | Hãng vận chuyển, vận đơn, chặng hành trình, trả hàng + ảnh minh chứng, đánh giá + ảnh |
+| 7 | Promotions, Notifications, Chat & AI | 9 | Biểu phí vận chuyển, Voucher & lượt dùng, Flash Sale, Thông báo, DirectChat realtime, Hành vi gợi ý AI |
 
-- **1. Identity & Sellers**: `Users`, `Roles`, `UserRoles`, `RefreshTokens`, `Sellers`, `Shops`
-- **2. Product Catalog**: `Categories`, `Products`, `ProductVariants`, `ProductImages`
-- **3. Customer Interactions**: `UserAddresses`, `Carts`, `CartItems`, `Wishlists`, `WishlistItems`
-- **4. Orders & Payments**: `Orders`, `SellerOrders`, `OrderItems`, `OrderStatusHistory`, `Payments`, `Refunds`
-- **5. Warehouse & Inventory**: `Warehouses`, `WarehouseLocations`, `Inventory`, `StockReservations`, `InventoryReceipts`, `ReceiptDetails`, `InventoryIssues`, `IssueDetails`, `StockTransfers`, `StockTransferDetails`, `StockCounts`, `StockCountDetails`, `StockMovements`
-- **6. Shipping, Returns & Reviews**: `Carriers`, `Shipments`, `ReturnRequests`, `ReturnRequestItems`, `Reviews`
+- **1. Identity & Sellers (8)**: `Users`, `Roles`, `UserRoles`, `RefreshTokens`, `PasswordResetOtps`, `EmailVerificationOtps`, `Sellers`, `Shops`
+- **2. Product Catalog (4)**: `Categories`, `Products`, `ProductVariants`, `ProductImages`
+- **3. Customer Interactions (5)**: `UserAddresses`, `Carts`, `CartItems`, `Wishlists`, `WishlistItems`
+- **4. Orders, Payments & Settlement (8)**: `Orders`, `SellerOrders`, `OrderItems`, `OrderStatusHistory`, `Payments`, `Refunds`, `SellerSettlements`, `SellerSettlementItems`
+- **5. Warehouse & Inventory (13)**: `Warehouses`, `WarehouseLocations`, `Inventory`, `StockReservations`, `InventoryReceipts`, `ReceiptDetails`, `InventoryIssues`, `IssueDetails`, `StockTransfers`, `StockTransferDetails`, `StockCounts`, `StockCountDetails`, `StockMovements`
+- **6. Shipping, Returns & Reviews (8)**: `Carriers`, `Shipments`, `ShipmentTrackingEvents`, `ReturnRequests`, `ReturnRequestItems`, `ReturnRequestImages`, `Reviews`, `ReviewImages`
+- **7. Promotions, Notifications, Chat & AI (9)**: `ShippingRates`, `Vouchers`, `VoucherUsages`, `FlashSales`, `FlashSaleItems`, `Notifications`, `ChatConversations`, `ChatMessages`, `UserBehaviorEvents`
 
 ### Mô hình kho kép (đa seller)
 
@@ -122,7 +124,7 @@ WHERE  InventoryId = @id
 - Mỗi `Orders` (một lần checkout) tách thành nhiều `SellerOrders`, `UNIQUE(OrderId, SellerId)`.
 - Seller của sản phẩm suy ra: `ProductVariants → Products → Shops → Sellers`. Trigger `trg_OrderItems_BI` bảo đảm dòng hàng thuộc đúng seller của đơn con.
 - Thanh toán gắn **đơn tổng** (`Payments.OrderId`); hoàn tiền có thể gắn **đơn con** (`Refunds.SellerOrderId`).
-- Hoa hồng: `Sellers.CommissionRate` lưu tỷ lệ; bảng đối soát/chi trả cho seller chưa thiết kế (xem mục 11).
+- Hoa hồng & Quyết toán: `Sellers.CommissionRate` lưu tỷ lệ % hoa hồng; bảng `SellerSettlements` và `SellerSettlementItems` lưu kỳ đối soát/chi trả cho seller (tính trên đơn `Delivered`/`Completed`, đã trừ `SellerOrders.ShopDiscountAmount` và khấu trừ `Refunds`).
 
 ### 3.5 Kiểm soát chứng từ kho
 
@@ -1749,6 +1751,33 @@ Dòng hàng trả + kết quả kiểm tra tình trạng.
 
 </details>
 
+### 6.7 Các bảng mở rộng đã hợp nhất vào `02_CreateTables.sql` (16 bảng & 2 cột bổ sung)
+
+Ngoài 39 bảng nền tảng ở mục 6.1–6.6, schema thực tế (`02_CreateTables.sql`) đã tích hợp thêm **16 bảng nghiệp vụ mở rộng** và **2 cột bổ sung** (`Warehouses.Province`, `SellerOrders.ShopDiscountAmount`):
+
+| Bảng | Phân hệ | Khóa chính & Quan hệ chính | Mô tả nghiệp vụ |
+|---|---|---|---|
+| `PasswordResetOtps` | Identity | `OtpId` (`FK → Users`) | Mã OTP (HMAC-SHA256) phục vụ luồng quên/đặt lại mật khẩu có thời hạn & giới hạn số lần nhập sai |
+| `EmailVerificationOtps` | Identity | `OtpId` (theo `Email`) | Mã OTP 6 số xác thực email trước khi đăng ký tài khoản mới (cooldown 60s) |
+| `ShipmentTrackingEvents` | Shipping | `EventId` (`FK → Shipments`) | Lưu chi tiết từng chặng hành trình vận đơn (milestone, tọa độ Lat/Lng, thời điểm) |
+| `SellerSettlements` | Finance | `SettlementId` (`FK → Sellers`) | Phiếu quyết toán doanh thu & hoa hồng định kỳ cho Seller (`Pending → Approved → Paid`, có tách quyền `CreatedBy ≠ ApprovedBy`) |
+| `SellerSettlementItems` | Finance | `SettlementItemId` (`FK → SellerSettlements, SellerOrders`) | Chi tiết từng đơn con trong kỳ quyết toán (`GrossAmount`, `RefundAmount`, `CommissionAmount`, `NetAmount`; `UQ` chống quyết toán trùng `SellerOrderId`) |
+| `Notifications` | Engagement | `NotificationId` (`FK → Users`) | Thông báo in-app theo người dùng (`Type`, `Title`, `Message`, `LinkUrl`, `IsRead`) |
+| `ShippingRates` | Logistics | `ShippingRateId` | Bảng cước phí vận chuyển theo vùng (`ZoneType`), khối lượng, ngưỡng miễn phí ship & ETA dự kiến |
+| `Vouchers` | Promotion | `VoucherId` (`FK → Shops` nullable) | Mã giảm giá toàn sàn (`Scope='Platform'`) hoặc của Shop (`Scope='Shop'`), giới hạn `UsageLimit` / `UsedCount` / `PerUserLimit` |
+| `VoucherUsages` | Promotion | `VoucherUsageId` (`FK → Vouchers, Orders, SellerOrders, Users`) | Nhật ký sử dụng voucher theo đơn/đơn con; tự động hoàn lượt khi hủy/hết hạn đơn |
+| `FlashSales` | Promotion | `FlashSaleId` | Khung giờ chương trình Flash Sale (`StartTime`, `EndTime`, `IsActive`) |
+| `FlashSaleItems` | Promotion | `FlashSaleItemId` (`FK → FlashSales, ProductVariants`) | Sản phẩm giảm giá theo khung giờ (`SalePrice`, `QuantityLimit`, `SoldQuantity`, `MaxPerCustomer`) |
+| `ReviewImages` | Review | `ReviewImageId` (`FK → Reviews`) | Danh sách ảnh đính kèm đánh giá sản phẩm (tối đa 5 ảnh/đánh giá) |
+| `ReturnRequestImages` | Return | `ReturnImageId` (`FK → ReturnRequests`) | Ảnh bằng chứng tình trạng hàng khi khách gửi yêu cầu trả hàng |
+| `ChatConversations` | Chat | `ConversationId` (`FK → Users, Shops`) | Phiên hội thoại DirectChat 1-1 giữa Khách hàng và Gian hàng |
+| `ChatMessages` | Chat | `MessageId` (`FK → ChatConversations, Users`) | Tin nhắn realtime (SignalR `ChatHub`) kèm trạng thái đã đọc |
+| `UserBehaviorEvents` | AI / Reco | `EventId` (`FK → Users` nullable, `ProductId`) | Nhật ký hành vi (`View`, `Search`, `AddToCart`, `Wishlist`, `Purchase`) phục vụ hệ thống gợi ý cá nhân hóa |
+
+- **2 cột bổ sung vào bảng nền tảng:**
+  - `Warehouses.Province` (`VARCHAR(100) NULL`): Tỉnh/thành của kho sàn, phục vụ chọn kho gần khách nhất & tính cước vận chuyển.
+  - `SellerOrders.ShopDiscountAmount` (`DECIMAL(18,2) NOT NULL DEFAULT 0.00`): Số tiền giảm giá do Shop tài trợ (Voucher Shop), trừ vào doanh thu quyết toán Seller.
+
 ---
 
 ## 7. Chỉ mục
@@ -1810,7 +1839,7 @@ Trigger bảo vệ các quy tắc **chéo nhiều bảng** mà `CHECK` và khóa
 | `trg_Refunds_BI` | BEFORE INSERT | `Refunds` | Tổng hoàn (không tính khoản bị từ chối) không được vượt số tiền đã thanh toán. Service nên khóa dòng Payments (SELECT ... FOR UPDATE) trước khi tạo hoàn tiền để tránh 2 request đồng thời cùng qua kiểm tra. |
 | `trg_ReturnRequests_BI` | BEFORE INSERT | `ReturnRequests` | Yêu cầu trả hàng: chỉ cho đơn seller đã giao, và đúng khách đã đặt đơn. |
 | `trg_ReturnRequestItems_BI` | BEFORE INSERT | `ReturnRequestItems` | Dòng trả hàng: phải thuộc đúng đơn seller của yêu cầu và tổng số trả không vượt số đã mua. |
-| `trg_Reviews_BI` | BEFORE INSERT | `Reviews` | Đánh giá: chỉ khi đơn seller đã giao và đúng khách đã mua. |
+| `trg_Reviews_BI` | BEFORE INSERT | `Reviews` | Đánh giá: chỉ khi đơn seller đã giao (`Delivered`) hoặc đã hoàn tất (`Completed`), và đúng khách đã mua. |
 
 > Các kiểm tra trong trigger (đặc biệt hoàn tiền, trả hàng) **có thể bị race** khi nhiều request đồng thời. Service cần khóa dòng cha bằng `SELECT ... FOR UPDATE` trong transaction (ví dụ khóa `Payments` trước khi tạo `Refunds`).
 
@@ -1897,8 +1926,8 @@ Các quy tắc sau **không** (hoặc không thể) được enforce hoàn toàn
 | `StockMovements.ReferenceId` | Tham chiếu đa hình nên không có FK | Kiểm tra ở service; truy ngược qua `IX_StockMovements_Reference` |
 | Chuyển vị trí nội bộ (bin-to-bin) | Chưa có chứng từ riêng; dùng cặp `Adjustment` | Thêm bảng `StockRelocations` nếu cần |
 | Phiếu soạn hàng (pick list) | Chưa có; dùng `IssueDetails.PickedQuantity` | Thêm `PickLists`/`PickLines` nếu cần gom đợt (wave picking) |
-| Khuyến mãi / mã giảm giá | `Orders.DiscountAmount` có nhưng chưa có `Coupons` | Thêm `Coupons`, `CouponUsages` |
-| Đối soát, chi trả cho seller | Chỉ có `Sellers.CommissionRate` | Thêm `SellerPayouts`, `PayoutItems` |
+| Khuyến mãi / mã giảm giá | **Đã triển khai** (`Vouchers`, `VoucherUsages`, `FlashSales`, `FlashSaleItems`) | Có thể mở rộng thêm combo mua kèm / freeship riêng |
+| Đối soát, chi trả cho seller | **Đã triển khai** (`SellerSettlements`, `SellerSettlementItems`, `SellerOrders.ShopDiscountAmount`) | Có thể tích hợp chuyển khoản tự động ngân hàng ở giai đoạn sau |
 | Nhà cung cấp, đơn mua hàng | Không có (seller tự gửi hàng vào kho sàn) | Thêm `Suppliers`, `PurchaseOrders` nếu sàn tự nhập hàng |
 | Nhật ký kiểm toán chung | Chỉ có `OrderStatusHistory` và `StockMovements` | Thêm `AuditLogs` cho thao tác nhạy cảm khác |
 | Trigger kiểm tra chéo bảng | Có thể race khi đồng thời cao | Khóa dòng cha ở service; kiểm tra lại bằng view đối soát |
@@ -1921,14 +1950,14 @@ Các quy tắc sau **không** (hoặc không thể) được enforce hoàn toàn
 
 Dùng Docker: `docker compose up -d` tự chạy 6 file theo thứ tự tên file ở lần khởi tạo đầu. Muốn nạp lại từ đầu: `docker compose down -v` rồi `docker compose up -d`.
 
-Không seed tài khoản người dùng trong SQL vì `PasswordHash` phải do ứng dụng sinh. Tạo Admin đầu tiên bằng code khởi động API (`Infrastructure/Data/Seed`) rồi gán vai trò `Admin` trong `UserRoles`.
+`06_SeedData.sql` đã seed sẵn 6 vai trò, 5 hãng vận chuyển, danh mục, kho sàn, vị trí kệ, biểu phí ship, sản phẩm mẫu và bộ tài khoản demo 5 vai trò (mật khẩu mặc định `Demo@123`). Ngoài ra `DataSeeder` khi khởi động API vẫn hỗ trợ tự tạo `Roles` và `Categories` gốc nếu database trống.
 
 ### Truy vấn kiểm tra sau khi cài
 
 ```sql
 USE ECommerceWarehouse;
 
--- 39 bảng, 2 view
+-- 55 bảng, 2 view
 SELECT table_type, COUNT(*) FROM information_schema.tables
 WHERE table_schema = 'ECommerceWarehouse' GROUP BY table_type;
 
