@@ -20,7 +20,7 @@ Orders (đơn tổng, khách thanh toán một lần)
 4. Đơn lưu **bản chụp** tên, SKU, đơn giá, địa chỉ giao. Sau này seller đổi giá hay khách đổi địa chỉ cũng không làm đổi đơn cũ.
 5. Gửi lại cùng `Idempotency-Key` chỉ tạo một đơn.
 
-Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmount`.
+Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmount`. Hỗ trợ áp đồng thời tối đa 1 **Voucher Sàn** (Sàn chịu chi phí), 1 **Voucher Shop** cho mỗi gian hàng (`SellerOrders.ShopDiscountAmount`, Shop chịu chi phí khi quyết toán) và giá **Flash Sale**. Khi đơn bị hủy hoặc hết hạn thanh toán, hệ thống tự động hoàn lại quota Voucher và Flash Sale trong cùng giao dịch.
 
 ## 3. Tồn kho
 
@@ -44,7 +44,7 @@ Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmo
 - Trạng thái đơn tổng là **tổng hợp** từ các đơn con.
 - Chuyển trạng thái sai thứ tự trả `INVALID_STATUS_TRANSITION`.
 - Mỗi lần đổi trạng thái đơn ghi lịch sử: ai, lúc nào, lý do.
-- Khách xác nhận "Đã nhận hàng" chuyển đơn con `Delivered` → `Completed`; nếu quá `Order:AutoCompleteDays` (mặc định 7 ngày) hệ thống tự động hoàn tất.
+- Khách xác nhận "Đã nhận hàng" chuyển đơn con `Delivered` → `Completed`; nếu quá `Order:AutoCompleteDays` (mặc định 7 ngày) hệ thống tự động hoàn tất (tự động **bỏ qua** các đơn con đang có yêu cầu trả hàng mở `Requested`/`Approved`/`ItemsReceived`).
 - Giao thất bại tối đa `Tracking:MaxDeliveryAttempts` (mặc định 3 lần): lần 1 và 2 có thể giao lại (`InTransit`), từ lần 3 trở đi chỉ cho phép hoàn về kho (`Returned`), hàng hoàn đi vào khu `RETURNS`.
 - Không cho hủy tự do sau khi đã bàn giao vận chuyển (`Shipped`); khách có thể hủy cả đơn (khi chưa có đơn con nào `Shipped`) hoặc hủy từng đơn con chưa `Shipped` kèm lý do.
 
@@ -58,14 +58,16 @@ Công thức luôn đúng: `TotalAmount = Subtotal + ShippingFee − DiscountAmo
 
 ## 6. Thanh toán và hoàn tiền
 
-- Thanh toán gắn với **đơn tổng**; hoàn tiền có thể gắn đơn con.
-- Callback từ cổng thanh toán **idempotent**: gọi lại không xử lý hai lần.
-- Callback đến muộn khi đơn đã hết hạn/hủy → tạo yêu cầu hoàn tiền, không kích hoạt lại đơn.
+- Thanh toán gắn với **đơn tổng**; hoàn tiền có thể gắn đơn con (tính prorated theo phần thực trả sau voucher & phí ship).
+- Tiền thu hộ COD mặc định (`CodAmount`) khi tạo vận đơn được tính theo số tiền thực trả sau voucher và phí ship; với đơn COD nhiều shop, chỉ đánh dấu `Paid` khi toàn bộ đơn con active đã giao thành công.
+- Callback từ cổng thanh toán (VNPay HMAC-SHA512, SePay Webhook) **idempotent**: gọi lại không xử lý hai lần. Endpoint sandbox callback bị khóa mặc định ở Production.
+- Callback đến muộn khi đơn đã hết hạn/hủy → ghi nhận giao dịch và tự động tạo yêu cầu hoàn tiền (`Refund` trạng thái `Pending`), không kích hoạt lại đơn.
 - Tổng hoàn tiền không vượt số đã thanh toán.
 
 ## 7. Trả hàng và đánh giá
 
-- Chỉ tạo yêu cầu trả hàng và đánh giá với đơn con **đã giao (`Delivered`)**, đúng khách đã mua.
+- **Trả hàng (`ReturnRequests`):** Tạo yêu cầu với đơn con ở trạng thái `Delivered` (trong vòng 7 ngày và chưa quyết toán), đúng khách đã mua. Khách hàng có thể **tự hủy** yêu cầu trả hàng khi còn ở trạng thái `Requested`.
+- **Đánh giá (`Reviews`):** Cho phép đánh giá khi đơn con ở trạng thái `Delivered` **hoặc `Completed`**, đúng khách đã mua (kiểm tra đồng bộ ở cả `ReviewService` và MySQL trigger `trg_Reviews_BI`).
 - Hàng trả về **không tự cộng lại vào tồn bán được**: nhập vào khu Hàng trả → kiểm tra từng dòng (Tốt / Lỗi nhẹ / Hỏng) → chuyển sang kệ bán hoặc khu Hàng hỏng.
 
 ## 8. Seller và sản phẩm

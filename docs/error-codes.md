@@ -2,9 +2,8 @@
 
 BE trả lỗi theo định dạng ở `api-conventions.md`. Trường `code` là chuỗi cố định, **FE dựa vào `code` (không dựa vào `title`/`detail`) để quyết định hiển thị**.
 
-> Trạng thái: **bản đề xuất**. Mã đánh dấu ✅ đã thống nhất trong quy ước; mã đánh dấu 🆕 là đề xuất thêm, cần BE xác nhận. Thêm mã mới thì sửa file này **trước**, rồi báo nhóm.
->
-> Còn một điểm chờ chốt: lỗi nghiệp vụ dùng **409 hay 422**. Cột HTTP bên dưới ghi 409 theo `10-backend-dotnet.md`; nếu nhóm chọn 422 thì đổi cả cột.
+> Trạng thái: **Đã chốt và đồng bộ 100% giữa Backend (`ErrorCodes.cs`, `GlobalExceptionMiddleware.cs`) và Frontend (`errorCodes.ts`, `errorHandler.ts`)**.
+> Quy ước HTTP thống nhất toàn hệ thống: lỗi nghiệp vụ/xung đột trả **`409 Conflict`**, lỗi validation đầu vào trả **`400 Bad Request`**, vượt giới hạn tốc độ trả **`429 Too Many Requests`** (kèm `retryAfterSeconds`).
 
 ## 1. Lỗi chung
 
@@ -55,7 +54,7 @@ BE trả lỗi theo định dạng ở `api-conventions.md`. Trường `code` l�
 | `DUPLICATE_BARCODE` 🆕 | Catalog | Trùng mã vạch (Barcode) giữa các biến thể | Mã vạch này đã tồn tại. |
 | `PAYMENT_ALREADY_PROCESSED` 🆕 | Payment | Callback lặp (đã xử lý) | (Không hiện cho người dùng) |
 | `REFUND_EXCEEDS_PAID` 🆕 | Payment | Tổng hoàn tiền vượt số đã thanh toán | Số tiền hoàn vượt quá số đã thanh toán. |
-| `RETURN_NOT_ELIGIBLE` 🆕 | Returns/Reviews | Đơn con chưa `Delivered` hoặc không phải khách đã mua | Chỉ có thể thực hiện với đơn đã giao. |
+| `RETURN_NOT_ELIGIBLE` | Returns/Reviews | Đơn con chưa `Delivered` (trả hàng) hoặc chưa `Delivered`/`Completed` (đánh giá), quá hạn 7 ngày, đã quyết toán hoặc không phải khách đã mua | Chỉ có thể thực hiện với đơn hàng đủ điều kiện. |
 | `INVALID_LOCATION` 🆕 | Warehouse | Vị trí không bán được/không hoạt động | Vị trí kho không hợp lệ. |
 
 ## 5. Cách dùng ở FE

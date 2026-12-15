@@ -45,7 +45,7 @@ Ký hiệu: ✅ được · 🔸 được nhưng giới hạn (ghi chú) · ➖ 
 | Xem thẻ kho (sổ cái `StockMovements`) | ➖ | ➖ | ➖ | ➖ | ✅ | ➖ | ➖ |
 | Báo cáo, dashboard | ➖ | ➖ | 🔸 shop của mình | ✅ | 🔸 kho | ➖ | ➖ |
 
-> Ma trận này suy ra từ cột "Quyền" của `api-conventions.md` và các luật nghiệp vụ. Dòng nào chưa rõ (nhất là `CustomerSupport`) cần nhóm chốt lại, vì chưa có endpoint riêng cho vai trò này.
+> Ma trận trên phản ánh **5 vai trò đang hoạt động chính thức** (`Customer`, `Seller`, `Admin`, `WarehouseManager`, `WarehouseStaff`) đã đồng bộ ở cả Backend `[Authorize]` và Frontend `ProtectedRoute`. Vai trò `CustomerSupport` được seed sẵn trong bảng `Roles` làm vai trò dự phòng cho giai đoạn mở rộng.
 
 ## 2. Quy tắc quan trọng
 

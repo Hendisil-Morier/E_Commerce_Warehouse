@@ -26,8 +26,8 @@ Tài liệu này để cả nhóm (BE và FE) thống nhất cách đặt tên, 
 | 401 Unauthorized | Chưa đăng nhập hoặc token hết hạn |
 | 403 Forbidden | Đã đăng nhập nhưng không đủ quyền |
 | 404 Not Found | Không có tài nguyên (hoặc không thuộc về bạn) |
-| 409 Conflict | Vi phạm nghiệp vụ/đồng thời: hết hàng, sai trạng thái, sửa trùng lúc người khác sửa |
-| 422 Unprocessable Entity | Đúng định dạng nhưng vi phạm quy tắc nghiệp vụ (tùy nhóm chọn 409 hoặc 422, **chọn một và dùng nhất quán**) |
+| 409 Conflict | Vi phạm nghiệp vụ/đồng thời: hết hàng, sai trạng thái, tách quyền, sửa trùng lúc người khác sửa *(mã chuẩn thống nhất toàn hệ thống)* |
+| 429 Too Many Requests | Vượt giới hạn tốc độ (Rate Limiting / OTP cooldown), kèm `retryAfterSeconds` |
 | 500 | Lỗi không lường trước (middleware ghi log, không lộ chi tiết ra ngoài) |
 
 ### Định dạng lỗi (ProblemDetails, dùng chung cho mọi lỗi)
@@ -74,7 +74,9 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 |---|---|---|---|
 | POST | `/auth/register/send-otp` | 🌐 | Gửi mã OTP 6 số xác thực email trước khi đăng ký |
 | POST | `/auth/register` | 🌐 | Đăng ký (mặc định vai trò Customer; yêu cầu `otp` 6 số) |
-| POST | `/auth/login` | 🌐 | Trả accessToken + refreshToken |
+| POST | `/auth/login` · `/auth/google` | 🌐 | Đăng nhập mật khẩu hoặc Google OAuth2 (trả accessToken + refreshToken) |
+| POST | `/auth/forgot-password` · `/auth/verify-otp` · `/auth/reset-password` | 🌐 | Luồng quên mật khẩu bằng OTP email (có Rate Limiting) |
+| POST | `/auth/change-password` | 🔐 | Đổi mật khẩu (tự động thu hồi toàn bộ JWT & refresh token cũ) |
 | POST | `/auth/refresh` | 🌐 | Đổi refreshToken lấy cặp token mới |
 | POST | `/auth/logout` | 🔐 | Thu hồi refreshToken |
 | GET / PUT | `/users/me` | 🔐 | Xem / sửa hồ sơ |
@@ -126,10 +128,13 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 
 | Method | URL | Quyền | Mô tả |
 |---|---|---|---|
-| POST | `/orders/{id}/payments` | C | Tạo giao dịch (COD hoặc cổng online) |
-| POST | `/payments/callback/{provider}` | 🌐 (xác thực chữ ký) | Callback cổng thanh toán, idempotent |
+| POST | `/orders/{id}/payments` | C | Tạo giao dịch COD |
+| POST / GET | `/payments/vnpay/create-url/{orderId}` · `/payments/vnpay/return` · `/payments/vnpay/ipn` | C / 🌐 | Thanh toán VNPay (xác thực chữ ký HMAC-SHA512) |
+| GET / POST | `/payments/sepay/qr/{orderId}` · `/payments/sepay/webhook` | C / 🌐 | Thanh toán chuyển khoản VietQR SePay (xác thực API Key) |
+| POST | `/payments/callback/{provider}` | A (chỉ Dev/Sandbox) | Callback mô phỏng (bị khóa mặc định ở Production) |
 | GET | `/admin/refunds?status=Pending` | A | Hàng đợi hoàn tiền |
 | POST | `/admin/refunds/{id}/approve` · `/reject` · `/complete` | A | Xử lý hoàn tiền |
+| GET / POST | `/admin/settlements` · `/admin/settlements/{id}/approve` · `/mark-paid` | A | Quyết toán doanh thu & hoa hồng Seller |
 
 ### Kho (Warehouse)
 
@@ -141,7 +146,7 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 | GET | `/stock-movements?variantId&from&to` | WM | Thẻ kho (sổ cái) |
 | POST | `/receipts` | WS | Tạo phiếu nhập (Draft) |
 | POST | `/receipts/{id}/confirm` · `/cancel` | WM (khác người tạo) | Xác nhận: tăng tồn, ghi sổ cái |
-| GET | `/issues?status=` | WM, WS | Phiếu xuất (tự sinh từ đơn) |
+| GET / POST | `/issues` | WM, WS | Danh sách phiếu xuất & tạo phiếu xuất đặc biệt (`Adjustment`/`Disposal`/`ReturnToSeller`) |
 | POST | `/issues/{id}/approve` · `/start-picking` · `/pack` · `/dispatch` | WM, WS | Luồng soạn, đóng gói, xuất kho |
 | POST | `/issues/{id}/lines/{lineId}/scan` | WS | Quét mã lấy hàng (tăng `pickedQuantity`) |
 | POST / GET | `/transfers` · `/transfers/{id}/approve` · `/ship` · `/receive` | WM | Điều chuyển kho |
@@ -157,7 +162,8 @@ Ký hiệu quyền: 🌐 công khai · 🔐 đã đăng nhập · C = Customer �
 | POST | `/shipments/{id}/fail` · `/redeliver` · `/return` | WM, WS, A | Ghi nhận giao thất bại, giao lại (tối đa 3 lần), hoàn về kho |
 | POST | `/shipments/{id}/events` | WM, A | Bổ sung chặng hành trình trung chuyển |
 | GET | `/shipments/track/{trackingNumber}` | C | Tra cứu hành trình |
-| POST | `/seller-orders/{id}/returns` | C | Tạo yêu cầu trả hàng |
+| POST | `/seller-orders/{id}/returns` | C | Tạo yêu cầu trả hàng (khi `Delivered`, trong 7 ngày) |
+| POST | `/returns/{id}/cancel` | C | Khách tự hủy yêu cầu trả hàng khi còn ở trạng thái `Requested` |
 | POST | `/returns/{id}/approve` · `/reject` · `/receive` | S, A | Xử lý yêu cầu |
 | POST | `/returns/{id}/items/{itemId}/inspect` | WS | Kiểm tra hàng hoàn (Good / MinorDefect / Damaged) rồi nhập lại kệ |
 

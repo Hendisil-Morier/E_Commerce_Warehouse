@@ -25,10 +25,10 @@ cp .env.example .env     # Windows PowerShell: Copy-Item .env.example .env
 docker compose up -d
 ```
 
-- Lần chạy đầu, MySQL tự chạy 6 file trong `database/scripts/` theo thứ tự (`01` đến `06`) để tạo 39 bảng và dữ liệu mẫu. Chờ khoảng 1 phút.
+- Lần chạy đầu, nạp 6 file trong `database/scripts/` theo thứ tự (`01` đến `06`) để tạo toàn bộ schema (đã hợp nhất 4 migration `20261130_01..04`) và dữ liệu mẫu.
 - Xem trạng thái: `docker compose ps` (cột `mysql` phải là `healthy`).
-- Xem dữ liệu bằng giao diện: http://localhost:8081 (Adminer). Hệ thống: MySQL, máy chủ: `mysql`, tài khoản/mật khẩu lấy trong `.env`, cơ sở dữ liệu: `ECommerceWarehouse`.
-- Nếu máy đã có MySQL chiếm cổng 3306, đổi `MYSQL_PORT=3307` trong `.env`.
+- Xem dữ liệu bằng giao diện: http://localhost:8080 (Adminer, cấu hình qua `ADMINER_PORT`). Hệ thống: MySQL, máy chủ: `mysql`, tài khoản/mật khẩu lấy trong `.env`, cơ sở dữ liệu: `ECommerceWarehouse`.
+- Nếu máy đã có MySQL chiếm cổng 3306, đổi `DB_PORT=3307` trong `.env`.
 
 **Không commit `.env`.** Chỉ commit `.env.example`.
 
@@ -38,7 +38,7 @@ docker compose up -d
 
 ```sql
 SELECT COUNT(*) FROM information_schema.tables
-WHERE table_schema = 'ECommerceWarehouse' AND table_type = 'BASE TABLE';   -- 39
+WHERE table_schema = 'ECommerceWarehouse' AND table_type = 'BASE TABLE';   -- 50+ bảng (đầy đủ schema + 4 migration)
 SELECT COUNT(*) FROM Roles;                                               -- 6
 ```
 
@@ -62,10 +62,10 @@ dotnet run --project src/ECommerceWarehouse.WebAPI
 ```
 
 - Chuỗi kết nối và khóa JWT cấu hình qua `appsettings.Development.json` hoặc user-secrets, **không commit giá trị thật**. Chuỗi kết nối cho máy local:
-  `Server=localhost;Port=3306;Database=ECommerceWarehouse;User=<MYSQL_APP_USER>;Password=<MYSQL_APP_PASSWORD>;`
-  (đổi `Port` nếu bạn đổi `MYSQL_PORT`).
-- Mở Swagger để xem và thử API (đường dẫn dạng `http://localhost:<cổng>/swagger`; cổng xem trong log khi chạy).
-- Tùy chọn: chạy API trong Docker bằng `docker compose --profile full up -d --build`, API ở http://localhost:5000/swagger.
+  `Server=localhost;Port=3306;Database=ECommerceWarehouse;User=<DB_USER>;Password=<DB_PASSWORD>;CharSet=utf8mb4;`
+  (đổi `Port` nếu bạn đổi `DB_PORT`).
+- Mở Swagger để xem và thử API: `http://localhost:5126/swagger` (chỉ bật ở môi trường `Development`).
+- Triển khai trọn bộ Production (MySQL + Backend .NET 9 + Frontend Nginx) bằng Docker: `docker compose -f docker-compose.prod.yml up -d --build`.
 
 ## 5. Chạy frontend
 
@@ -84,17 +84,17 @@ pnpm dev
 
 | Thành phần | Địa chỉ |
 |---|---|
-| MySQL | `localhost:3306` (hoặc `MYSQL_PORT`) |
-| Adminer | http://localhost:8081 |
-| API trong Docker (tùy chọn) | http://localhost:5000/swagger |
-| API chạy bằng `dotnet run` | xem log khi chạy |
-| Frontend (Vite) | thường http://localhost:5173 |
+| MySQL | `localhost:3306` (hoặc `DB_PORT`) |
+| Adminer | http://localhost:8080 (hoặc `ADMINER_PORT`) |
+| Full-stack Production Docker (`docker-compose.prod.yml`) | http://localhost:80 (Nginx proxy `/api`, `/hubs`, `/uploads`) |
+| API chạy bằng `dotnet run` | http://localhost:5126 |
+| Frontend (Vite) | http://localhost:5173 |
 
 ## 7. Lỗi thường gặp
 
 | Triệu chứng | Cách xử lý |
 |---|---|
-| `docker compose up` báo cổng 3306 đã dùng | Tắt MySQL trên máy hoặc đặt `MYSQL_PORT=3307` |
+| `docker compose up` báo cổng 3306 đã dùng | Tắt MySQL trên máy hoặc đặt `DB_PORT=3307` |
 | DB trống, không có bảng | Volume đã tồn tại từ trước nên script không chạy lại; dùng `docker compose down -v` rồi `up -d` |
 | Backend báo không kết nối được MySQL | Kiểm tra container `healthy`, đúng cổng, đúng user/mật khẩu trong `.env` |
 | Frontend gọi API bị lỗi CORS | BE cần cho phép nguồn `http://localhost:5173` trong cấu hình CORS |
