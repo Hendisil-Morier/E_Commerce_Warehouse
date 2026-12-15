@@ -48,7 +48,7 @@ public static class CatalogMapping
         DisplayOrder = image.DisplayOrder
     };
 
-    public static ProductVariantDto ToDto(this ProductVariant variant) => new()
+    public static ProductVariantDto ToDto(this ProductVariant variant, string? initialReceiptCode = null) => new()
     {
         VariantId = variant.VariantId,
         ProductId = variant.ProductId,
@@ -59,7 +59,8 @@ public static class CatalogMapping
         WeightGrams = variant.WeightGrams,
         IsActive = variant.IsActive,
         CreatedAt = variant.CreatedAt,
-        UpdatedAt = variant.UpdatedAt
+        UpdatedAt = variant.UpdatedAt,
+        InitialReceiptCode = initialReceiptCode
     };
 
     public static SellerProductListItemDto ToSellerListItemDto(this Product product)
@@ -85,7 +86,7 @@ public static class CatalogMapping
         };
     }
 
-    public static SellerProductDetailDto ToSellerDetailDto(this Product product) => new()
+    public static SellerProductDetailDto ToSellerDetailDto(this Product product, string? initialReceiptCode = null) => new()
     {
         ProductId = product.ProductId,
         ShopId = product.ShopId,
@@ -102,7 +103,8 @@ public static class CatalogMapping
         Variants = product.Variants
             .OrderBy(v => v.VariantId)
             .Select(v => v.ToDto())
-            .ToList()
+            .ToList(),
+        InitialReceiptCode = initialReceiptCode
     };
 
     public static AdminProductListItemDto ToAdminListItemDto(this Product product)

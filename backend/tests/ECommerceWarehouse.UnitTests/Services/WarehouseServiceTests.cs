@@ -42,6 +42,7 @@ public class WarehouseServiceTests
             => Task.FromResult(LocationsWithStock.Contains(locationId));
         public Task<bool> LocationCodeExistsAsync(long warehouseId, string locationCode, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(CancellationToken cancellationToken = default) => Task.FromResult<(long, string, long)?>(null);
     }
 
     [Fact]

@@ -17,4 +17,5 @@ public interface IWarehouseRepository
     Task<bool> LocationHasStockAsync(long locationId, CancellationToken cancellationToken = default);
     Task<bool> LocationCodeExistsAsync(long warehouseId, string locationCode, CancellationToken cancellationToken = default);
     Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default);
+    Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(CancellationToken cancellationToken = default);
 }

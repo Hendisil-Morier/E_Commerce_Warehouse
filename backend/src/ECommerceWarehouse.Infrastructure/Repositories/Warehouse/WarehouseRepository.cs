@@ -133,4 +133,31 @@ public class WarehouseRepository : IWarehouseRepository
 
     public async Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default)
         => await _context.WarehouseLocations.AddAsync(location, cancellationToken);
+
+    public async Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var location = await _context.WarehouseLocations
+            .AsNoTracking()
+            .Where(l =>
+                l.IsActive &&
+                l.IsSellable &&
+                l.Warehouse.IsActive &&
+                l.Warehouse.WarehouseType == Domain.Constants.WarehouseTypes.Platform)
+            .OrderBy(l => l.StorageType == Domain.Constants.StorageTypes.Standard ? 0 : 1)
+            .ThenBy(l => l.WarehouseId)
+            .ThenBy(l => l.LocationCode)
+            .ThenBy(l => l.LocationId)
+            .Select(l => new
+            {
+                l.WarehouseId,
+                l.Warehouse.WarehouseName,
+                l.LocationId
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return location == null
+            ? null
+            : (location.WarehouseId, location.WarehouseName, location.LocationId);
+    }
 }

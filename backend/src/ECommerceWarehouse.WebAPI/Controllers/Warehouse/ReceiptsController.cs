@@ -36,6 +36,23 @@ public class ReceiptsController : ControllerBase
     }
 
     /// <summary>
+    /// Danh sách tất cả biến thể (kể cả sản phẩm mới chưa có tồn kho) phục vụ tạo phiếu nhập kho
+    /// </summary>
+    [HttpGet("catalog-options")]
+    [Authorize(Roles = $"{RoleNames.WarehouseManager},{RoleNames.WarehouseStaff}")]
+    [ProducesResponseType(typeof(List<ReceiptCatalogVariantOptionDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<List<ReceiptCatalogVariantOptionDto>>> GetCatalogOptions(
+        [FromQuery] string? search = null,
+        [FromQuery] long? sellerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _receiptService.GetCatalogVariantOptionsAsync(search, sellerId, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Chi tiết phiếu nhập kho theo ID (Nhân viên kho và Quản lý kho)
     /// </summary>
     [HttpGet("{id:long}")]

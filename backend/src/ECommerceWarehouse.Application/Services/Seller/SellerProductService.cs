@@ -6,6 +6,7 @@ using ECommerceWarehouse.Application.Mappings;
 using ECommerceWarehouse.Application.Validators.Catalog;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Catalog;
+using ECommerceWarehouse.Domain.Entities.Warehouse;
 using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
 using FluentValidation;
@@ -26,6 +27,8 @@ public class SellerProductService : ISellerProductService
     private readonly IValidator<UpdateProductRequestDto> _updateValidator;
     private readonly IValidator<UpsertVariantRequestDto> _variantValidator;
     private readonly INotificationService? _notificationService;
+    private readonly IReceiptRepository? _receiptRepository;
+    private readonly IWarehouseRepository? _warehouseRepository;
 
     public SellerProductService(
         IProductRepository productRepository,
@@ -37,7 +40,9 @@ public class SellerProductService : ISellerProductService
         IValidator<CreateProductRequestDto> createValidator,
         IValidator<UpdateProductRequestDto> updateValidator,
         IValidator<UpsertVariantRequestDto> variantValidator,
-        INotificationService? notificationService = null)
+        INotificationService? notificationService = null,
+        IReceiptRepository? receiptRepository = null,
+        IWarehouseRepository? warehouseRepository = null)
     {
         _productRepository = productRepository;
         _shopRepository = shopRepository;
@@ -49,6 +54,8 @@ public class SellerProductService : ISellerProductService
         _updateValidator = updateValidator;
         _variantValidator = variantValidator;
         _notificationService = notificationService;
+        _receiptRepository = receiptRepository;
+        _warehouseRepository = warehouseRepository;
     }
 
     public async Task<PagedResult<SellerProductListItemDto>> GetMyProductsAsync(
@@ -121,6 +128,7 @@ public class SellerProductService : ISellerProductService
             }
         }
 
+        var variantsWithInitialStock = new List<(ProductVariant Variant, int InitialStock)>();
         if (request.Variants != null)
         {
             foreach (var variantInput in request.Variants)
@@ -130,12 +138,42 @@ public class SellerProductService : ISellerProductService
                     excludeVariantId: null,
                     cancellationToken);
 
-                product.Variants.Add(BuildProductVariant(variantInput, sku, barcode, utcNow));
+                var variant = BuildProductVariant(variantInput, sku, barcode, utcNow);
+                product.Variants.Add(variant);
+                if (variantInput.InitialStock is > 0)
+                {
+                    variantsWithInitialStock.Add((variant, variantInput.InitialStock.Value));
+                }
             }
         }
 
-        await _productRepository.AddAsync(product, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        string? createdReceiptCode = null;
+        if (variantsWithInitialStock.Count > 0 && _receiptRepository != null && _warehouseRepository != null)
+        {
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                await _productRepository.AddAsync(product, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                var lines = variantsWithInitialStock
+                    .Select(x => (x.Variant.VariantId, x.InitialStock))
+                    .ToList();
+
+                createdReceiptCode = await CreateDraftInboundReceiptAsync(
+                    seller.SellerId,
+                    seller.UserId,
+                    $"Yêu cầu nhập kho ban đầu từ sản phẩm '{product.ProductName}' (Shop: {shop.ShopName})",
+                    lines,
+                    ct);
+
+                await _unitOfWork.SaveChangesAsync(ct);
+            }, cancellationToken);
+        }
+        else
+        {
+            await _productRepository.AddAsync(product, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
 
         var created = await _productRepository.GetByIdForSellerWithDetailsAsync(
             product.ProductId,
@@ -143,7 +181,7 @@ public class SellerProductService : ISellerProductService
             asNoTracking: true,
             cancellationToken) ?? throw new NotFoundException("Product", product.ProductId);
 
-        return created.ToSellerDetailDto();
+        return created.ToSellerDetailDto(createdReceiptCode);
     }
 
     public async Task<SellerProductDetailDto> UpdateProductAsync(
@@ -344,11 +382,33 @@ public class SellerProductService : ISellerProductService
         }
 
         product.UpdatedAt = utcNow;
-        await _productRepository.AddVariantAsync(variant, cancellationToken);
-        _productRepository.Update(product);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        string? createdReceiptCode = null;
+        if (request.InitialStock is > 0 && _receiptRepository != null && _warehouseRepository != null)
+        {
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                await _productRepository.AddVariantAsync(variant, ct);
+                _productRepository.Update(product);
+                await _unitOfWork.SaveChangesAsync(ct);
 
-        return variant.ToDto();
+                createdReceiptCode = await CreateDraftInboundReceiptAsync(
+                    seller.SellerId,
+                    seller.UserId,
+                    $"Yêu cầu nhập kho ban đầu cho biến thể '{variant.SKU}' ({product.ProductName})",
+                    [(variant.VariantId, request.InitialStock.Value)],
+                    ct);
+
+                await _unitOfWork.SaveChangesAsync(ct);
+            }, cancellationToken);
+        }
+        else
+        {
+            await _productRepository.AddVariantAsync(variant, cancellationToken);
+            _productRepository.Update(product);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return variant.ToDto(createdReceiptCode);
     }
 
     public async Task<ProductVariantDto> UpdateVariantAsync(
@@ -400,10 +460,30 @@ public class SellerProductService : ISellerProductService
         }
         variant.Product.UpdatedAt = utcNow;
 
-        _productRepository.UpdateVariant(variant);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        string? createdReceiptCode = null;
+        if (request.InitialStock is > 0 && _receiptRepository != null && _warehouseRepository != null)
+        {
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                _productRepository.UpdateVariant(variant);
 
-        return variant.ToDto();
+                createdReceiptCode = await CreateDraftInboundReceiptAsync(
+                    seller.SellerId,
+                    seller.UserId,
+                    $"Yêu cầu nhập thêm hàng cho biến thể '{variant.SKU}' ({variant.Product.ProductName})",
+                    [(variant.VariantId, request.InitialStock.Value)],
+                    ct);
+
+                await _unitOfWork.SaveChangesAsync(ct);
+            }, cancellationToken);
+        }
+        else
+        {
+            _productRepository.UpdateVariant(variant);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return variant.ToDto(createdReceiptCode);
     }
 
     public async Task<SellerProductDetailDto> SetProductStatusAsync(
@@ -519,4 +599,67 @@ public class SellerProductService : ISellerProductService
         IsActive = input.IsActive,
         CreatedAt = utcNow
     };
+
+    private async Task<string> CreateDraftInboundReceiptAsync(
+        long sellerId,
+        long sellerUserId,
+        string note,
+        IReadOnlyList<(long VariantId, int Quantity)> items,
+        CancellationToken cancellationToken)
+    {
+        var defaultLocation = await _warehouseRepository!.GetDefaultPlatformSellableLocationAsync(cancellationToken);
+        if (defaultLocation == null)
+        {
+            throw new BusinessException(
+                ErrorCodes.BusinessRuleViolation,
+                "Hệ thống chưa có kho sàn hoặc vị trí kệ bán đang hoạt động để tạo phiếu nhập kho ban đầu.",
+                409);
+        }
+
+        var (warehouseId, warehouseName, locationId) = defaultLocation.Value;
+        var receiptCode = GenerateReceiptCode();
+        var trimmedNote = note.Length > 500 ? note[..500] : note;
+
+        var receipt = new InventoryReceipt
+        {
+            WarehouseId = warehouseId,
+            ReceiptType = ReceiptTypes.SellerInbound,
+            SenderSellerId = sellerId,
+            ReceiptCode = receiptCode,
+            Status = ReceiptStatuses.Draft,
+            Note = trimmedNote,
+            CreatedBy = sellerUserId,
+            CreatedAt = DateTime.UtcNow,
+            Details = items.Select(x => new ReceiptDetail
+            {
+                WarehouseId = warehouseId,
+                VariantId = x.VariantId,
+                LocationId = locationId,
+                Quantity = x.Quantity,
+                UnitCost = null
+            }).ToList()
+        };
+
+        await _receiptRepository!.AddAsync(receipt, cancellationToken);
+        if (_notificationService != null)
+        {
+            var totalQty = items.Sum(x => x.Quantity);
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.WarehouseManager],
+                NotificationTypes.WarehouseReceiptPending,
+                $"Phiếu nhập mới {receiptCode} chờ xác nhận",
+                $"Kho '{warehouseName}' có yêu cầu nhập hàng mới từ Seller ({items.Count} biến thể, {totalQty} sản phẩm) cần Quản lý kho xác nhận.",
+                "/warehouse/receipts",
+                cancellationToken);
+        }
+
+        return receiptCode;
+    }
+
+    private static string GenerateReceiptCode()
+    {
+        var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        var suffix = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        return $"PN-{stamp}-{suffix}";
+    }
 }

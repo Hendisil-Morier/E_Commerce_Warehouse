@@ -65,6 +65,7 @@ export interface ProductVariantDto {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  initialReceiptCode?: string | null;
 }
 
 export interface UpsertVariantRequest {
@@ -74,6 +75,7 @@ export interface UpsertVariantRequest {
   price: number;
   weightGrams?: number | null;
   isActive: boolean;
+  initialStock?: number | null;
 }
 
 export interface SellerProductListItemDto {
@@ -107,6 +109,7 @@ export interface SellerProductDetailDto {
   updatedAt: string;
   images: ProductImageDto[];
   variants: ProductVariantDto[];
+  initialReceiptCode?: string | null;
 }
 
 export interface SellerProductQuery {

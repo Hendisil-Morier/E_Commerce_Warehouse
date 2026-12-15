@@ -33,9 +33,9 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
     queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 100 }),
   });
 
-  const inventoryRefQuery = useQuery({
-    queryKey: ["warehouse", "inventory", "ref"],
-    queryFn: () => warehouseService.getInventory({ page: 1, pageSize: 100 }),
+  const catalogOptionsQuery = useQuery({
+    queryKey: ["warehouse", "receipt-catalog-options"],
+    queryFn: () => warehouseService.getReceiptCatalogOptions(),
   });
 
   const warehouses = useMemo(
@@ -52,55 +52,71 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
     enabled: warehouseId > 0,
   });
 
-  const whLocations = useMemo(
-    () => (locationsQuery.data ?? []).filter((l) => l.isActive),
-    [locationsQuery.data]
+  const [receiptType, setReceiptType] = useState<ReceiptType>("SellerInbound");
+
+  const whLocations = useMemo(() => {
+    const active = (locationsQuery.data ?? []).filter((l) => {
+      if (!l.isActive) return false;
+      if (
+        receiptType === "SellerInbound" &&
+        (l.storageType === "Returns" || l.storageType === "Damaged")
+      ) {
+        return false;
+      }
+      return true;
+    });
+    // Ưu tiên hiển thị kệ bán được (IsSellable = true) trước để tránh nhập nhầm vào khu Inbound chưa bán được
+    return [...active].sort((a, b) => Number(b.isSellable) - Number(a.isSellable));
+  }, [locationsQuery.data, receiptType]);
+
+  // Danh mục đầy đủ mọi biến thể & seller (bao gồm cả sản phẩm mới tạo chưa có tồn kho)
+  const allVariantOptions = useMemo(
+    () => catalogOptionsQuery.data ?? [],
+    [catalogOptionsQuery.data]
   );
 
-  // Xây danh mục biến thể & seller từ tồn kho thật trong MySQL
-  const variantOptions = useMemo(() => {
-    const map = new Map<number, { variantId: number; sku: string; productName: string; variantName: string; sellerId: number; shopName: string }>();
-    for (const item of inventoryRefQuery.data?.items ?? []) {
-      if (!map.has(item.variantId)) {
-        map.set(item.variantId, {
-          variantId: item.variantId,
-          sku: item.sku,
-          productName: item.productName,
-          variantName: item.variantName,
-          sellerId: item.sellerId,
-          shopName: item.shopName,
+  const sellerOptions = useMemo(() => {
+    const map = new Map<number, { sellerId: number; name: string }>();
+    for (const v of allVariantOptions) {
+      if (!map.has(v.sellerId)) {
+        map.set(v.sellerId, {
+          sellerId: v.sellerId,
+          name: `${v.shopName} (${v.sellerBusinessName})`,
         });
       }
     }
     return Array.from(map.values());
-  }, [inventoryRefQuery.data]);
+  }, [allVariantOptions]);
 
-  const sellerOptions = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const v of variantOptions) {
-      if (!map.has(v.sellerId)) {
-        map.set(v.sellerId, v.shopName);
-      }
-    }
-    return Array.from(map.entries()).map(([sellerId, name]) => ({ sellerId, name }));
-  }, [variantOptions]);
-
-  const [receiptType, setReceiptType] = useState<ReceiptType>("SellerInbound");
-  const [selectedSenderSellerId, setSelectedSenderSellerId] = useState<number>(1);
+  const [selectedSenderSellerId, setSelectedSenderSellerId] = useState<number>(0);
   const [manualSellerInput, setManualSellerInput] = useState(false);
   const [manualVariantKeys, setManualVariantKeys] = useState<Record<string, boolean>>({});
   const senderSellerId =
-    !manualSellerInput && sellerOptions.length > 0 && !sellerOptions.some((s) => s.sellerId === selectedSenderSellerId)
+    !manualSellerInput &&
+    sellerOptions.length > 0 &&
+    !sellerOptions.some((s) => s.sellerId === selectedSenderSellerId)
       ? sellerOptions[0].sellerId
-      : selectedSenderSellerId;
+      : selectedSenderSellerId || 1;
   const setSenderSellerId = setSelectedSenderSellerId;
+
+  const variantOptions = useMemo(() => {
+    if (receiptType !== "SellerInbound" || manualSellerInput) {
+      return allVariantOptions;
+    }
+    const bySeller = allVariantOptions.filter((v) => v.sellerId === senderSellerId);
+    return bySeller.length > 0 ? bySeller : allVariantOptions;
+  }, [allVariantOptions, receiptType, manualSellerInput, senderSellerId]);
+
   const [note, setNote] = useState("");
   const [scanError, setScanError] = useState<string | null>(null);
   const [customLines, setCustomLines] = useState<DraftLine[] | null>(null);
 
   const lines = useMemo<DraftLine[]>(() => {
-    const validIds = new Set(whLocations.map((l) => l.locationId));
-    const fallbackLocationId = whLocations[0]?.locationId ?? 0;
+    const validLocIds = new Set(whLocations.map((l) => l.locationId));
+    const fallbackLocationId =
+      whLocations.find((l) => l.isSellable)?.locationId ?? whLocations[0]?.locationId ?? 0;
+    const validVariantIds = new Set(variantOptions.map((v) => v.variantId));
+    const fallbackVariantId = variantOptions[0]?.variantId ?? 0;
 
     if (customLines === null) {
       if (variantOptions.length === 0 || whLocations.length === 0) {
@@ -109,7 +125,7 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
       return [
         {
           key: "line-1",
-          variantId: variantOptions[0].variantId,
+          variantId: fallbackVariantId,
           locationId: fallbackLocationId,
           quantity: 10,
           unitCost: "",
@@ -117,15 +133,20 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
       ];
     }
 
-    if (whLocations.length === 0) {
-      return customLines;
-    }
-
     return customLines.map((l) => ({
       ...l,
-      locationId: validIds.has(l.locationId) ? l.locationId : fallbackLocationId,
+      variantId:
+        manualVariantKeys[l.key] ||
+        validVariantIds.size === 0 ||
+        validVariantIds.has(l.variantId)
+          ? l.variantId
+          : fallbackVariantId,
+      locationId:
+        whLocations.length === 0 || validLocIds.has(l.locationId)
+          ? l.locationId
+          : fallbackLocationId,
     }));
-  }, [customLines, variantOptions, whLocations]);
+  }, [customLines, variantOptions, whLocations, manualVariantKeys]);
 
   const setLines = (updater: (prev: DraftLine[]) => DraftLine[]) => {
     setCustomLines((prev) => updater(prev ?? lines));
@@ -145,9 +166,33 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
 
   const handleScanSku = (code: string) => {
     const q = code.trim().toLowerCase();
-    const matched = variantOptions.find((v) => v.sku.toLowerCase() === q);
+    const matched = allVariantOptions.find(
+      (v) =>
+        v.sku.toLowerCase() === q ||
+        (v.barcode && v.barcode.toLowerCase() === q)
+    );
     if (!matched) {
-      setScanError(`Không tìm thấy biến thể khớp mã SKU "${code.trim()}".`);
+      setScanError(`Không tìm thấy biến thể khớp mã SKU / Barcode "${code.trim()}".`);
+      return;
+    }
+
+    if (receiptType === "SellerInbound" && matched.sellerId !== senderSellerId) {
+      setManualSellerInput(false);
+      setSenderSellerId(matched.sellerId);
+      setCustomLines([
+        {
+          key: `line-${Date.now()}`,
+          variantId: matched.variantId,
+          locationId:
+            whLocations.find((l) => l.isSellable)?.locationId ?? whLocations[0]?.locationId ?? 0,
+          quantity: 1,
+          unitCost: "",
+        },
+      ]);
+      setScanError(null);
+      toast.success(
+        `Đã chuyển nguồn Seller sang "${matched.shopName}" và thêm SKU ${matched.sku}.`
+      );
       return;
     }
 
@@ -164,7 +209,8 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
         {
           key: `line-${Date.now()}`,
           variantId: matched.variantId,
-          locationId: whLocations[0]?.locationId ?? 0,
+          locationId:
+            whLocations.find((l) => l.isSellable)?.locationId ?? whLocations[0]?.locationId ?? 0,
           quantity: 1,
           unitCost: "",
         },
@@ -179,7 +225,8 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
       {
         key: `line-${Date.now()}`,
         variantId: variantOptions[0]?.variantId ?? 1,
-        locationId: whLocations[0]?.locationId ?? 0,
+        locationId:
+          whLocations.find((l) => l.isSellable)?.locationId ?? whLocations[0]?.locationId ?? 0,
         quantity: 10,
         unitCost: "",
       },
@@ -334,7 +381,7 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
                         textDecoration: "underline",
                       }}
                     >
-                      {manualSellerInput ? "Chọn từ danh sách Seller đã có hàng" : "Nhập tay Seller ID mới"}
+                      {manualSellerInput ? "Chọn từ danh sách Seller" : "Nhập tay Seller ID"}
                     </button>
                   )}
                 </div>
@@ -384,7 +431,7 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
                               value={String(line.variantId)}
                               options={variantOptions.map((v) => ({
                                 value: String(v.variantId),
-                                label: `${v.sku} — ${v.productName} (${v.variantName})`,
+                                label: `${v.sku} — ${v.productName} (${v.variantName}) · Tồn: ${v.availableQuantity}`,
                               }))}
                               onChange={(e) =>
                                 setLines((prev) =>
@@ -434,8 +481,8 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
                               }}
                             >
                               {manualVariantKeys[line.key]
-                                ? "Chọn từ SKU đã có tồn kho"
-                                : "Nhập tay Variant ID (SP nhập lần đầu)"}
+                                ? "Chọn từ danh sách SKU"
+                                : "Nhập tay Variant ID"}
                             </button>
                           )}
                         </div>
@@ -446,7 +493,7 @@ export const WarehouseReceiptCreatePage: React.FC = () => {
                           value={String(line.locationId)}
                           options={whLocations.map((loc) => ({
                             value: String(loc.locationId),
-                            label: `${loc.locationCode} (${loc.storageType})`,
+                            label: `${loc.locationCode} (${loc.storageType}${loc.isSellable ? " · Bán được" : " · Chưa bán được"})`,
                           }))}
                           onChange={(e) =>
                             setLines((prev) =>

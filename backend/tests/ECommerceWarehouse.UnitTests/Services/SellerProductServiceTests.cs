@@ -2,10 +2,13 @@ using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.DTOs.Common;
+using ECommerceWarehouse.Application.DTOs.Warehouse;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Application.Validators.Catalog;
+using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Catalog;
 using ECommerceWarehouse.Domain.Entities.Seller;
+using ECommerceWarehouse.Domain.Entities.Warehouse;
 using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
 using FluentValidation;
@@ -279,6 +282,68 @@ public class SellerProductServiceTests
         public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
             => operation(cancellationToken);
         public void Dispose() { }
+    }
+
+    private sealed class InMemoryReceiptRepository : IReceiptRepository
+    {
+        public List<InventoryReceipt> Receipts { get; } = [];
+
+        public Task<PagedResult<ReceiptDto>> GetPagedAsync(ReceiptQueryDto query, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<InventoryReceipt?> GetByIdWithDetailsAsync(long receiptId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Receipts.FirstOrDefault(r => r.ReceiptId == receiptId));
+        public Task<InventoryReceipt?> GetByIdWithDetailsForUpdateAsync(long receiptId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Receipts.FirstOrDefault(r => r.ReceiptId == receiptId));
+        public Task<ReceiptDto?> GetDtoByIdAsync(long receiptId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> VariantExistsAsync(long variantId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+        public Task<long?> GetVariantSellerIdAsync(long variantId, CancellationToken cancellationToken = default)
+            => Task.FromResult<long?>(1);
+        public Task<bool> TransferExistsAsync(long transferId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(string? search = null, long? sellerId = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<ReceiptCatalogVariantOptionDto>());
+        public Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default)
+        {
+            receipt.ReceiptId = Receipts.Count + 1;
+            Receipts.Add(receipt);
+            return Task.CompletedTask;
+        }
+        public void Update(InventoryReceipt receipt) { }
+    }
+
+    private sealed class FakeWarehouseRepository : IWarehouseRepository
+    {
+        public (long WarehouseId, string WarehouseName, long LocationId)? DefaultLocation { get; set; }
+            = (1, "Kho sàn Hà Nội", 101);
+
+        public Task<PagedResult<WarehouseDto>> GetPagedAsync(WarehouseQueryDto query, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<Warehouse?> GetByIdAsync(long warehouseId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> WarehouseHasStockOrActiveReservationsAsync(long warehouseId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task<bool> SellerExistsAsync(long sellerId, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+        public Task AddWarehouseAsync(Warehouse warehouse, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task<List<WarehouseLocationDto>> GetLocationsAsync(long warehouseId, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<WarehouseLocationDto>());
+        public Task<WarehouseLocation?> GetLocationByIdAsync(long locationId, CancellationToken cancellationToken = default)
+            => Task.FromResult<WarehouseLocation?>(null);
+        public Task<WarehouseLocation?> GetLocationForUpdateAsync(long locationId, CancellationToken cancellationToken = default)
+            => Task.FromResult<WarehouseLocation?>(null);
+        public Task<bool> LocationHasStockAsync(long locationId, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task<bool> LocationCodeExistsAsync(long warehouseId, string locationCode, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+        public Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(DefaultLocation);
     }
 
     private static (SellerProductService Service, InMemoryProductRepository ProductRepo, InMemoryShopRepository ShopRepo, FakeApprovedSellerResolver Resolver)
@@ -650,5 +715,102 @@ public class SellerProductServiceTests
         Assert.Single(page.Items);
         Assert.Equal("Alpha Keyboard", page.Items[0].ProductName);
         Assert.Equal(500000m, page.Items[0].MinPrice);
+    }
+
+    [Fact]
+    public async Task CreateProduct_WithInitialStock_AutoCreatesDraftSellerInboundReceipt()
+    {
+        var (_, productRepo, shopRepo, resolver) = CreateSut();
+        var receiptRepo = new InMemoryReceiptRepository();
+        var warehouseRepo = new FakeWarehouseRepository();
+        var service = new SellerProductService(
+            productRepo,
+            shopRepo,
+            productRepo.CategoryRepo,
+            new FakeUnitOfWork(),
+            resolver,
+            new SellerProductQueryValidator(),
+            new CreateProductRequestValidator(),
+            new UpdateProductRequestValidator(),
+            new UpsertVariantRequestValidator(),
+            notificationService: null,
+            receiptRepository: receiptRepo,
+            warehouseRepository: warehouseRepo);
+
+        var created = await service.CreateProductAsync(new CreateProductRequestDto
+        {
+            ShopId = 10,
+            CategoryId = 1,
+            ProductName = "Trà Cung Đình Huế",
+            Variants =
+            [
+                new UpsertVariantRequestDto
+                {
+                    SKU = "BC-123",
+                    VariantName = "Đen",
+                    Price = 50000m,
+                    InitialStock = 50
+                }
+            ]
+        });
+
+        Assert.False(string.IsNullOrWhiteSpace(created.InitialReceiptCode));
+        var receipt = Assert.Single(receiptRepo.Receipts);
+        Assert.Equal(created.InitialReceiptCode, receipt.ReceiptCode);
+        Assert.Equal(ReceiptStatuses.Draft, receipt.Status);
+        Assert.Equal(ReceiptTypes.SellerInbound, receipt.ReceiptType);
+        Assert.Equal(1, receipt.SenderSellerId);
+        Assert.Equal(10, receipt.CreatedBy);
+        var line = Assert.Single(receipt.Details);
+        Assert.Equal(created.Variants[0].VariantId, line.VariantId);
+        Assert.Equal(101, line.LocationId);
+        Assert.Equal(50, line.Quantity);
+    }
+
+    [Fact]
+    public async Task UpdateVariant_WithOnlyInitialStockOnActiveProduct_CreatesDraftReceiptWithoutReReview()
+    {
+        var (_, productRepo, shopRepo, resolver) = CreateSut();
+        var receiptRepo = new InMemoryReceiptRepository();
+        var warehouseRepo = new FakeWarehouseRepository();
+        var service = new SellerProductService(
+            productRepo,
+            shopRepo,
+            productRepo.CategoryRepo,
+            new FakeUnitOfWork(),
+            resolver,
+            new SellerProductQueryValidator(),
+            new CreateProductRequestValidator(),
+            new UpdateProductRequestValidator(),
+            new UpsertVariantRequestValidator(),
+            notificationService: null,
+            receiptRepository: receiptRepo,
+            warehouseRepository: warehouseRepo);
+
+        var created = await service.CreateProductAsync(new CreateProductRequestDto
+        {
+            ShopId = 10,
+            CategoryId = 1,
+            ProductName = "Trà Cung Đình Huế",
+            Images = [new ProductImageInputDto { ImageUrl = "/uploads/products/tea.png", IsPrimary = true, DisplayOrder = 0 }],
+            Variants = [new UpsertVariantRequestDto { SKU = "BC-123", VariantName = "Đen", Price = 50000m }]
+        });
+
+        var storedProduct = productRepo.Products.Single(p => p.ProductId == created.ProductId);
+        storedProduct.ProductStatus = ProductStatus.Active;
+
+        var updated = await service.UpdateVariantAsync(created.Variants[0].VariantId, new UpsertVariantRequestDto
+        {
+            SKU = "BC-123",
+            VariantName = "Đen",
+            Price = 50000m,
+            IsActive = true,
+            InitialStock = 30
+        });
+
+        Assert.Equal(ProductStatus.Active, storedProduct.ProductStatus);
+        Assert.False(string.IsNullOrWhiteSpace(updated.InitialReceiptCode));
+        var receipt = Assert.Single(receiptRepo.Receipts);
+        Assert.Equal(30, Assert.Single(receipt.Details).Quantity);
     }
 }

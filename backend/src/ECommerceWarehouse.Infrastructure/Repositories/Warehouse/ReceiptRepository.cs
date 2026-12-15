@@ -185,6 +185,87 @@ public class ReceiptRepository : IReceiptRepository
     public async Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default)
         => await _context.ReturnRequests.AsNoTracking().AnyAsync(r => r.ReturnRequestId == returnRequestId, cancellationToken);
 
+    public async Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(
+        string? search = null,
+        long? sellerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.ProductVariants
+            .AsNoTracking()
+            .Where(v =>
+                v.IsActive &&
+                v.Product.Shop.Seller.Status == Domain.Enums.SellerStatus.Approved);
+
+        if (sellerId.HasValue)
+        {
+            var sid = sellerId.Value;
+            query = query.Where(v => v.Product.Shop.SellerId == sid);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var kw = search.Trim().ToLower();
+            query = query.Where(v =>
+                v.SKU.ToLower().Contains(kw) ||
+                (v.Barcode != null && v.Barcode.ToLower().Contains(kw)) ||
+                v.Product.ProductName.ToLower().Contains(kw) ||
+                v.VariantName.ToLower().Contains(kw) ||
+                v.Product.Shop.ShopName.ToLower().Contains(kw) ||
+                v.Product.Shop.Seller.BusinessName.ToLower().Contains(kw));
+        }
+
+        var items = await query
+            .OrderByDescending(v => v.ProductId)
+            .ThenBy(v => v.VariantId)
+            .Take(500)
+            .Select(v => new ReceiptCatalogVariantOptionDto
+            {
+                VariantId = v.VariantId,
+                ProductId = v.ProductId,
+                SKU = v.SKU,
+                Barcode = v.Barcode,
+                ProductName = v.Product.ProductName,
+                VariantName = v.VariantName,
+                ProductStatus = v.Product.ProductStatus.ToString(),
+                SellerId = v.Product.Shop.SellerId,
+                SellerBusinessName = v.Product.Shop.Seller.BusinessName,
+                ShopName = v.Product.Shop.ShopName,
+                AvailableQuantity = 0
+            })
+            .ToListAsync(cancellationToken);
+
+        if (items.Count == 0)
+        {
+            return items;
+        }
+
+        var variantIds = items.Select(i => i.VariantId).Distinct().ToList();
+        var availabilityRows = await _context.VariantAvailabilities
+            .AsNoTracking()
+            .Where(va => variantIds.Contains(va.VariantId))
+            .GroupBy(va => va.VariantId)
+            .Select(g => new
+            {
+                VariantId = g.Key,
+                Available = g.Sum(x => x.Available)
+            })
+            .ToListAsync(cancellationToken);
+
+        var availMap = availabilityRows.ToDictionary(
+            r => r.VariantId,
+            r => (int)Math.Clamp(r.Available, 0m, int.MaxValue));
+
+        foreach (var item in items)
+        {
+            if (availMap.TryGetValue(item.VariantId, out var qty))
+            {
+                item.AvailableQuantity = qty;
+            }
+        }
+
+        return items;
+    }
+
     public async Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default)
         => await _context.InventoryReceipts.AddAsync(receipt, cancellationToken);
 

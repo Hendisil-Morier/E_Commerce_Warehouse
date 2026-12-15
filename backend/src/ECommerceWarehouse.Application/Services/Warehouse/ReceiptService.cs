@@ -56,6 +56,14 @@ public class ReceiptService : IReceiptService
             ?? throw new NotFoundException("InventoryReceipt", receiptId);
     }
 
+    public async Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(
+        string? search = null,
+        long? sellerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return await _receiptRepository.GetCatalogVariantOptionsAsync(search, sellerId, cancellationToken);
+    }
+
     public async Task<ReceiptDto> CreateReceiptAsync(
         CreateReceiptRequestDto request,
         CancellationToken cancellationToken = default)

@@ -14,6 +14,10 @@ public interface IReceiptRepository
     Task<long?> GetVariantSellerIdAsync(long variantId, CancellationToken cancellationToken = default);
     Task<bool> TransferExistsAsync(long transferId, CancellationToken cancellationToken = default);
     Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default);
+    Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(
+        string? search = null,
+        long? sellerId = null,
+        CancellationToken cancellationToken = default);
     Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default);
     void Update(InventoryReceipt receipt);
 }

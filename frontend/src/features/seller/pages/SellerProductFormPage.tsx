@@ -66,7 +66,15 @@ export const SellerProductFormPage: React.FC = () => {
   const [images, setImages] = useState<ProductImageInput[]>([]);
   const [syncedImageKey, setSyncedImageKey] = useState<string>("");
   const [draftVariants, setDraftVariants] = useState<UpsertVariantRequest[]>([
-    { sku: "", barcode: "", variantName: "", price: 0, weightGrams: null, isActive: true },
+    {
+      sku: "",
+      barcode: "",
+      variantName: "",
+      price: 0,
+      weightGrams: null,
+      isActive: true,
+      initialStock: null,
+    },
   ]);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [previousDescription, setPreviousDescription] = useState<string | null>(null);
@@ -144,13 +152,21 @@ export const SellerProductFormPage: React.FC = () => {
 
   const validateDraftVariantsForCreate = (): boolean => {
     const filled = draftVariants.filter(
-      (v) => v.sku.trim() || v.variantName.trim() || v.price > 0
+      (v) => v.sku.trim() || v.variantName.trim() || v.price > 0 || (v.initialStock ?? 0) > 0
     );
     for (const v of filled) {
       if (!v.sku.trim() || !v.variantName.trim() || v.price <= 0) {
         toast.error(
           "Mỗi biến thể cần đủ SKU, tên biến thể và giá bán lớn hơn 0 (hoặc xóa dòng trống)."
         );
+        return false;
+      }
+      if (
+        v.initialStock !== null &&
+        v.initialStock !== undefined &&
+        (!Number.isFinite(v.initialStock) || v.initialStock < 0 || v.initialStock > 1000000)
+      ) {
+        toast.error("Số lượng gửi kho ban đầu phải từ 0 đến 1.000.000.");
         return false;
       }
     }
@@ -169,7 +185,7 @@ export const SellerProductFormPage: React.FC = () => {
     if (!isEdit && !validateDraftVariantsForCreate()) return;
 
     const cleanVariants = draftVariants
-      .filter((v) => v.sku.trim() || v.variantName.trim() || v.price > 0)
+      .filter((v) => v.sku.trim() || v.variantName.trim() || v.price > 0 || (v.initialStock ?? 0) > 0)
       .map((v) => ({
         sku: v.sku.trim(),
         barcode: v.barcode?.trim() || null,
@@ -177,6 +193,13 @@ export const SellerProductFormPage: React.FC = () => {
         price: Number(v.price),
         weightGrams: v.weightGrams ?? null,
         isActive: v.isActive,
+        initialStock:
+          v.initialStock !== null &&
+          v.initialStock !== undefined &&
+          Number.isFinite(v.initialStock) &&
+          v.initialStock > 0
+            ? Math.trunc(Number(v.initialStock))
+            : null,
       }));
 
     try {

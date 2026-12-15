@@ -117,6 +117,20 @@ export interface ReceiptApiDto {
   details: ReceiptDetailApiDto[];
 }
 
+export interface ReceiptCatalogVariantOptionApiDto {
+  variantId: number;
+  productId: number;
+  sku: string;
+  barcode: string | null;
+  productName: string;
+  variantName: string;
+  productStatus: string;
+  sellerId: number;
+  sellerBusinessName: string;
+  shopName: string;
+  availableQuantity: number;
+}
+
 export interface IssueDetailApiDto {
   issueDetailId: number;
   variantId: number;
@@ -399,6 +413,17 @@ export const warehouseService = {
 
   async getReceiptById(receiptId: number): Promise<ReceiptApiDto> {
     const res = await axiosClient.get<ReceiptApiDto>(`/api/v1/receipts/${receiptId}`);
+    return res.data;
+  },
+
+  async getReceiptCatalogOptions(params?: {
+    search?: string;
+    sellerId?: number;
+  }): Promise<ReceiptCatalogVariantOptionApiDto[]> {
+    const res = await axiosClient.get<ReceiptCatalogVariantOptionApiDto[]>(
+      "/api/v1/receipts/catalog-options",
+      { params }
+    );
     return res.data;
   },
 

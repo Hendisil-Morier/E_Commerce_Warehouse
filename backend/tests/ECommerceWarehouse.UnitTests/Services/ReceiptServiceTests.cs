@@ -76,6 +76,9 @@ public class ReceiptServiceTests
         public Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
 
+        public Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(string? search = null, long? sellerId = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<ReceiptCatalogVariantOptionDto>());
+
         public Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default)
         {
             receipt.ReceiptId = Receipts.Count + 1;
@@ -111,6 +114,8 @@ public class ReceiptServiceTests
         public Task<bool> LocationCodeExistsAsync(long warehouseId, string locationCode, CancellationToken cancellationToken = default)
             => Task.FromResult(false);
         public Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<(long, string, long)?>(null);
     }
 
     private sealed class SpyInventoryLedgerService : IInventoryLedgerService

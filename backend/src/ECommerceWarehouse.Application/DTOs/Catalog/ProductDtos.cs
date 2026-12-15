@@ -30,6 +30,7 @@ public class ProductVariantDto
     public bool IsActive { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime? UpdatedAt { get; init; }
+    public string? InitialReceiptCode { get; init; }
 }
 
 public class UpsertVariantRequestDto
@@ -40,6 +41,7 @@ public class UpsertVariantRequestDto
     public decimal Price { get; set; }
     public int? WeightGrams { get; set; }
     public bool IsActive { get; set; } = true;
+    public int? InitialStock { get; set; }
 }
 
 public class SellerProductQueryDto : PaginationQuery
@@ -82,6 +84,7 @@ public class SellerProductDetailDto
     public DateTime? UpdatedAt { get; init; }
     public IReadOnlyList<ProductImageDto> Images { get; init; } = Array.Empty<ProductImageDto>();
     public IReadOnlyList<ProductVariantDto> Variants { get; init; } = Array.Empty<ProductVariantDto>();
+    public string? InitialReceiptCode { get; init; }
 }
 
 public interface IProductUpsertRequest

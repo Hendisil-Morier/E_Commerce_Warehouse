@@ -753,11 +753,14 @@
 }
 
 .ew-variant-row__footer {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 10px;
   min-height: 40px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
   flex-wrap: wrap;
 }
 

@@ -63,3 +63,18 @@ public class ReceiptDto
     public int TotalQuantity { get; set; }
     public List<ReceiptDetailDto> Details { get; set; } = new();
 }
+
+public class ReceiptCatalogVariantOptionDto
+{
+    public long VariantId { get; set; }
+    public long ProductId { get; set; }
+    public string SKU { get; set; } = null!;
+    public string? Barcode { get; set; }
+    public string ProductName { get; set; } = null!;
+    public string VariantName { get; set; } = null!;
+    public string ProductStatus { get; set; } = null!;
+    public long SellerId { get; set; }
+    public string SellerBusinessName { get; set; } = null!;
+    public string ShopName { get; set; } = null!;
+    public int AvailableQuantity { get; set; }
+}

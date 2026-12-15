@@ -41,6 +41,11 @@ public class UpsertVariantRequestValidator : AbstractValidator<UpsertVariantRequ
         RuleFor(x => x.WeightGrams)
             .GreaterThan(0).WithMessage("Trọng lượng (gram) phải lớn hơn 0.")
             .When(x => x.WeightGrams.HasValue);
+
+        RuleFor(x => x.InitialStock)
+            .GreaterThanOrEqualTo(0).WithMessage("Số lượng gửi kho ban đầu không được âm.")
+            .LessThanOrEqualTo(1_000_000).WithMessage("Số lượng gửi kho ban đầu tối đa 1.000.000.")
+            .When(x => x.InitialStock.HasValue);
     }
 }
 

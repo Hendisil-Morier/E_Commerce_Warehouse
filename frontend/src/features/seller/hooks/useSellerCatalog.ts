@@ -114,8 +114,15 @@ export function useCreateProductMutation() {
   return useMutation({
     mutationFn: (payload: CreateProductRequest) => catalogService.createSellerProduct(payload),
     onSuccess: (product) => {
-      toast.success(`Đã tạo bản nháp "${product.productName}".`);
+      if (product.initialReceiptCode) {
+        toast.success(
+          `Đã tạo "${product.productName}" và tự động tạo phiếu nhập kho nháp ${product.initialReceiptCode} chờ Quản lý kho xác nhận.`
+        );
+      } else {
+        toast.success(`Đã tạo bản nháp "${product.productName}".`);
+      }
       void queryClient.invalidateQueries({ queryKey: SELLER_PRODUCTS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["warehouse"] });
     },
     onError: (error) => {
       toast.error(getErrorMessage(error));
@@ -168,9 +175,16 @@ export function useCreateVariantMutation(productId: number) {
     mutationFn: (payload: UpsertVariantRequest) =>
       catalogService.createProductVariant(productId, payload),
     onSuccess: (variant) => {
-      toast.success(`Đã thêm biến thể SKU "${variant.sku}".`);
+      if (variant.initialReceiptCode) {
+        toast.success(
+          `Đã thêm biến thể SKU "${variant.sku}" và tạo phiếu nhập kho nháp ${variant.initialReceiptCode} chờ Quản lý kho xác nhận.`
+        );
+      } else {
+        toast.success(`Đã thêm biến thể SKU "${variant.sku}".`);
+      }
       void queryClient.invalidateQueries({ queryKey: SELLER_PRODUCTS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: sellerProductDetailKey(productId) });
+      void queryClient.invalidateQueries({ queryKey: ["warehouse"] });
     },
     onError: (error) => {
       toast.error(getErrorMessage(error));
@@ -191,9 +205,16 @@ export function useUpdateVariantMutation(productId: number) {
       payload: UpsertVariantRequest;
     }) => catalogService.updateProductVariant(variantId, payload),
     onSuccess: (variant) => {
-      toast.success(`Đã cập nhật biến thể SKU "${variant.sku}".`);
+      if (variant.initialReceiptCode) {
+        toast.success(
+          `Đã cập nhật biến thể SKU "${variant.sku}" và tạo phiếu nhập kho nháp ${variant.initialReceiptCode} chờ Quản lý kho xác nhận.`
+        );
+      } else {
+        toast.success(`Đã cập nhật biến thể SKU "${variant.sku}".`);
+      }
       void queryClient.invalidateQueries({ queryKey: SELLER_PRODUCTS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: sellerProductDetailKey(productId) });
+      void queryClient.invalidateQueries({ queryKey: ["warehouse"] });
     },
     onError: (error) => {
       toast.error(getErrorMessage(error));

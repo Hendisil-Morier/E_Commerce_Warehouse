@@ -428,6 +428,7 @@ public class ReturnsAndLogisticsMediumBugsUnitTests
         public Task<bool> LocationHasStockAsync(long locationId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task<bool> LocationCodeExistsAsync(long warehouseId, string locationCode, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task AddLocationAsync(WarehouseLocation location, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<(long WarehouseId, string WarehouseName, long LocationId)?> GetDefaultPlatformSellableLocationAsync(CancellationToken cancellationToken = default) => Task.FromResult<(long, string, long)?>(null);
     }
 
     private sealed class StubReceiptRepoForM12 : IReceiptRepository
@@ -442,6 +443,7 @@ public class ReturnsAndLogisticsMediumBugsUnitTests
         public Task<long?> GetVariantSellerIdAsync(long variantId, CancellationToken cancellationToken = default) => Task.FromResult<long?>(1);
         public Task<bool> TransferExistsAsync(long transferId, CancellationToken cancellationToken = default) => Task.FromResult(TransferExists);
         public Task<bool> ReturnRequestExistsAsync(long returnRequestId, CancellationToken cancellationToken = default) => Task.FromResult(ReturnExists);
+        public Task<List<ReceiptCatalogVariantOptionDto>> GetCatalogVariantOptionsAsync(string? search = null, long? sellerId = null, CancellationToken cancellationToken = default) => Task.FromResult(new List<ReceiptCatalogVariantOptionDto>());
         public Task AddAsync(InventoryReceipt receipt, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Update(InventoryReceipt receipt) { }
     }

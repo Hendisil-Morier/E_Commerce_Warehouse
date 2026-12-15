@@ -1,5 +1,5 @@
 import React, { useId, useState } from "react";
-import { Plus, Save, Trash2 } from "lucide-react";
+import { Info, Plus, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -16,6 +16,7 @@ const EMPTY_VARIANT_DRAFT: UpsertVariantRequest = {
   price: 0,
   weightGrams: null,
   isActive: true,
+  initialStock: null,
 };
 
 function validateVariantFields(v: UpsertVariantRequest): string | null {
@@ -30,10 +31,25 @@ function validateVariantFields(v: UpsertVariantRequest): string | null {
   if (v.weightGrams !== null && v.weightGrams !== undefined && v.weightGrams <= 0) {
     return "Khối lượng (gram) phải lớn hơn 0.";
   }
+  if (
+    v.initialStock !== null &&
+    v.initialStock !== undefined &&
+    (!Number.isFinite(v.initialStock) || v.initialStock < 0 || v.initialStock > 1000000)
+  ) {
+    return "Số lượng gửi kho phải từ 0 đến 1.000.000.";
+  }
   return null;
 }
 
 function toPayload(v: UpsertVariantRequest): UpsertVariantRequest {
+  const parsedInitialStock =
+    v.initialStock === null ||
+    v.initialStock === undefined ||
+    Number.isNaN(v.initialStock) ||
+    v.initialStock <= 0
+      ? null
+      : Math.trunc(Number(v.initialStock));
+
   return {
     sku: v.sku.trim(),
     barcode: v.barcode?.trim() || null,
@@ -44,12 +60,14 @@ function toPayload(v: UpsertVariantRequest): UpsertVariantRequest {
         ? null
         : Math.trunc(Number(v.weightGrams)),
     isActive: v.isActive,
+    initialStock: parsedInitialStock,
   };
 }
 
 interface VariantFieldsGridProps {
   value: UpsertVariantRequest;
   disabled: boolean;
+  isExisting?: boolean;
   onChange: (next: UpsertVariantRequest) => void;
   footerActions: React.ReactNode;
 }
@@ -57,12 +75,14 @@ interface VariantFieldsGridProps {
 const VariantFieldsGrid: React.FC<VariantFieldsGridProps> = ({
   value,
   disabled,
+  isExisting = false,
   onChange,
   footerActions,
 }) => {
   const skuId = useId();
   const nameId = useId();
   const priceId = useId();
+  const stockId = useId();
   const barcodeId = useId();
   const weightId = useId();
 
@@ -110,6 +130,26 @@ const VariantFieldsGrid: React.FC<VariantFieldsGridProps> = ({
         />
       </div>
       <div>
+        <label htmlFor={stockId} className="ew-variant-label">
+          {isExisting ? "Nhập thêm vào kho (SL)" : "Số lượng gửi kho"}
+        </label>
+        <Input
+          id={stockId}
+          type="number"
+          min={0}
+          max={1000000}
+          value={value.initialStock ?? ""}
+          disabled={disabled}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              initialStock: e.target.value === "" ? null : Number(e.target.value),
+            })
+          }
+          placeholder={isExisting ? "0 (tạo phiếu nhập thêm)" : "Ví dụ: 50"}
+        />
+      </div>
+      <div>
         <label htmlFor={barcodeId} className="ew-variant-label">
           Barcode
         </label>
@@ -151,7 +191,9 @@ const VariantFieldsGrid: React.FC<VariantFieldsGridProps> = ({
           />
           <span>Đang bán</span>
         </label>
-        {footerActions}
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          {footerActions}
+        </div>
       </div>
     </div>
   );
@@ -170,6 +212,7 @@ const ExistingVariantRow: React.FC<{
     price: variant.price,
     weightGrams: variant.weightGrams,
     isActive: variant.isActive,
+    initialStock: null,
   });
   const [rowError, setRowError] = useState<string | null>(null);
 
@@ -179,7 +222,8 @@ const ExistingVariantRow: React.FC<{
     form.variantName.trim() !== variant.variantName ||
     Number(form.price) !== variant.price ||
     (form.weightGrams ?? null) !== variant.weightGrams ||
-    form.isActive !== variant.isActive;
+    form.isActive !== variant.isActive ||
+    (form.initialStock !== null && form.initialStock !== undefined && form.initialStock > 0);
 
   const handleSave = async () => {
     const err = validateVariantFields(form);
@@ -189,6 +233,7 @@ const ExistingVariantRow: React.FC<{
     }
     setRowError(null);
     await onSave(variant.variantId, toPayload(form));
+    setForm((prev) => ({ ...prev, initialStock: null }));
   };
 
   return (
@@ -196,6 +241,7 @@ const ExistingVariantRow: React.FC<{
       <VariantFieldsGrid
         value={form}
         disabled={disabled || isSaving}
+        isExisting
         onChange={setForm}
         footerActions={
           <>
@@ -237,22 +283,52 @@ export type ProductVariantsEditorProps =
     };
 
 export const ProductVariantsEditor: React.FC<ProductVariantsEditorProps> = (props) => {
+  const stockNotice = (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: "8px",
+        padding: "10px 14px",
+        marginBottom: "12px",
+        borderRadius: "10px",
+        backgroundColor: "var(--color-accent-soft)",
+        color: "var(--color-forest-900)",
+        fontSize: "0.84rem",
+        lineHeight: 1.5,
+      }}
+    >
+      <Info size={16} style={{ flexShrink: 0, marginTop: "2px" }} aria-hidden="true" />
+      <span>
+        Nhập <strong>{props.mode === "create" ? "Số lượng gửi kho" : "Nhập thêm vào kho (SL)"}</strong>{" "}
+        (&gt; 0) để hệ thống tự động tạo <strong>Phiếu nhập kho (Draft)</strong> gửi Kho sàn.
+        Sản phẩm sẽ hiển thị còn hàng trên gian hàng ngay sau khi Quản lý kho xác nhận phiếu nhập.
+      </span>
+    </div>
+  );
+
   if (props.mode === "create") {
     return (
-      <CreateModeVariantsEditor
-        draftVariants={props.draftVariants}
-        onDraftChange={props.onDraftChange}
-        disabled={props.disabled ?? false}
-      />
+      <>
+        {stockNotice}
+        <CreateModeVariantsEditor
+          draftVariants={props.draftVariants}
+          onDraftChange={props.onDraftChange}
+          disabled={props.disabled ?? false}
+        />
+      </>
     );
   }
 
   return (
-    <EditModeVariantsEditor
-      productId={props.productId}
-      variants={props.variants}
-      disabled={props.disabled ?? false}
-    />
+    <>
+      {stockNotice}
+      <EditModeVariantsEditor
+        productId={props.productId}
+        variants={props.variants}
+        disabled={props.disabled ?? false}
+      />
+    </>
   );
 };
 
