@@ -25,6 +25,7 @@ public class ReturnRepository : IReturnRepository
         CancellationToken cancellationToken = default)
         => await _context.SellerOrders
             .Include(so => so.Order)
+            .Include(so => so.Seller)
             .Include(so => so.Items)
             .Include(so => so.Shipments)
             .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
@@ -40,6 +41,7 @@ public class ReturnRepository : IReturnRepository
         if (sellerOrder == null) return null;
 
         await _context.Entry(sellerOrder).Reference(so => so.Order).LoadAsync(cancellationToken);
+        await _context.Entry(sellerOrder).Reference(so => so.Seller).LoadAsync(cancellationToken);
         await _context.Entry(sellerOrder).Collection(so => so.Items).LoadAsync(cancellationToken);
         await _context.Entry(sellerOrder).Collection(so => so.Shipments).LoadAsync(cancellationToken);
 

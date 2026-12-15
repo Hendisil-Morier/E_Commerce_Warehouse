@@ -1,6 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ArrowRightLeft, KeyRound, LogOut, User as UserIcon } from "lucide-react";
+import { ArrowRightLeft, KeyRound, LogOut } from "lucide-react";
+import { AccountProfileModal } from "@/components/common/AccountProfileModal";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import type { NavItem } from "@/constants/navigation";
 import { ROUTES } from "@/constants/routes";
 import { Sidebar } from "@/layouts/Sidebar";
@@ -44,17 +46,23 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuthStore();
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const currentTitle = resolvePageTitle(location.pathname, menuItems, areaLabel);
   const workspaces = getAvailableWorkspaces(user);
   const switchableWorkspaces = workspaces.filter((ws) => ws.path !== basePath);
   const primaryRoleLabel = ROLE_LABELS[getPrimaryRole(user)] || "Người dùng";
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     const refreshToken = useAuthStore.getState().refreshToken;
-    void authService.logout(refreshToken);
-    logout();
-    navigate(ROUTES.LOGIN);
+    try {
+      await authService.logout(refreshToken);
+    } catch {
+      // Vẫn tiếp tục đăng xuất phía client nếu token đã hết hạn hoặc mất mạng
+    } finally {
+      logout();
+      navigate(ROUTES.LOGIN);
+    }
   };
 
   return (
@@ -139,24 +147,33 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
 
             <NotificationBell allNotificationsRoute={`${basePath}/notifications`} />
 
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <div
-                style={{
-                  width: "34px",
-                  height: "34px",
-                  borderRadius: "50%",
-                  backgroundColor: "var(--color-forest-50)",
-                  border: "1px solid var(--color-forest-200)",
-                  color: "var(--color-forest-700)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontWeight: 700,
-                  fontSize: "0.85rem",
-                }}
-              >
-                {user?.fullName ? user.fullName.charAt(0).toUpperCase() : <UserIcon size={16} />}
-              </div>
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              aria-label="Mở hồ sơ cá nhân và đổi ảnh đại diện"
+              title="Bấm để xem hồ sơ cá nhân & đổi ảnh đại diện"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "10px",
+                padding: "4px 10px 4px 5px",
+                minHeight: "44px",
+                borderRadius: "10px",
+                border: "1px solid var(--color-border)",
+                backgroundColor: "var(--color-white)",
+                cursor: "pointer",
+                textAlign: "left",
+              }}
+            >
+              <UserAvatar
+                src={user?.avatarUrl}
+                name={user?.fullName}
+                size={34}
+                rounded="full"
+                backgroundColor="var(--color-forest-50)"
+                color="var(--color-forest-700)"
+                border="1px solid var(--color-forest-200)"
+              />
               <div style={{ lineHeight: 1.25 }}>
                 <div
                   style={{
@@ -177,7 +194,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                   {primaryRoleLabel}
                 </div>
               </div>
-            </div>
+            </button>
 
             <Link
               to={ROUTES.CHANGE_PASSWORD}
@@ -229,6 +246,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           <Outlet />
         </main>
       </div>
+
+      <AccountProfileModal
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+      />
     </div>
   );
 };

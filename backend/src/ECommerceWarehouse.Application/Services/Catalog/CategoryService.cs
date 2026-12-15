@@ -118,8 +118,22 @@ public class CategoryService : ICategoryService
                     409);
             }
 
-            _ = await _categoryRepository.GetByIdAsync(request.ParentCategoryId.Value, cancellationToken)
-                ?? throw new NotFoundException("Category", request.ParentCategoryId.Value);
+            var visited = new HashSet<long> { categoryId };
+            long? cursorId = request.ParentCategoryId.Value;
+            while (cursorId.HasValue)
+            {
+                if (!visited.Add(cursorId.Value))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        "Không thể tạo vòng lặp phân cấp danh mục (danh mục cha nằm trong nhánh con của danh mục này).",
+                        409);
+                }
+
+                var parentCat = await _categoryRepository.GetByIdAsync(cursorId.Value, cancellationToken)
+                    ?? throw new NotFoundException("Category", cursorId.Value);
+                cursorId = parentCat.ParentCategoryId;
+            }
         }
 
         category.ParentCategoryId = request.ParentCategoryId;

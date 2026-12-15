@@ -197,6 +197,80 @@ public class Track3NotificationsAndOrderTabsTests
         Assert.Contains("Đã xác nhận", spyEmail.Sent[0].Subject);
     }
 
+    private sealed class SpyRealtimePublisher : INotificationRealtimePublisher
+    {
+        public List<(long UserId, NotificationDto Notification)> Published { get; } = [];
+        public List<(long UserId, int UnreadCount)> ReadUpdates { get; } = [];
+        public bool ShouldThrow { get; set; }
+
+        public Task PublishNotificationAsync(long userId, NotificationDto notification, CancellationToken cancellationToken = default)
+        {
+            if (ShouldThrow) throw new InvalidOperationException("Hub down");
+            Published.Add((userId, notification));
+            return Task.CompletedTask;
+        }
+
+        public Task PublishReadStateChangedAsync(long userId, int unreadCount, CancellationToken cancellationToken = default)
+        {
+            if (ShouldThrow) throw new InvalidOperationException("Hub down");
+            ReadUpdates.Add((userId, unreadCount));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task NotificationRealtimeBuffer_FlushesOnlyAfterCommit_AndClearsOnRollback()
+    {
+        var repo = new InMemoryNotificationRepo();
+        repo.RoleUsers[RoleNames.Admin] = [1, 2];
+        var publisher = new SpyRealtimePublisher();
+        var buffer = new NotificationRealtimeBuffer(publisher);
+        var currentUser = new StubCurrentUser { UserId = 1 };
+        var service = new NotificationService(repo, new StubUnitOfWork(), currentUser, realtimeBuffer: buffer, realtimePublisher: publisher);
+
+        // Chưa flush -> chưa đẩy SignalR
+        await service.CreateForRolesAsync([RoleNames.Admin], NotificationTypes.AdminRefundPending, "Hoàn tiền", "Chờ duyệt", "/admin/refunds");
+        Assert.Empty(publisher.Published);
+
+        // Giả lập rollback -> xóa buffer, không đẩy thông báo ảo
+        buffer.Clear();
+        await buffer.FlushAsync();
+        Assert.Empty(publisher.Published);
+
+        // Tạo mới & commit (FlushAsync) -> đẩy đúng 2 Admin với NotificationId thật
+        await service.CreateForRolesAsync([RoleNames.Admin], NotificationTypes.AdminProductPending, "Duyệt SP", "Có SP mới", "/admin/products");
+        await buffer.FlushAsync();
+        Assert.Equal(2, publisher.Published.Count);
+        Assert.All(publisher.Published, p => Assert.True(p.Notification.NotificationId > 0));
+        Assert.Equal(new[] { 1L, 2L }, publisher.Published.Select(p => p.UserId).OrderBy(x => x).ToArray());
+
+        // Flush lần 2 không gửi trùng
+        await buffer.FlushAsync();
+        Assert.Equal(2, publisher.Published.Count);
+
+        // Đánh dấu đọc -> đồng bộ read-state qua SignalR
+        await service.MarkAsReadAsync(publisher.Published.First(p => p.UserId == 1).Notification.NotificationId);
+        Assert.Single(publisher.ReadUpdates);
+        Assert.Equal((1L, 1), publisher.ReadUpdates[0]);
+
+        await service.MarkAllAsReadAsync();
+        Assert.Equal(2, publisher.ReadUpdates.Count);
+        Assert.Equal((1L, 0), publisher.ReadUpdates[1]);
+    }
+
+    [Fact]
+    public async Task NotificationRealtimeBuffer_PublisherFailure_DoesNotThrow()
+    {
+        var repo = new InMemoryNotificationRepo();
+        var publisher = new SpyRealtimePublisher { ShouldThrow = true };
+        var buffer = new NotificationRealtimeBuffer(publisher);
+        var service = new NotificationService(repo, new StubUnitOfWork(), new StubCurrentUser { UserId = 100 }, realtimeBuffer: buffer, realtimePublisher: publisher);
+
+        await service.CreateForUserAsync(100, NotificationTypes.OrderDelivered, "Đã giao", "Nội dung", "/orders/1");
+        await buffer.FlushAsync();
+        Assert.Single(repo.Items);
+    }
+
     [Theory]
     [InlineData(OrderStatuses.PendingPayment, new[] { SellerOrderStatuses.Pending }, false, OrderTabClassifier.TabPendingPayment)]
     [InlineData(OrderStatuses.Confirmed, new[] { SellerOrderStatuses.Pending, SellerOrderStatuses.Pending }, false, OrderTabClassifier.TabPending)]

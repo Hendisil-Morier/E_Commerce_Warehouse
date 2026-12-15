@@ -9,6 +9,12 @@ public interface IFileStorageService
         Stream content,
         string canonicalExtension,
         CancellationToken cancellationToken = default);
+
+    Task<StoredFileResult> SaveAvatarImageAsync(
+        Stream content,
+        string canonicalExtension,
+        CancellationToken cancellationToken = default)
+        => SaveProductImageAsync(content, canonicalExtension, cancellationToken);
 }
 
 public sealed record StoredFileResult(string FileName, string Url, long SizeBytes);

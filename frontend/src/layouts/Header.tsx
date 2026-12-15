@@ -19,9 +19,11 @@ import {
   User,
   Warehouse,
 } from "lucide-react";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import { ROUTES } from "@/constants/routes";
 import { useMyCart } from "@/features/cart/hooks/useCart";
 import { usePublicCategories } from "@/features/catalog/hooks/usePublicCatalog";
+import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
 import { NotificationBell } from "@/features/notifications/components/NotificationBell";
 import {
@@ -43,17 +45,10 @@ function getCategoryIcon(categoryName: string) {
   return FolderTree;
 }
 
-function getInitials(fullName: string | undefined): string {
-  if (!fullName?.trim()) return "KH";
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 export const Header: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isAuthenticated, logout } = useAuthStore();
+  const { user, refreshToken, isAuthenticated, logout } = useAuthStore();
   const urlQuery = new URLSearchParams(location.search).get("q") ?? "";
   const [showCategoryMenu, setShowCategoryMenu] = useState(false);
   const [searchQuery, setSearchQuery] = useState(urlQuery);
@@ -75,9 +70,17 @@ export const Header: React.FC = () => {
   const canUseCart = !isAuthenticated || hasRole(user, ROLES.CUSTOMER);
   const primaryWorkspaceRoute = getDefaultRouteForUser(user);
 
-  const handleLogout = () => {
-    logout();
-    navigate(ROUTES.LOGIN);
+  const handleLogout = async () => {
+    try {
+      if (refreshToken) {
+        await authService.logout(refreshToken);
+      }
+    } catch {
+      // Bỏ qua lỗi mạng khi đăng xuất
+    } finally {
+      logout();
+      navigate(ROUTES.LOGIN);
+    }
   };
 
   const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -253,9 +256,13 @@ export const Header: React.FC = () => {
             <>
               <NotificationBell allNotificationsRoute={ROUTES.NOTIFICATIONS} />
               <Link to={ROUTES.ACCOUNT} className="ks-user-trigger">
-                <span className="ks-user-avatar-sm" aria-hidden="true">
-                  {getInitials(user.fullName)}
-                </span>
+                <UserAvatar
+                  src={user.avatarUrl}
+                  name={user.fullName}
+                  size={30}
+                  rounded="sm"
+                  className="ks-user-avatar-sm"
+                />
                 <span>{user.fullName}</span>
               </Link>
             </>

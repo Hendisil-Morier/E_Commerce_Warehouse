@@ -58,9 +58,44 @@ export const ProductDetailPage: React.FC = () => {
     });
   }, [product]);
 
-  const [selectedImageUrl, setSelectedImageUrl] = useState<string>("");
-  const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null);
-  const [quantity, setQuantity] = useState<number>(1);
+  const [selectionState, setSelectionState] = useState<{
+    pid: number | null;
+    imageUrl: string;
+    variantId: number | null;
+    quantity: number;
+  }>({ pid: productId, imageUrl: "", variantId: null, quantity: 1 });
+
+  const isSameProduct = selectionState.pid === productId;
+  const selectedImageUrl = isSameProduct ? selectionState.imageUrl : "";
+  const selectedVariantId = isSameProduct ? selectionState.variantId : null;
+  const quantity = isSameProduct ? selectionState.quantity : 1;
+
+  const setSelectedImageUrl = (imageUrl: string) =>
+    setSelectionState((prev) => ({
+      pid: productId,
+      imageUrl,
+      variantId: prev.pid === productId ? prev.variantId : null,
+      quantity: prev.pid === productId ? prev.quantity : 1,
+    }));
+
+  const setSelectedVariantId = (variantId: number | null) =>
+    setSelectionState((prev) => ({
+      pid: productId,
+      imageUrl: prev.pid === productId ? prev.imageUrl : "",
+      variantId,
+      quantity: prev.pid === productId ? prev.quantity : 1,
+    }));
+
+  const setQuantity = (next: number | ((prev: number) => number)) =>
+    setSelectionState((prev) => {
+      const baseQty = prev.pid === productId ? prev.quantity : 1;
+      return {
+        pid: productId,
+        imageUrl: prev.pid === productId ? prev.imageUrl : "",
+        variantId: prev.pid === productId ? prev.variantId : null,
+        quantity: typeof next === "function" ? next(baseQty) : next,
+      };
+    });
 
   useEffect(() => {
     if (product?.productId) {

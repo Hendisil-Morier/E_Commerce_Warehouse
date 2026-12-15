@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -31,14 +32,17 @@ export const WarehouseShipmentsPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const carriersQuery = useQuery({
     queryKey: ["warehouse", "carriers"],
     queryFn: () => warehouseService.getCarriers(),
   });
 
   const shipmentsQuery = useQuery({
-    queryKey: ["warehouse", "shipments"],
-    queryFn: () => warehouseService.getShipments({ page: 1, pageSize: 100 }),
+    queryKey: ["warehouse", "shipments", page, pageSize],
+    queryFn: () => warehouseService.getShipments({ page, pageSize }),
   });
 
   // Dùng các phiếu xuất Packed/Dispatched gắn SellerOrder để gợi ý đơn con sẵn sàng tạo vận đơn
@@ -113,6 +117,42 @@ export const WarehouseShipmentsPage: React.FC = () => {
     onError: (err) => toast.error(getErrorMessage(err)),
   });
 
+  const failShipmentMutation = useMutation({
+    mutationFn: (vars: { shipmentId: number; reason: string }) =>
+      warehouseService.failShipment(vars.shipmentId, vars.reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã ghi nhận giao thất bại cho vận đơn ${updated.trackingNumber} (lần ${updated.deliveryAttempts}/3).`);
+      setFailTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const redeliverMutation = useMutation({
+    mutationFn: (shipmentId: number) => warehouseService.redeliverShipment(shipmentId),
+    onSuccess: (updated) => {
+      toast.success(`Đã kích hoạt giao lại vận đơn ${updated.trackingNumber}.`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse", "shipments"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const returnShipmentMutation = useMutation({
+    mutationFn: (vars: { shipmentId: number; reason?: string }) =>
+      warehouseService.returnShipment(vars.shipmentId, vars.reason),
+    onSuccess: (updated) => {
+      toast.success(`Đã chuyển hoàn vận đơn ${updated.trackingNumber} về kho và tạo phiếu nhập hoàn nháp.`);
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const shipmentActionPending =
+    updateStatusMutation.isPending ||
+    failShipmentMutation.isPending ||
+    redeliverMutation.isPending ||
+    returnShipmentMutation.isPending;
+
   const selected = shipments.find((s) => s.shipmentId === selectedId) ?? null;
 
   const openCreateModal = (preselectedSellerOrderId?: number) => {
@@ -120,9 +160,10 @@ export const WarehouseShipmentsPage: React.FC = () => {
     setSellerOrderIdInput(firstId ? String(firstId) : "");
     const firstCarrier = carriers[0];
     setCarrierId(String(firstCarrier?.carrierId ?? 1));
-    setTrackingNumber(
-      `${firstCarrier?.carrierCode ?? "GHN"}${Math.floor(2611280000 + Math.random() * 899999)}`
-    );
+    const now = new Date();
+    const yymmdd = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+    const randomSuffix = String(Math.floor(100000 + Math.random() * 900000));
+    setTrackingNumber(`${firstCarrier?.carrierCode ?? "GHN"}${yymmdd}${randomSuffix}`);
     setCodAmount("0");
     setFormError(null);
     setOpenCreate(true);
@@ -151,8 +192,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Quản lý vận đơn (W8)"
-        subtitle="Tạo vận đơn cho các đơn con đã đóng gói/xuất kho và cập nhật trạng thái giao hàng trực tiếp trên MySQL."
+        title="Quản lý vận đơn"
+        subtitle="Tạo vận đơn cho các đơn con đã đóng gói/xuất kho và cập nhật trạng thái giao hàng."
         actions={
           <Button
             variant="primary"
@@ -273,7 +314,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              disabled={updateStatusMutation.isPending}
+                              disabled={shipmentActionPending}
                               onClick={() =>
                                 updateStatusMutation.mutate({
                                   shipmentId: sh.shipmentId,
@@ -292,6 +333,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="danger"
                               size="sm"
+                              disabled={shipmentActionPending}
                               onClick={() => setFailTarget(sh)}
                             >
                               Giao thất bại
@@ -301,13 +343,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              disabled={updateStatusMutation.isPending}
-                              onClick={() =>
-                                updateStatusMutation.mutate({
-                                  shipmentId: sh.shipmentId,
-                                  status: "InTransit",
-                                })
-                              }
+                              disabled={shipmentActionPending}
+                              onClick={() => redeliverMutation.mutate(sh.shipmentId)}
                             >
                               Giao lại
                             </Button>
@@ -316,13 +353,8 @@ export const WarehouseShipmentsPage: React.FC = () => {
                             <Button
                               variant="secondary"
                               size="sm"
-                              disabled={updateStatusMutation.isPending}
-                              onClick={() =>
-                                updateStatusMutation.mutate({
-                                  shipmentId: sh.shipmentId,
-                                  status: "Returned",
-                                })
-                              }
+                              disabled={shipmentActionPending}
+                              onClick={() => returnShipmentMutation.mutate({ shipmentId: sh.shipmentId })}
                             >
                               Hoàn hàng
                             </Button>
@@ -343,6 +375,21 @@ export const WarehouseShipmentsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {shipmentsQuery.data && shipmentsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={shipmentsQuery.data.page}
+                pageSize={shipmentsQuery.data.pageSize}
+                totalItems={shipmentsQuery.data.totalItems}
+                totalPages={shipmentsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -389,14 +436,9 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 <Button
                   variant="primary"
                   fullWidth
-                  loading={updateStatusMutation.isPending}
+                  loading={redeliverMutation.isPending}
                   leftIcon={<Truck size={15} />}
-                  onClick={() =>
-                    updateStatusMutation.mutate({
-                      shipmentId: selected.shipmentId,
-                      status: "InTransit",
-                    })
-                  }
+                  onClick={() => redeliverMutation.mutate(selected.shipmentId)}
                 >
                   Giao lại (Lần {(selected.deliveryAttempts ?? 0) + 1}/3)
                 </Button>
@@ -405,15 +447,10 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 <Button
                   variant="secondary"
                   fullWidth
-                  loading={updateStatusMutation.isPending}
-                  onClick={() =>
-                    updateStatusMutation.mutate({
-                      shipmentId: selected.shipmentId,
-                      status: "Returned",
-                    })
-                  }
+                  loading={returnShipmentMutation.isPending}
+                  onClick={() => returnShipmentMutation.mutate({ shipmentId: selected.shipmentId })}
                 >
-                  Chuyển hoàn hàng về kho (Returned)
+                  Chuyển hoàn hàng về kho
                 </Button>
               )}
             </>
@@ -422,7 +459,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
       >
         {selected && (
           <div className="ew-drawer__section">
-            <span className="ew-drawer__section-title">Chi tiết bảng Shipments</span>
+            <span className="ew-drawer__section-title">Thông tin chi tiết vận đơn</span>
             <div className="ew-info-list">
               <div className="ew-info-row">
                 <span className="ew-info-key">Đơn tổng / Đơn con</span>
@@ -431,7 +468,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 </span>
               </div>
               <div className="ew-info-row">
-                <span className="ew-info-key">Thu hộ (CodAmount)</span>
+                <span className="ew-info-key">Thu hộ (COD)</span>
                 <span className="ew-info-val ks-tabular">{formatCurrency(selected.codAmount)}</span>
               </div>
               <div className="ew-info-row">
@@ -439,13 +476,13 @@ export const WarehouseShipmentsPage: React.FC = () => {
                 <span className="ew-info-val ks-tabular">{formatDate(selected.createdAt)}</span>
               </div>
               <div className="ew-info-row">
-                <span className="ew-info-key">Thời điểm bàn giao (ShippedAt)</span>
+                <span className="ew-info-key">Thời điểm bàn giao</span>
                 <span className="ew-info-val ks-tabular">
                   {selected.shippedAt ? formatDate(selected.shippedAt) : "Chưa bàn giao"}
                 </span>
               </div>
               <div className="ew-info-row">
-                <span className="ew-info-key">Thời điểm giao (DeliveredAt)</span>
+                <span className="ew-info-key">Thời điểm giao hàng</span>
                 <span className="ew-info-val ks-tabular">
                   {selected.deliveredAt ? formatDate(selected.deliveredAt) : "Chưa giao"}
                 </span>
@@ -454,7 +491,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
 
             {selected.failedReason && (
               <div className="ew-notice ew-notice--danger" style={{ marginTop: "10px" }}>
-                <div className="ew-notice__head">Lý do giao thất bại (FailedReason)</div>
+                <div className="ew-notice__head">Lý do giao thất bại</div>
                 <div>{selected.failedReason}</div>
               </div>
             )}
@@ -465,7 +502,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
       <Modal
         open={openCreate}
         onClose={() => setOpenCreate(false)}
-        title="Tạo vận đơn mới (Shipments)"
+        title="Tạo vận đơn mới"
         size="sm"
         footer={
           <>
@@ -500,7 +537,7 @@ export const WarehouseShipmentsPage: React.FC = () => {
             )}
           </FormField>
 
-          <FormField label="Hãng vận chuyển (Carriers)" required>
+          <FormField label="Hãng vận chuyển" required>
             <Select
               value={carrierId}
               options={carriers.map((c) => ({
@@ -511,11 +548,11 @@ export const WarehouseShipmentsPage: React.FC = () => {
             />
           </FormField>
 
-          <FormField label="Mã vận đơn (TrackingNumber)" required>
+          <FormField label="Mã vận đơn" required>
             <Input
               value={trackingNumber}
               onChange={(e) => setTrackingNumber(e.target.value)}
-              placeholder="VD: GHN2611280088"
+              placeholder="Nhập mã vận đơn từ đơn vị vận chuyển"
             />
           </FormField>
 
@@ -534,18 +571,17 @@ export const WarehouseShipmentsPage: React.FC = () => {
 
       <ReasonActionModal
         isOpen={Boolean(failTarget)}
-        title="Cập nhật giao thất bại (Failed)"
+        title="Cập nhật giao thất bại"
         description={failTarget ? `Vận đơn ${failTarget.trackingNumber ?? `#${failTarget.shipmentId}`}.` : ""}
         confirmLabel="Xác nhận giao thất bại"
         tone="danger"
         requireReason
-        reasonLabel="Lý do giao thất bại (FailedReason)"
+        reasonLabel="Lý do giao thất bại"
         onConfirm={async (reason) => {
           if (!failTarget) return;
-          await updateStatusMutation.mutateAsync({
+          await failShipmentMutation.mutateAsync({
             shipmentId: failTarget.shipmentId,
-            status: "Failed",
-            failedReason: reason,
+            reason,
           });
         }}
         onClose={() => setFailTarget(null)}

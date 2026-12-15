@@ -10,7 +10,6 @@ export const ROUTES = {
   SHOP_DETAIL: "/shops/:id",
   CART: "/cart",
   CHECKOUT: "/checkout",
-  VNPAY_RETURN: "/payment/vnpay-return",
   ORDERS: "/orders",
   ORDER_DETAIL: "/orders/:id",
   ACCOUNT: "/account",

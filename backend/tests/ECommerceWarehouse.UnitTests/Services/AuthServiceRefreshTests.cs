@@ -255,5 +255,18 @@ public class AuthServiceRefreshTests
         Assert.Matches("^[a-f0-9]{64}$", response.RefreshToken);
         Assert.Contains(users.Items, u => u.Email == "seller@emarket.vn");
     }
+
+    [Fact]
+    public async Task RefreshTokenAsync_ReturnsPersistedAvatarUrl()
+    {
+        var (service, users, _, _) = CreateSut();
+        users.Items.Single(u => u.UserId == 10).AvatarUrl = "https://res.cloudinary.com/demo/avatars/u10.webp";
+
+        var response = await service.RefreshTokenAsync(
+            new RefreshTokenRequestDto { RefreshToken = "valid-refresh-token-value" },
+            "127.0.0.1");
+
+        Assert.Equal("https://res.cloudinary.com/demo/avatars/u10.webp", response.AvatarUrl);
+    }
 }
 

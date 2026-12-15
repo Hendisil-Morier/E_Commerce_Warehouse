@@ -6,6 +6,7 @@ public class UpdateWarehouseRequestDto
 {
     public string WarehouseName { get; set; } = null!;
     public string Address { get; set; } = null!;
+    public string? Province { get; set; }
 }
 
 public class UpdateWarehouseActiveStatusDto
@@ -34,6 +35,7 @@ public class UpdateWarehouseRequestValidator : AbstractValidator<UpdateWarehouse
     {
         RuleFor(x => x.WarehouseName).NotEmpty().MaximumLength(150);
         RuleFor(x => x.Address).NotEmpty().MaximumLength(300);
+        RuleFor(x => x.Province).MaximumLength(100);
     }
 }
 

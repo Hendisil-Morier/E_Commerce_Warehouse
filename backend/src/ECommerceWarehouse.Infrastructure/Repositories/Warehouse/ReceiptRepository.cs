@@ -108,6 +108,13 @@ public class ReceiptRepository : IReceiptRepository
             .Collection(r => r.Details)
             .LoadAsync(cancellationToken);
 
+        if (receipt.SenderSellerId.HasValue)
+        {
+            await _context.Entry(receipt)
+                .Reference(r => r.SenderSeller)
+                .LoadAsync(cancellationToken);
+        }
+
         return receipt;
     }
 

@@ -25,12 +25,19 @@ function canUserAccessPath(
     return hasRole(userData, ROLES.ADMIN);
   }
   if (pathname.startsWith(ROUTES.WAREHOUSE)) {
-    return hasRole(userData, ROLES.WAREHOUSE_MANAGER);
+    return hasRole(userData, [ROLES.WAREHOUSE_MANAGER, ROLES.WAREHOUSE_STAFF]);
   }
   if (pathname.startsWith(ROUTES.SELLER)) {
     return hasRole(userData, ROLES.SELLER);
   }
-  if (pathname === ROUTES.CART) {
+  if (
+    pathname === ROUTES.CART ||
+    pathname === ROUTES.CHECKOUT ||
+    pathname === ROUTES.ORDERS ||
+    pathname.startsWith(`${ROUTES.ORDERS}/`) ||
+    pathname === ROUTES.ACCOUNT_WISHLIST ||
+    pathname === ROUTES.ACCOUNT_MESSAGES
+  ) {
     return hasRole(userData, ROLES.CUSTOMER);
   }
   if (pathname === ROUTES.BECOME_SELLER) {
@@ -72,16 +79,15 @@ export const LoginPage: React.FC = () => {
     setErrorMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPass = password.trim();
 
-    if (!cleanEmail || !cleanPass) {
+    if (!cleanEmail || !password) {
       setErrorMessage("Vui lòng nhập đầy đủ Email/Tên đăng nhập và Mật khẩu.");
       return;
     }
 
     try {
       setLoading(true);
-      const data = await authService.login({ email: cleanEmail, password: cleanPass });
+      const data = await authService.login({ email: cleanEmail, password });
       setAuth(data);
       // Đồng bộ lịch sử duyệt web ẩn danh sang tài khoản vừa đăng nhập (không chặn điều hướng)
       void mergeGuestSessionAfterLogin();

@@ -17,6 +17,7 @@ public class SettlementService : ISettlementService
     private readonly IValidator<GenerateSettlementRequestDto> _generateValidator;
     private readonly IValidator<MarkSettlementPaidRequestDto> _markPaidValidator;
     private readonly IValidator<UpdateSellerCommissionRequestDto> _commissionValidator;
+    private readonly INotificationService? _notificationService;
 
     public SettlementService(
         ISettlementRepository settlementRepository,
@@ -24,7 +25,8 @@ public class SettlementService : ISettlementService
         ICurrentUser currentUser,
         IValidator<GenerateSettlementRequestDto> generateValidator,
         IValidator<MarkSettlementPaidRequestDto> markPaidValidator,
-        IValidator<UpdateSellerCommissionRequestDto> commissionValidator)
+        IValidator<UpdateSellerCommissionRequestDto> commissionValidator,
+        INotificationService? notificationService = null)
     {
         _settlementRepository = settlementRepository;
         _unitOfWork = unitOfWork;
@@ -32,6 +34,7 @@ public class SettlementService : ISettlementService
         _generateValidator = generateValidator;
         _markPaidValidator = markPaidValidator;
         _commissionValidator = commissionValidator;
+        _notificationService = notificationService;
     }
 
     public Task<PagedResult<SettlementListItemDto>> GetSettlementsAsync(
@@ -113,6 +116,16 @@ public class SettlementService : ISettlementService
         };
 
         await _settlementRepository.AddAsync(settlement, cancellationToken);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                seller.UserId,
+                NotificationTypes.SellerSettlementUpdated,
+                $"Phiếu đối soát mới {settlement.SettlementCode}",
+                $"Quản trị viên đã tạo phiếu đối soát kỳ {settlement.PeriodStart:dd/MM/yyyy} - {settlement.PeriodEnd:dd/MM/yyyy}. Thực nhận dự kiến: {settlement.NetPayoutAmount:N0}₫.",
+                "/seller/finance",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetSettlementByIdAsync(settlement.SettlementId, cancellationToken);
@@ -121,31 +134,45 @@ public class SettlementService : ISettlementService
     public async Task<SettlementDetailDto> ApproveSettlementAsync(long settlementId, CancellationToken cancellationToken = default)
     {
         var adminId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
-        var settlement = await _settlementRepository.GetByIdAsync(settlementId, cancellationToken)
-            ?? throw new NotFoundException("SellerSettlement", settlementId);
-
-        if (settlement.Status != SettlementStatuses.Pending)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể duyệt phiếu đối soát ở trạng thái Pending (hiện tại: '{settlement.Status}').",
-                409);
-        }
+            var settlement = await _settlementRepository.GetByIdAsync(settlementId, ct)
+                ?? throw new NotFoundException("SellerSettlement", settlementId);
 
-        if (settlement.CreatedBy == adminId)
-        {
-            throw new BusinessException(
-                ErrorCodes.SelfApprovalNotAllowed,
-                "Người tạo phiếu đối soát không được tự duyệt chính phiếu đó.",
-                409);
-        }
+            if (settlement.Status != SettlementStatuses.Pending)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể duyệt phiếu đối soát ở trạng thái Pending (hiện tại: '{settlement.Status}').",
+                    409);
+            }
 
-        settlement.Status = SettlementStatuses.Approved;
-        settlement.ApprovedBy = adminId;
-        settlement.ApprovedAt = DateTime.UtcNow;
+            if (settlement.CreatedBy == adminId)
+            {
+                throw new BusinessException(
+                    ErrorCodes.SelfApprovalNotAllowed,
+                    "Người tạo phiếu đối soát không được tự duyệt chính phiếu đó.",
+                    409);
+            }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return await GetSettlementByIdAsync(settlement.SettlementId, cancellationToken);
+            settlement.Status = SettlementStatuses.Approved;
+            settlement.ApprovedBy = adminId;
+            settlement.ApprovedAt = DateTime.UtcNow;
+
+            if (_notificationService != null && settlement.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    settlement.Seller.UserId,
+                    NotificationTypes.SellerSettlementUpdated,
+                    $"Phiếu đối soát {settlement.SettlementCode} đã được duyệt",
+                    $"Phiếu đối soát với số tiền thực nhận {settlement.NetPayoutAmount:N0}₫ đã được phê duyệt và chờ chi trả.",
+                    "/seller/finance",
+                    cancellationToken: ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+        return await GetSettlementByIdAsync(settlementId, cancellationToken);
     }
 
     public async Task<SettlementDetailDto> MarkPaidAsync(
@@ -156,27 +183,41 @@ public class SettlementService : ISettlementService
         await _markPaidValidator.ValidateAndThrowAsync(request, cancellationToken);
         _ = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
-        var settlement = await _settlementRepository.GetByIdAsync(settlementId, cancellationToken)
-            ?? throw new NotFoundException("SellerSettlement", settlementId);
-
-        if (settlement.Status != SettlementStatuses.Approved)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xác nhận chi trả cho phiếu ở trạng thái Approved (hiện tại: '{settlement.Status}').",
-                409);
-        }
+            var settlement = await _settlementRepository.GetByIdAsync(settlementId, ct)
+                ?? throw new NotFoundException("SellerSettlement", settlementId);
 
-        settlement.Status = SettlementStatuses.Paid;
-        settlement.PaymentReference = request.PaymentReference.Trim();
-        if (!string.IsNullOrWhiteSpace(request.Note))
-        {
-            settlement.Note = request.Note.Trim();
-        }
-        settlement.PaidAt = DateTime.UtcNow;
+            if (settlement.Status != SettlementStatuses.Approved)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xác nhận chi trả cho phiếu ở trạng thái Approved (hiện tại: '{settlement.Status}').",
+                    409);
+            }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return await GetSettlementByIdAsync(settlement.SettlementId, cancellationToken);
+            settlement.Status = SettlementStatuses.Paid;
+            settlement.PaymentReference = request.PaymentReference.Trim();
+            if (!string.IsNullOrWhiteSpace(request.Note))
+            {
+                settlement.Note = request.Note.Trim();
+            }
+            settlement.PaidAt = DateTime.UtcNow;
+
+            if (_notificationService != null && settlement.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    settlement.Seller.UserId,
+                    NotificationTypes.SellerSettlementUpdated,
+                    $"Đã chuyển khoản phiếu đối soát {settlement.SettlementCode}",
+                    $"Số tiền {settlement.NetPayoutAmount:N0}₫ đã được chi trả (Mã giao dịch: {settlement.PaymentReference}).",
+                    "/seller/finance",
+                    cancellationToken: ct);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+        return await GetSettlementByIdAsync(settlementId, cancellationToken);
     }
 
     public async Task<decimal> UpdateSellerCommissionRateAsync(

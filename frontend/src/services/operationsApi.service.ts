@@ -50,6 +50,16 @@ export interface SellerOrderDetailApiDto {
   statusHistories: OrderStatusHistoryDto[];
 }
 
+export interface SellerOrderStatusCountsApiDto {
+  total: number;
+  pending: number;
+  preparing: number;
+  shipping: number;
+  delivered: number;
+  cancelled: number;
+  returns: number;
+}
+
 export interface SellerDashboardApiDto {
   totalProducts: number;
   approvedProducts: number;
@@ -104,6 +114,13 @@ export const operationsApiService = {
     const res = await axiosClient.get<PagedResult<SellerOrderListItemApiDto>>(
       "/api/v1/seller/orders",
       { params: { page: 1, pageSize: 100, ...params } }
+    );
+    return res.data;
+  },
+
+  async getSellerOrderStatusCounts(): Promise<SellerOrderStatusCountsApiDto> {
+    const res = await axiosClient.get<SellerOrderStatusCountsApiDto>(
+      "/api/v1/seller/orders/status-counts"
     );
     return res.data;
   },

@@ -23,7 +23,9 @@ export const NotFoundPage: React.FC = () => {
 
   const renderWorkspaceIcon = (role: string) => {
     if (role === ROLES.SELLER) return <Store size={15} aria-hidden="true" />;
-    if (role === ROLES.WAREHOUSE_MANAGER) return <Warehouse size={15} aria-hidden="true" />;
+    if (role === ROLES.WAREHOUSE_MANAGER || role === ROLES.WAREHOUSE_STAFF) {
+      return <Warehouse size={15} aria-hidden="true" />;
+    }
     if (role === ROLES.ADMIN) return <ShieldCheck size={15} aria-hidden="true" />;
     return null;
   };
@@ -35,7 +37,7 @@ export const NotFoundPage: React.FC = () => {
           <Compass size={34} />
         </div>
 
-        <div className="ew-notfound-code ks-tabular">404 · SYS-4</div>
+        <div className="ew-notfound-code ks-tabular">404</div>
 
         <h1
           style={{

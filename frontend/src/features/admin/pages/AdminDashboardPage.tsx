@@ -47,7 +47,7 @@ export const AdminDashboardPage: React.FC = () => {
     <section>
       <PageHeader
         title="Tổng quan Quản trị sàn"
-        subtitle="Theo dõi hồ sơ Seller chờ duyệt, sản phẩm chờ duyệt, yêu cầu hoàn tiền và đơn hàng toàn sàn trực tiếp từ MySQL."
+        subtitle="Theo dõi hồ sơ Seller chờ duyệt, sản phẩm chờ duyệt, yêu cầu hoàn tiền và đơn hàng toàn sàn."
         actions={
           <>
             <Button
@@ -142,7 +142,7 @@ export const AdminDashboardPage: React.FC = () => {
             <ShoppingBag size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Đơn hàng toàn sàn (A4)</div>
+            <div className="ew-quick-card__title">Đơn hàng toàn sàn</div>
             <div className="ew-quick-card__sub">Tra cứu đơn tổng → đơn con → vận đơn</div>
           </div>
         </button>
@@ -156,7 +156,7 @@ export const AdminDashboardPage: React.FC = () => {
             <RotateCcw size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Trả hàng toàn sàn (A5)</div>
+            <div className="ew-quick-card__title">Trả hàng toàn sàn</div>
             <div className="ew-quick-card__sub">Can thiệp duyệt / từ chối thay Seller</div>
           </div>
         </button>
@@ -170,7 +170,7 @@ export const AdminDashboardPage: React.FC = () => {
             <Users size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Người dùng &amp; RBAC (A7)</div>
+            <div className="ew-quick-card__title">Người dùng &amp; RBAC</div>
             <div className="ew-quick-card__sub">Admin, WarehouseManager, Seller, Customer</div>
           </div>
         </button>
@@ -184,8 +184,8 @@ export const AdminDashboardPage: React.FC = () => {
             <FolderTree size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Cây danh mục (A8)</div>
-            <div className="ew-quick-card__sub">Đọc trực tiếp từ API GET /categories</div>
+            <div className="ew-quick-card__title">Cây danh mục</div>
+            <div className="ew-quick-card__sub">Quản lý phân cấp danh mục toàn sàn</div>
           </div>
         </button>
       </div>
@@ -195,7 +195,7 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="ew-card-head">
             <h2 className="ew-card-title">
               <Store size={17} color="var(--color-primary)" aria-hidden="true" />
-              <span>Hồ sơ Seller chờ duyệt (A2)</span>
+              <span>Hồ sơ Seller chờ duyệt</span>
             </h2>
             <Link to={ROUTES.ADMIN_SELLERS} className="ew-back-link" style={{ marginBottom: 0 }}>
               <span>Mở danh sách</span>
@@ -233,7 +233,7 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="ew-card-head">
             <h2 className="ew-card-title">
               <PackageCheck size={17} color="var(--color-primary)" aria-hidden="true" />
-              <span>Sản phẩm chờ duyệt (A3)</span>
+              <span>Sản phẩm chờ duyệt</span>
             </h2>
             <Link to={ROUTES.ADMIN_PRODUCTS} className="ew-back-link" style={{ marginBottom: 0 }}>
               <span>Mở hàng đợi</span>

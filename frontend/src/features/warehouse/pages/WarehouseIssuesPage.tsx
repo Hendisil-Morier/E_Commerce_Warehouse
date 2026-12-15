@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpFromLine, Barcode, Eye, PackageCheck, RotateCcw } from "lucide-react";
@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -31,13 +32,17 @@ export const WarehouseIssuesPage: React.FC = () => {
     defaults: { status: "ALL", q: "" },
   });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const issuesQuery = useQuery({
-    queryKey: ["warehouse", "issues", { search: filters.q.trim() }],
+    queryKey: ["warehouse", "issues", { status: filters.status, search: filters.q.trim(), page, pageSize }],
     queryFn: () =>
       warehouseService.getIssues({
+        status: filters.status !== "ALL" ? filters.status : undefined,
         search: filters.q.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -54,8 +59,8 @@ export const WarehouseIssuesPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Danh sách phiếu xuất kho (W6)"
-        subtitle="Điều phối quy trình xuất kho chuẩn CSDL trực tiếp trên MySQL: Draft → Approved → Picking (W7-Pick) → Packed (W7-Pack) → Dispatched (trừ tồn)."
+        title="Danh sách phiếu xuất kho"
+        subtitle="Điều phối quy trình xuất kho: Draft → Approved → Picking → Packed → Dispatched (trừ tồn)."
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái phiếu xuất">
@@ -169,7 +174,7 @@ export const WarehouseIssuesPage: React.FC = () => {
                               leftIcon={<Barcode size={14} />}
                               onClick={() => navigate(`/warehouse/issues/${iss.issueId}/pick`)}
                             >
-                              Soạn W7
+                              Soạn hàng
                             </Button>
                           )}
                           {iss.status === "Picking" && allPicked && (
@@ -198,6 +203,21 @@ export const WarehouseIssuesPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {issuesQuery.data && issuesQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={issuesQuery.data.page}
+                pageSize={issuesQuery.data.pageSize}
+                totalItems={issuesQuery.data.totalItems}
+                totalPages={issuesQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </section>

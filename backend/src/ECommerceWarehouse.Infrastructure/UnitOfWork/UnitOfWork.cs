@@ -1,5 +1,6 @@
 using System.Collections;
 using ECommerceWarehouse.Application.Contracts.Persistence;
+using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Infrastructure.Data;
 using ECommerceWarehouse.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -9,11 +10,15 @@ namespace ECommerceWarehouse.Infrastructure.UnitOfWork;
 public class UnitOfWork : IUnitOfWork
 {
     private readonly ApplicationDbContext _context;
+    private readonly INotificationRealtimeBuffer? _notificationBuffer;
     private Hashtable? _repositories;
 
-    public UnitOfWork(ApplicationDbContext context)
+    public UnitOfWork(
+        ApplicationDbContext context,
+        INotificationRealtimeBuffer? notificationBuffer = null)
     {
         _context = context;
+        _notificationBuffer = notificationBuffer;
     }
 
     public IGenericRepository<T> Repository<T>() where T : class
@@ -33,7 +38,14 @@ public class UnitOfWork : IUnitOfWork
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-        => await _context.SaveChangesAsync(cancellationToken);
+    {
+        var affected = await _context.SaveChangesAsync(cancellationToken);
+        if (_context.Database.CurrentTransaction == null && _notificationBuffer != null)
+        {
+            await _notificationBuffer.FlushAsync(cancellationToken);
+        }
+        return affected;
+    }
 
     public async Task ExecuteInTransactionAsync(
         Func<CancellationToken, Task> operation,
@@ -56,10 +68,17 @@ public class UnitOfWork : IUnitOfWork
             }
             catch
             {
+                _notificationBuffer?.Clear();
                 await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
                 throw;
             }
         }, cancellationToken);
+
+        if (_notificationBuffer != null)
+        {
+            await _notificationBuffer.FlushAsync(cancellationToken);
+        }
     }
 
     public void Dispose() => _context.Dispose();

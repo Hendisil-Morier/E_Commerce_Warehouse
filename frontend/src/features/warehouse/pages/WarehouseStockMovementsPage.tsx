@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -50,12 +51,14 @@ export const WarehouseStockMovementsPage: React.FC = () => {
   const [movementType, setMovementType] = useState<"ALL" | StockMovementType>("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const movementsQuery = useQuery({
     queryKey: [
       "warehouse",
       "stock-movements",
-      { variantId, movementType, fromDate, toDate },
+      { variantId, movementType, fromDate, toDate, page, pageSize },
     ],
     queryFn: () =>
       warehouseService.getStockMovements({
@@ -63,8 +66,8 @@ export const WarehouseStockMovementsPage: React.FC = () => {
         movementType: movementType !== "ALL" ? movementType : undefined,
         from: fromDate ? `${fromDate}T00:00:00Z` : undefined,
         to: toDate ? `${toDate}T23:59:59Z` : undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -92,8 +95,8 @@ export const WarehouseStockMovementsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Thẻ kho (Sổ cái StockMovements)"
-        subtitle="Sổ cái biến động tồn kho chỉ-thêm (append-only) trực tiếp từ MySQL: tách rõ biến động OnHand và Reserved cùng chứng từ gốc & người thực hiện."
+        title="Thẻ kho (Sổ cái biến động tồn)"
+        subtitle="Sổ cái biến động tồn kho chỉ ghi thêm (bất biến): tách rõ biến động tồn thực và giữ chỗ cùng chứng từ gốc & người thực hiện."
         badge={
           <span className="ew-chip">
             <Lock size={12} aria-hidden="true" />
@@ -174,7 +177,7 @@ export const WarehouseStockMovementsPage: React.FC = () => {
           <EmptyState
             icon={<FileText size={28} />}
             title="Chưa có bút toán thẻ kho phù hợp"
-            description="Xác nhận phiếu nhập (W5), xuất kho (W6) hoặc kiểm hàng trả (W9) để hệ thống tự động ghi sổ cái."
+            description="Xác nhận phiếu nhập, xuất kho hoặc kiểm hàng trả để hệ thống tự động ghi sổ cái."
           />
         </div>
       ) : (
@@ -272,6 +275,21 @@ export const WarehouseStockMovementsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {movementsQuery.data && movementsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={movementsQuery.data.page}
+                pageSize={movementsQuery.data.pageSize}
+                totalItems={movementsQuery.data.totalItems}
+                totalPages={movementsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </section>

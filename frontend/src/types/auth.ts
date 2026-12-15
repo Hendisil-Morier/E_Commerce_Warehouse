@@ -4,7 +4,7 @@ export interface User {
   username?: string;
   email: string;
   phoneNumber?: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
   role?: string;
   roles?: string[];
 }
@@ -30,6 +30,7 @@ export interface AuthResponse {
   fullName: string;
   username?: string;
   email: string;
+  avatarUrl?: string | null;
   role: string;
   roles: string[];
   accessToken: string;

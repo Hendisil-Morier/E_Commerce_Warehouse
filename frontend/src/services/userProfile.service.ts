@@ -22,6 +22,29 @@ export const userProfileService = {
     return response.data;
   },
 
+  async uploadMyAvatar(file: File): Promise<UserProfileDto> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const response = await axiosClient.post<UserProfileDto>(
+      API_ENDPOINTS.USER_PROFILE.AVATAR,
+      formData,
+      {
+        headers: {
+          "Content-Type": undefined,
+        },
+      }
+    );
+    return response.data;
+  },
+
+  async removeMyAvatar(): Promise<UserProfileDto> {
+    const response = await axiosClient.delete<UserProfileDto>(
+      API_ENDPOINTS.USER_PROFILE.AVATAR
+    );
+    return response.data;
+  },
+
   async changePassword(payload: ChangePasswordRequest): Promise<void> {
     await axiosClient.put(API_ENDPOINTS.USER_PROFILE.PASSWORD, payload);
   },

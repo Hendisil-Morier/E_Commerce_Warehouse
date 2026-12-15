@@ -4,7 +4,7 @@ export interface OrderPagedResult<T> {
   items: T[];
   page: number;
   pageSize: number;
-  totalCount: number;
+  totalItems: number;
   totalPages: number;
 }
 

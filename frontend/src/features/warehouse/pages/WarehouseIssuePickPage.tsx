@@ -138,7 +138,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
         <EmptyState
           icon={<Barcode size={28} />}
           title="Không tìm thấy phiếu xuất để soạn hàng"
-          description="Vui lòng chọn phiếu xuất từ danh sách W6."
+          description="Vui lòng chọn phiếu xuất từ danh sách phiếu xuất."
           action={
             <Button variant="primary" onClick={() => navigate(ROUTES.WAREHOUSE_ISSUES)}>
               Về danh sách phiếu xuất
@@ -208,8 +208,8 @@ export const WarehouseIssuePickPage: React.FC = () => {
       </Link>
 
       <PageHeader
-        title={`W7-Pick · Soạn hàng & Quét mã (${issue.issueCode})`}
-        subtitle="Ghi nhận trực tiếp qua API MySQL và tối ưu lộ trình soạn hàng 2D (Nearest Neighbor + 2-Opt) từ Backend."
+        title={`Soạn hàng & Quét mã (${issue.issueCode})`}
+        subtitle="Quét mã sản phẩm theo từng kệ và tối ưu lộ trình soạn hàng 2D."
         badge={<StatusBadge status={issue.status} domain="issue" size="md" />}
         actions={
           <Button
@@ -219,7 +219,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
             disabled={!allDone || (!isPicking && issue.status !== "Packed")}
             onClick={() => navigate(`/warehouse/issues/${issue.issueId}/pack`)}
           >
-            Hoàn tất soạn → Đóng gói (W7-Pack)
+            Hoàn tất soạn → Đóng gói
           </Button>
         }
       />
@@ -256,7 +256,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
 
       <form onSubmit={handleSubmit} aria-label="Ô quét mã vạch sản phẩm">
         <label
-          htmlFor="w7-rugged-scanner"
+          htmlFor="pick-rugged-scanner"
           style={{ display: "block", fontWeight: 700, fontSize: "0.86rem", color: "var(--color-dark)", marginBottom: "8px" }}
         >
           Quét mã vạch (Barcode) hoặc mã SKU — Tự động giữ focus sau mỗi lần quét
@@ -265,7 +265,7 @@ export const WarehouseIssuePickPage: React.FC = () => {
           <Barcode size={24} className="ew-scanner-prefix" aria-hidden="true" />
           <input
             ref={inputRef}
-            id="w7-rugged-scanner"
+            id="pick-rugged-scanner"
             type="text"
             autoComplete="off"
             disabled={!isPicking || scanMutation.isPending}

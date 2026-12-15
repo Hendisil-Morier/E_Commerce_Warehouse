@@ -24,7 +24,7 @@ public class UpdateProfileRequestValidator : AbstractValidator<UpdateProfileRequ
         When(x => !string.IsNullOrWhiteSpace(x.AvatarUrl), () =>
         {
             RuleFor(x => x.AvatarUrl!)
-                .MaximumLength(500).WithMessage("Đường dẫn ảnh đại diện tối đa 500 ký tự.")
+                .MaximumLength(1000).WithMessage("Đường dẫn ảnh đại diện tối đa 1000 ký tự.")
                 .Must(IsSafeAvatarUrl)
                 .WithMessage("Đường dẫn ảnh đại diện chỉ chấp nhận URL http(s) hợp lệ hoặc đường dẫn nội bộ /uploads/...");
         });
@@ -60,11 +60,13 @@ public class ChangePasswordRequestValidator : AbstractValidator<ChangePasswordRe
     public ChangePasswordRequestValidator()
     {
         RuleFor(x => x.CurrentPassword)
-            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu hiện tại.");
+            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu hiện tại.")
+            .MaximumLength(128).WithMessage("Mật khẩu hiện tại không vượt quá 128 ký tự.");
 
         RuleFor(x => x.NewPassword)
             .NotEmpty().WithMessage("Vui lòng nhập mật khẩu mới.")
             .MinimumLength(6).WithMessage("Mật khẩu mới phải có ít nhất 6 ký tự.")
+            .MaximumLength(128).WithMessage("Mật khẩu mới không vượt quá 128 ký tự.")
             .NotEqual(x => x.CurrentPassword).WithMessage("Mật khẩu mới không được trùng với mật khẩu hiện tại.");
 
         RuleFor(x => x.ConfirmPassword)

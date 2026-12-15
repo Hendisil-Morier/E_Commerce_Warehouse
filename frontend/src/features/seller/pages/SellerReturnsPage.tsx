@@ -7,6 +7,7 @@ import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -36,13 +37,17 @@ export const SellerReturnsPage: React.FC = () => {
     defaults: { status: "ALL", q: "" },
   });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const returnsQuery = useQuery({
-    queryKey: ["seller", "returns", { search: filters.q.trim() }],
+    queryKey: ["seller", "returns", { status: filters.status, search: filters.q.trim(), page, pageSize }],
     queryFn: () =>
       operationsApiService.getReturns({
+        status: filters.status !== "ALL" ? filters.status : undefined,
         search: filters.q.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -98,7 +103,7 @@ export const SellerReturnsPage: React.FC = () => {
     <section>
       <PageHeader
         title="Quản lý trả hàng"
-        subtitle="Xem yêu cầu trả hàng từ khách thuộc các đơn của shop trực tiếp từ MySQL, thực hiện Duyệt hoặc Từ chối khi ở trạng thái Requested."
+        subtitle="Xem yêu cầu trả hàng từ khách thuộc các đơn của shop, thực hiện Duyệt hoặc Từ chối khi đang chờ xử lý."
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái trả hàng">
@@ -214,6 +219,21 @@ export const SellerReturnsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {returnsQuery.data && returnsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={returnsQuery.data.page}
+                pageSize={returnsQuery.data.pageSize}
+                totalItems={returnsQuery.data.totalItems}
+                totalPages={returnsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -286,7 +306,7 @@ export const SellerReturnsPage: React.FC = () => {
             )}
 
             <div className="ew-notice ew-notice--info">
-              Sau khi bạn duyệt (<code>Approved</code>), khách sẽ gửi hàng về Kho sàn để Quản lý kho kiểm định tình trạng tại màn <strong>W9</strong> trước khi Admin xử lý hoàn tiền.
+              Sau khi bạn duyệt (<code>Approved</code>), khách sẽ gửi hàng về Kho sàn để Quản lý kho kiểm định tình trạng trước khi Admin xử lý hoàn tiền.
             </div>
           </>
         )}

@@ -1,8 +1,10 @@
 using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerceWarehouse.WebAPI.Controllers.Seller;
 
@@ -27,6 +29,7 @@ public class SellerUploadsController : ControllerBase
     /// Tải lên ảnh sản phẩm/logo shop (chỉ nhận jpg, png, webp) và trả về URL truy cập
     /// </summary>
     [HttpPost("images")]
+    [EnableRateLimiting(RateLimitingExtensions.FileUploadPolicy)]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(6 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 6 * 1024 * 1024)]

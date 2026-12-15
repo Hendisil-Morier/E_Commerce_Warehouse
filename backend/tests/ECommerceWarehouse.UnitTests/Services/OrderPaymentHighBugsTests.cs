@@ -449,24 +449,24 @@ public class OrderPaymentHighBugsTests
         };
         repo.Orders.Add(order);
 
-        var cb1 = await service.ProcessPaymentCallbackAsync("sandbox-vnpay", new PaymentCallbackRequestDto
+        var cb1 = await service.ProcessPaymentCallbackAsync("sepay", new PaymentCallbackRequestDto
         {
             OrderId = 53,
-            TransactionCode = "VNP-TX-001",
+            TransactionCode = "SEPAY-TX-001",
             Success = true
         });
 
         Assert.Equal(PaymentStatuses.Paid, cb1.PaymentStatus);
-        Assert.Equal("VNP-TX-001", cb1.TransactionCode);
+        Assert.Equal("SEPAY-TX-001", cb1.TransactionCode);
         Assert.NotNull(cb1.PaidAt);
         Assert.Equal(OrderStatuses.Confirmed, order.OrderStatus);
         Assert.Null(order.ExpiresAt);
 
         // Replay callback -> trả lại kết quả Paid idempotent, không lỗi
-        var cb2 = await service.ProcessPaymentCallbackAsync("sandbox-vnpay", new PaymentCallbackRequestDto
+        var cb2 = await service.ProcessPaymentCallbackAsync("sepay", new PaymentCallbackRequestDto
         {
             OrderId = 53,
-            TransactionCode = "VNP-TX-001",
+            TransactionCode = "SEPAY-TX-001",
             Success = true
         });
         Assert.Equal(531, cb2.PaymentId);

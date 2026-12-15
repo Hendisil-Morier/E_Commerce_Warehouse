@@ -17,6 +17,7 @@ public class StockTransferService : IStockTransferService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<CreateStockTransferRequestDto> _createValidator;
     private readonly IValidator<ReceiveStockTransferRequestDto> _receiveValidator;
+    private readonly INotificationService? _notificationService;
 
     public StockTransferService(
         IStockTransferRepository transferRepository,
@@ -24,7 +25,8 @@ public class StockTransferService : IStockTransferService
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<CreateStockTransferRequestDto> createValidator,
-        IValidator<ReceiveStockTransferRequestDto> receiveValidator)
+        IValidator<ReceiveStockTransferRequestDto> receiveValidator,
+        INotificationService? notificationService = null)
     {
         _transferRepository = transferRepository;
         _inventoryLedgerService = inventoryLedgerService;
@@ -32,6 +34,7 @@ public class StockTransferService : IStockTransferService
         _currentUser = currentUser;
         _createValidator = createValidator;
         _receiveValidator = receiveValidator;
+        _notificationService = notificationService;
     }
 
     public Task<PagedResult<StockTransferListItemDto>> GetStockTransfersAsync(
@@ -120,6 +123,16 @@ public class StockTransferService : IStockTransferService
         };
 
         await _transferRepository.AddAsync(transfer, cancellationToken);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.WarehouseManager],
+                NotificationTypes.WarehouseTransferPending,
+                $"Phiếu điều chuyển kho mới {transfer.TransferCode} chờ duyệt",
+                $"Có phiếu điều chuyển kho mới ({transfer.Details.Count} dòng hàng) đang chờ quản lý kho phê duyệt.",
+                "/warehouse/stock-transfers",
+                cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await GetByIdAsync(transfer.TransferId, cancellationToken);

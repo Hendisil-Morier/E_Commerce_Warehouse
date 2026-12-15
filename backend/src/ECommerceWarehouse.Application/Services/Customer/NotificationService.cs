@@ -50,6 +50,8 @@ public class NotificationService : INotificationService
     private readonly IServiceScopeFactory? _scopeFactory;
     private readonly IConfiguration? _configuration;
     private readonly ILogger<NotificationService>? _logger;
+    private readonly INotificationRealtimeBuffer? _realtimeBuffer;
+    private readonly INotificationRealtimePublisher? _realtimePublisher;
 
     public NotificationService(
         INotificationRepository notificationRepository,
@@ -58,7 +60,9 @@ public class NotificationService : INotificationService
         IEmailSender? emailSender = null,
         IServiceScopeFactory? scopeFactory = null,
         IConfiguration? configuration = null,
-        ILogger<NotificationService>? logger = null)
+        ILogger<NotificationService>? logger = null,
+        INotificationRealtimeBuffer? realtimeBuffer = null,
+        INotificationRealtimePublisher? realtimePublisher = null)
     {
         _notificationRepository = notificationRepository;
         _unitOfWork = unitOfWork;
@@ -67,6 +71,8 @@ public class NotificationService : INotificationService
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
+        _realtimeBuffer = realtimeBuffer;
+        _realtimePublisher = realtimePublisher;
     }
 
     public async Task CreateForUserAsync(
@@ -91,6 +97,7 @@ public class NotificationService : INotificationService
         };
 
         await _notificationRepository.AddAsync(notification, cancellationToken);
+        _realtimeBuffer?.EnqueueCreated(notification);
 
         if (sendCustomerEmailIfImportant &&
             NotificationTypes.CustomerEmailMilestones.Contains(type) &&
@@ -131,6 +138,7 @@ public class NotificationService : INotificationService
         }).ToList();
 
         await _notificationRepository.AddRangeAsync(notifications, cancellationToken);
+        _realtimeBuffer?.EnqueueCreatedRange(notifications);
     }
 
     public async Task<PagedResult<NotificationDto>> GetMyNotificationsAsync(
@@ -165,6 +173,19 @@ public class NotificationService : INotificationService
         {
             notification.IsRead = true;
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            if (_realtimePublisher != null)
+            {
+                try
+                {
+                    var unreadCount = await _notificationRepository.GetUnreadCountAsync(userId, cancellationToken);
+                    await _realtimePublisher.PublishReadStateChangedAsync(userId, unreadCount, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "Failed to push read-state update for user {UserId}.", userId);
+                }
+            }
         }
 
         return new NotificationDto
@@ -182,7 +203,19 @@ public class NotificationService : INotificationService
     public async Task<int> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
     {
         var userId = RequireCurrentUserId();
-        return await _notificationRepository.MarkAllAsReadAsync(userId, cancellationToken);
+        var updated = await _notificationRepository.MarkAllAsReadAsync(userId, cancellationToken);
+        if (updated > 0 && _realtimePublisher != null)
+        {
+            try
+            {
+                await _realtimePublisher.PublishReadStateChangedAsync(userId, 0, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to push mark-all-read update for user {UserId}.", userId);
+            }
+        }
+        return updated;
     }
 
     private bool IsEmailEnabled()

@@ -81,61 +81,62 @@ public class SellerOrderService : ISellerOrderService
         var sellerId = approvedSeller.SellerId;
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
-        var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, cancellationToken);
-        if (sellerOrder == null || sellerOrder.SellerId != sellerId)
-        {
-            throw new NotFoundException("SellerOrder", sellerOrderId);
-        }
-
-        if (sellerOrder.Status != SellerOrderStatuses.Pending)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Chỉ có thể xác nhận đơn con ở trạng thái Pending (hiện tại: '{sellerOrder.Status}').",
-                409);
-        }
-
         var now = DateTime.UtcNow;
 
-        if (sellerOrder.Order.OrderStatus == OrderStatuses.Cancelled ||
-            sellerOrder.Order.OrderStatus == OrderStatuses.Expired)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể xác nhận vì đơn tổng đang ở trạng thái '{sellerOrder.Order.OrderStatus}'.",
-                409);
-        }
+            var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, ct);
+            if (sellerOrder == null || sellerOrder.SellerId != sellerId)
+            {
+                throw new NotFoundException("SellerOrder", sellerOrderId);
+            }
 
-        if (sellerOrder.Order.OrderStatus == OrderStatuses.PendingPayment)
-        {
-            if (sellerOrder.Order.ExpiresAt.HasValue && sellerOrder.Order.ExpiresAt.Value <= now)
+            if (sellerOrder.Status != SellerOrderStatuses.Pending)
             {
                 throw new BusinessException(
-                    ErrorCodes.OrderExpired,
-                    "Đơn hàng đã quá hạn thanh toán, không thể xác nhận.",
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Chỉ có thể xác nhận đơn con ở trạng thái Pending (hiện tại: '{sellerOrder.Status}').",
                     409);
             }
 
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                "Đơn hàng chưa được thanh toán, không thể xác nhận.",
-                409);
-        }
+            if (sellerOrder.Order.OrderStatus == OrderStatuses.Cancelled ||
+                sellerOrder.Order.OrderStatus == OrderStatuses.Expired)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể xác nhận vì đơn tổng đang ở trạng thái '{sellerOrder.Order.OrderStatus}'.",
+                    409);
+            }
 
-        var hasFulfillablePayment = sellerOrder.Order.Payments.Any(p =>
-            p.PaymentMethod == PaymentMethods.COD ||
-            p.PaymentStatus == PaymentStatuses.Paid ||
-            p.PaymentStatus == PaymentStatuses.PartiallyRefunded);
+            if (sellerOrder.Order.OrderStatus == OrderStatuses.PendingPayment)
+            {
+                if (sellerOrder.Order.ExpiresAt.HasValue && sellerOrder.Order.ExpiresAt.Value <= now)
+                {
+                    throw new BusinessException(
+                        ErrorCodes.OrderExpired,
+                        "Đơn hàng đã quá hạn thanh toán, không thể xác nhận.",
+                        409);
+                }
 
-        if (!hasFulfillablePayment)
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                "Đơn hàng chưa hoàn tất thanh toán (hoặc không phải COD), không thể xác nhận.",
-                409);
-        }
-        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
-        {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Đơn hàng chưa được thanh toán, không thể xác nhận.",
+                    409);
+            }
+
+            var hasFulfillablePayment = sellerOrder.Order.Payments.Any(p =>
+                p.PaymentMethod == PaymentMethods.COD ||
+                p.PaymentStatus == PaymentStatuses.Paid ||
+                p.PaymentStatus == PaymentStatuses.PartiallyRefunded);
+
+            if (!hasFulfillablePayment)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    "Đơn hàng chưa hoàn tất thanh toán (hoặc không phải COD), không thể xác nhận.",
+                    409);
+            }
+
             sellerOrder.Status = SellerOrderStatuses.Confirmed;
             sellerOrder.UpdatedAt = now;
 
@@ -308,25 +309,25 @@ public class SellerOrderService : ISellerOrderService
         var sellerId = approvedSeller.SellerId;
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
-        var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, cancellationToken);
-        if (sellerOrder == null || sellerOrder.SellerId != sellerId)
-        {
-            throw new NotFoundException("SellerOrder", sellerOrderId);
-        }
-
-        if (SellerOrderStatuses.NonCancellable.Contains(sellerOrder.Status))
-        {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể hủy đơn con ở trạng thái '{sellerOrder.Status}'.",
-                409);
-        }
-
         var now = DateTime.UtcNow;
         var reason = request.Reason.Trim();
 
         await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
+            var sellerOrder = await _orderRepository.GetSellerOrderWithOrderAsync(sellerOrderId, ct);
+            if (sellerOrder == null || sellerOrder.SellerId != sellerId)
+            {
+                throw new NotFoundException("SellerOrder", sellerOrderId);
+            }
+
+            if (SellerOrderStatuses.NonCancellable.Contains(sellerOrder.Status))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể hủy đơn con ở trạng thái '{sellerOrder.Status}'.",
+                    409);
+            }
+
             var linkedIssues = await _issueRepository.GetBySellerOrderIdsAsync([sellerOrder.SellerOrderId], ct);
             if (linkedIssues.Any(i => i.Status == IssueStatuses.Dispatched))
             {
@@ -336,9 +337,11 @@ public class SellerOrderService : ISellerOrderService
                     409);
             }
 
+            var cancelledIssueCodes = new List<string>();
             foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
             {
                 linkedIssue.Status = IssueStatuses.Cancelled;
+                cancelledIssueCodes.Add(linkedIssue.IssueCode);
                 var cancelNote = $"Tự động hủy do Seller hủy đơn con #{sellerOrder.SellerOrderId}: {reason}";
                 var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
                     ? cancelNote
@@ -380,6 +383,7 @@ public class SellerOrderService : ISellerOrderService
                 now,
                 ct);
 
+            decimal createdRefundAmount = 0m;
             var paidPayment = sellerOrder.Order.Payments.FirstOrDefault(p =>
                 p.PaymentMethod != PaymentMethods.COD &&
                 (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
@@ -388,7 +392,18 @@ public class SellerOrderService : ISellerOrderService
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
-                var refundAmount = Math.Min(sellerOrder.Subtotal, lockedPayment.Amount - existingRefunds);
+                var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+                var totalShopDiscounts = sellerOrder.Order.SellerOrders.Sum(s => s.ShopDiscountAmount);
+                var platformDiscount = Math.Max(0m, sellerOrder.Order.DiscountAmount - totalShopDiscounts);
+                var orderNetGoods = Math.Max(0m, sellerOrder.Order.Subtotal - totalShopDiscounts);
+                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
+                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
+                    : 1m;
+                var soNet = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
+                var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
+                var allCancelledNow = sellerOrder.Order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var targetRefund = prorated + (allCancelledNow ? sellerOrder.Order.ShippingFee : 0m);
+                var refundAmount = Math.Min(targetRefund, remainingRefundable);
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund
@@ -400,6 +415,7 @@ public class SellerOrderService : ISellerOrderService
                         RefundStatus = RefundStatuses.Pending,
                         CreatedAt = now
                     }, ct);
+                    createdRefundAmount = refundAmount;
                 }
             }
 
@@ -437,6 +453,28 @@ public class SellerOrderService : ISellerOrderService
                     $"/orders/{sellerOrder.OrderId}",
                     sendCustomerEmailIfImportant: true,
                     ct);
+
+                if (cancelledIssueCodes.Count > 0)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                        NotificationTypes.WarehouseIssueCancelled,
+                        $"Phiếu xuất bị hủy do Seller hủy kiện #{sellerOrder.SellerOrderId}",
+                        $"Các phiếu xuất {string.Join(", ", cancelledIssueCodes)} (đơn {sellerOrder.Order.OrderCode}) đã tự động hủy. Vui lòng dừng soạn hàng.",
+                        "/warehouse/issues",
+                        ct);
+                }
+
+                if (createdRefundAmount > 0m)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.Admin],
+                        NotificationTypes.AdminRefundPending,
+                        $"Yêu cầu hoàn tiền mới cho đơn {sellerOrder.Order.OrderCode}",
+                        $"Người bán đã hủy kiện #{sellerOrder.SellerOrderId} (đã thanh toán). Số tiền chờ duyệt hoàn: {createdRefundAmount:N0}₫.",
+                        "/admin/refunds",
+                        ct);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);

@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, RotateCcw, ShoppingBag } from "lucide-react";
@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -50,14 +51,24 @@ export const SellerOrdersPage: React.FC = () => {
   const navigate = useNavigate();
   const { filters, setFilter, resetFilters } = useUrlFilters({ defaults: DEFAULT_FILTERS });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const ordersQuery = useQuery({
-    queryKey: ["seller", "orders", { search: filters.q.trim() }],
+    queryKey: ["seller", "orders", { status: filters.status, search: filters.q.trim(), page, pageSize }],
     queryFn: () =>
       operationsApiService.getSellerOrders({
+        status: filters.status !== "ALL" ? filters.status : undefined,
         search: filters.q.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
+  });
+
+  const statusCountsQuery = useQuery({
+    queryKey: ["seller", "orders", "status-counts"],
+    queryFn: () => operationsApiService.getSellerOrderStatusCounts(),
+    staleTime: 15_000,
   });
 
   const myOrders = useMemo(
@@ -66,8 +77,20 @@ export const SellerOrdersPage: React.FC = () => {
   );
 
   const countByTab = useMemo(() => {
+    const c = statusCountsQuery.data;
+    if (c) {
+      return {
+        ALL: c.total,
+        Pending: c.pending,
+        Preparing: c.preparing,
+        Shipping: c.shipping,
+        Delivered: c.delivered,
+        Cancelled: c.cancelled,
+        Returns: c.returns,
+      } as Record<string, number>;
+    }
     const counts: Record<string, number> = {
-      ALL: myOrders.length,
+      ALL: ordersQuery.data?.totalItems ?? myOrders.length,
       Pending: 0,
       Preparing: 0,
       Shipping: 0,
@@ -80,22 +103,15 @@ export const SellerOrdersPage: React.FC = () => {
       counts[group] = (counts[group] ?? 0) + 1;
     }
     return counts;
-  }, [myOrders]);
+  }, [statusCountsQuery.data, ordersQuery.data?.totalItems, myOrders]);
 
-  const filtered = useMemo(() => {
-    return myOrders.filter((o) => {
-      if (filters.status !== "ALL" && classifySellerOrderTab(o.status) !== filters.status) {
-        return false;
-      }
-      return true;
-    });
-  }, [myOrders, filters.status]);
+  const filtered = myOrders;
 
   return (
     <section>
       <PageHeader
         title="Đơn hàng của shop"
-        subtitle="Danh sách đơn con tách theo người bán trực tiếp từ MySQL, đồng bộ tự động với quy trình xuất kho sàn."
+        subtitle="Danh sách đơn hàng của gian hàng, đồng bộ tự động với quy trình xuất kho và giao vận."
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc đơn con theo trạng thái">
@@ -108,7 +124,10 @@ export const SellerOrdersPage: React.FC = () => {
               role="tab"
               aria-selected={isActive}
               className={`ew-tab-btn ${isActive ? "ew-tab-btn--active" : ""}`}
-              onClick={() => setFilter("status", tab.value)}
+              onClick={() => {
+                setPage(1);
+                setFilter("status", tab.value);
+              }}
             >
               <span>{tab.label}</span>
               <span className="ew-tab-count ks-tabular">{countByTab[tab.value] ?? 0}</span>
@@ -121,13 +140,24 @@ export const SellerOrdersPage: React.FC = () => {
         <div className="ew-toolbar__search">
           <SearchInput
             value={filters.q}
-            onChange={(val) => setFilter("q", val)}
+            onChange={(val) => {
+              setPage(1);
+              setFilter("q", val);
+            }}
             placeholder="Tìm theo mã đơn tổng (ORD-...) hoặc tên khách hàng..."
             ariaLabel="Tìm kiếm đơn hàng của shop"
           />
         </div>
         {(filters.status !== "ALL" || filters.q !== "") && (
-          <Button variant="secondary" size="sm" leftIcon={<RotateCcw size={14} />} onClick={resetFilters}>
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<RotateCcw size={14} />}
+            onClick={() => {
+              setPage(1);
+              resetFilters();
+            }}
+          >
             Đặt lại bộ lọc
           </Button>
         )}
@@ -225,6 +255,21 @@ export const SellerOrdersPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {ordersQuery.data && ordersQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={ordersQuery.data.page}
+                pageSize={ordersQuery.data.pageSize}
+                totalItems={ordersQuery.data.totalItems}
+                totalPages={ordersQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -1,5 +1,6 @@
 using ECommerceWarehouse.Application.DTOs.Common;
 using ECommerceWarehouse.Application.DTOs.Order;
+using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
 using FluentValidation;
 
@@ -36,24 +37,45 @@ public class CancelOrderRequestValidator : AbstractValidator<CancelOrderRequestD
 
 public class OrderQueryValidator : AbstractValidator<OrderQueryDto>
 {
+    private static readonly IReadOnlySet<string> AllowedOrderTabFilters = new HashSet<string>(StringComparer.Ordinal)
+    {
+        OrderTabClassifier.TabPendingPayment,
+        OrderTabClassifier.TabPending,
+        OrderTabClassifier.TabPreparing,
+        OrderTabClassifier.TabShipping,
+        OrderTabClassifier.TabDelivered,
+        OrderTabClassifier.TabCancelled,
+        OrderTabClassifier.TabReturns
+    };
+
     public OrderQueryValidator()
     {
         RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
         RuleFor(x => x.PageSize).InclusiveBetween(1, PaginationQuery.MaxPageSize);
         RuleFor(x => x.Status)
-            .Must(s => string.IsNullOrWhiteSpace(s) || OrderStatuses.All.Contains(s))
+            .Must(s => string.IsNullOrWhiteSpace(s) || OrderStatuses.All.Contains(s.Trim()) || AllowedOrderTabFilters.Contains(s.Trim()))
             .WithMessage("Trạng thái đơn hàng không hợp lệ.");
     }
 }
 
 public class SellerOrderQueryValidator : AbstractValidator<SellerOrderQueryDto>
 {
+    private static readonly IReadOnlySet<string> AllowedSellerTabFilters = new HashSet<string>(StringComparer.Ordinal)
+    {
+        OrderTabClassifier.TabPending,
+        OrderTabClassifier.TabPreparing,
+        OrderTabClassifier.TabShipping,
+        OrderTabClassifier.TabDelivered,
+        OrderTabClassifier.TabCancelled,
+        OrderTabClassifier.TabReturns
+    };
+
     public SellerOrderQueryValidator()
     {
         RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
         RuleFor(x => x.PageSize).InclusiveBetween(1, PaginationQuery.MaxPageSize);
         RuleFor(x => x.Status)
-            .Must(s => string.IsNullOrWhiteSpace(s) || SellerOrderStatuses.All.Contains(s))
+            .Must(s => string.IsNullOrWhiteSpace(s) || SellerOrderStatuses.All.Contains(s.Trim()) || AllowedSellerTabFilters.Contains(s.Trim()))
             .WithMessage("Trạng thái đơn con không hợp lệ.");
     }
 }

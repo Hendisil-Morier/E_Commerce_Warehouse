@@ -28,8 +28,11 @@ export const DirectChatPage: React.FC<DirectChatPageProps> = ({ mode }) => {
 
   const [activeConvId, setActiveConvId] = useState<number | null>(initialConvId);
   const [draft, setDraft] = useState("");
-  const [hubStatus, setHubStatus] = useState<"connecting" | "connected" | "offline">("connecting");
+  const [hubStatus, setHubStatus] = useState<"connecting" | "connected" | "offline">("offline");
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const connectionRef = useRef<ReturnType<typeof chatService.createHubConnection> | null>(null);
+  const joinedConvIdRef = useRef<number | null>(null);
+  const effectiveConvIdRef = useRef<number | null>(null);
 
   // Tự mở/tạo hội thoại nếu có ?shopId=... từ trang SP/Shop
   const startConvMutation = useMutation({
@@ -63,29 +66,44 @@ export const DirectChatPage: React.FC<DirectChatPageProps> = ({ mode }) => {
     queryKey: ["chat", "messages", effectiveConvId],
     queryFn: () => chatService.getMessages(effectiveConvId!),
     enabled: effectiveConvId !== null,
+    refetchInterval: hubStatus === "offline" ? 5_000 : false,
   });
 
   const liveMessages = messagesQuery.data ?? [];
 
-  // Kết nối SignalR real-time cho hội thoại đang chọn
   useEffect(() => {
-    if (!effectiveConvId) return;
+    effectiveConvIdRef.current = effectiveConvId;
+  }, [effectiveConvId]);
+
+  // Duy trì 1 kết nối SignalR duy nhất trong vòng đời trang chat; chuyển hội thoại chỉ gọi Leave/Join
+  useEffect(() => {
     let disposed = false;
     const connection = chatService.createHubConnection();
+    connectionRef.current = connection;
 
     connection.on("ReceiveMessage", (msg: ChatMessageApiDto) => {
-      if (msg.conversationId !== effectiveConvId) return;
-      queryClient.setQueryData<ChatMessageApiDto[]>(
-        ["chat", "messages", effectiveConvId],
-        (prev = []) => (prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg])
-      );
+      const currentId = effectiveConvIdRef.current;
+      if (currentId !== null && msg.conversationId === currentId) {
+        queryClient.setQueryData<ChatMessageApiDto[]>(
+          ["chat", "messages", currentId],
+          (prev = []) => (prev.some((m) => m.messageId === msg.messageId) ? prev : [...prev, msg])
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: ["chat", "conversations", mode] });
+    });
+
+    connection.onreconnecting(() => {
+      if (!disposed) setHubStatus("connecting");
     });
 
     connection.onreconnected(() => {
       if (!disposed) {
         setHubStatus("connected");
-        void connection.invoke("JoinConversation", effectiveConvId).catch(() => {});
+        const targetId = effectiveConvIdRef.current;
+        if (targetId !== null) {
+          joinedConvIdRef.current = targetId;
+          void connection.invoke("JoinConversation", targetId).catch(() => {});
+        }
       }
     });
 
@@ -98,7 +116,11 @@ export const DirectChatPage: React.FC<DirectChatPageProps> = ({ mode }) => {
       .then(() => {
         if (disposed) return;
         setHubStatus("connected");
-        return connection.invoke("JoinConversation", effectiveConvId);
+        const targetId = effectiveConvIdRef.current;
+        if (targetId !== null) {
+          joinedConvIdRef.current = targetId;
+          return connection.invoke("JoinConversation", targetId);
+        }
       })
       .catch(() => {
         if (!disposed) setHubStatus("offline");
@@ -106,10 +128,32 @@ export const DirectChatPage: React.FC<DirectChatPageProps> = ({ mode }) => {
 
     return () => {
       disposed = true;
-      void connection.invoke("LeaveConversation", effectiveConvId).catch(() => {});
+      const joinedId = joinedConvIdRef.current;
+      joinedConvIdRef.current = null;
+      connectionRef.current = null;
+      if (joinedId !== null) {
+        void connection.invoke("LeaveConversation", joinedId).catch(() => {});
+      }
       void connection.stop();
     };
-  }, [effectiveConvId, mode, queryClient]);
+  }, [mode, queryClient]);
+
+  // Khi người dùng đổi hội thoại trên kết nối đã mở -> Leave phòng cũ, Join phòng mới
+  useEffect(() => {
+    const connection = connectionRef.current;
+    if (!connection || hubStatus !== "connected") return;
+
+    const prevId = joinedConvIdRef.current;
+    if (prevId === effectiveConvId) return;
+
+    if (prevId !== null) {
+      void connection.invoke("LeaveConversation", prevId).catch(() => {});
+    }
+    joinedConvIdRef.current = effectiveConvId;
+    if (effectiveConvId !== null) {
+      void connection.invoke("JoinConversation", effectiveConvId).catch(() => {});
+    }
+  }, [effectiveConvId, hubStatus]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });

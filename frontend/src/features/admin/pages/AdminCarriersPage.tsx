@@ -370,6 +370,10 @@ export const AdminCarriersPage: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (Number(rateDaysMax) < Number(rateDaysMin)) {
+              toast.error("Số ngày giao tối đa phải lớn hơn hoặc bằng số ngày tối thiểu.");
+              return;
+            }
             updateRateMutation.mutate();
           }}
           style={{ display: "flex", flexDirection: "column", gap: "12px" }}
@@ -401,6 +405,14 @@ export const AdminCarriersPage: React.FC = () => {
               <Input type="number" min={1} required value={rateDaysMax} onChange={(e) => setRateDaysMax(e.target.value)} />
             </FormField>
           </div>
+          <label className="ew-checkbox-row">
+            <input
+              type="checkbox"
+              checked={rateActive}
+              onChange={(e) => setRateActive(e.target.checked)}
+            />
+            <span>Kích hoạt áp dụng biểu phí cho tuyến vận chuyển này</span>
+          </label>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "6px" }}>
             <Button type="button" variant="secondary" onClick={() => setEditingRate(null)}>
               Hủy

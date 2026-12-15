@@ -68,10 +68,16 @@ axiosClient.interceptors.response.use(
     const originalRequest = error.config as RetryableRequestConfig | undefined;
     const status = error.response?.status;
     const requestUrl = originalRequest?.url ?? "";
+    const lowerUrl = requestUrl.toLowerCase();
     const isAuthEndpoint =
-      requestUrl.includes("/api/v1/Auth/login") ||
-      requestUrl.includes("/api/v1/Auth/register") ||
-      requestUrl.includes("/api/v1/Auth/refresh");
+      lowerUrl.includes("/api/v1/auth/login") ||
+      lowerUrl.includes("/api/v1/auth/register") ||
+      lowerUrl.includes("/api/v1/auth/refresh") ||
+      lowerUrl.includes("/api/v1/auth/google") ||
+      lowerUrl.includes("/api/v1/auth/forgot-password") ||
+      lowerUrl.includes("/api/v1/auth/verify-otp") ||
+      lowerUrl.includes("/api/v1/auth/reset-password") ||
+      lowerUrl.includes("/api/v1/auth/send-otp");
 
     // Không tự động ép chuyển sang /forbidden khi API phụ trả 403;
     // để ProtectedRoute bảo vệ cấp route và từng màn hình/thao tác hiển thị thông báo lỗi phù hợp.

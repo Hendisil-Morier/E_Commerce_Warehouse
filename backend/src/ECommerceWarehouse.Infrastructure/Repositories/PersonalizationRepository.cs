@@ -357,35 +357,64 @@ public sealed class PersonalizationRepository : IPersonalizationRepository
 
         var cutoff = DateTime.UtcNow.AddDays(-Math.Clamp(lookbackDays, 7, 365));
 
-        // DISTINCT (OrderId, ProductId) để không bao giờ bị tính trùng khi 1 đơn mua nhiều biến thể của cùng 1 sản phẩm
-        var validOrderProducts = await _context.OrderItems
+        var baseQuery = _context.OrderItems
             .AsNoTracking()
             .Where(oi =>
                 oi.SellerOrder.Order.CreatedAt >= cutoff &&
                 oi.SellerOrder.Order.OrderStatus != "Cancelled" &&
                 oi.SellerOrder.Order.OrderStatus != "Expired" &&
                 oi.SellerOrder.Status != "Cancelled" &&
-                oi.SellerOrder.Status != "Returned")
-            .Select(oi => new { oi.SellerOrder.OrderId, oi.Variant.ProductId })
+                oi.SellerOrder.Status != "Returned");
+
+        // Lọc trước danh sách OrderId có chứa ít nhất 1 anchor product ngay trên SQL để tránh tải toàn bộ 180 ngày OrderItems vào RAM
+        var anchorOrderIds = await baseQuery
+            .Where(oi => anchors.Contains(oi.Variant.ProductId))
+            .Select(oi => oi.SellerOrder.OrderId)
             .Distinct()
             .ToListAsync(cancellationToken);
 
-        if (validOrderProducts.Count == 0)
+        if (anchorOrderIds.Count == 0)
         {
             return new MultiAnchorCoOccurrenceResult(0, new Dictionary<long, AssociationPairStats>());
         }
 
-        var ordersByProduct = new Dictionary<long, HashSet<long>>();
-        var productsByOrder = new Dictionary<long, List<long>>();
+        var totalOrders = await baseQuery
+            .Select(oi => oi.SellerOrder.OrderId)
+            .Distinct()
+            .CountAsync(cancellationToken);
 
-        foreach (var row in validOrderProducts)
+        // DISTINCT (OrderId, ProductId) chỉ trong các đơn có chứa anchor product
+        var anchorOrderProducts = await baseQuery
+            .Where(oi => anchorOrderIds.Contains(oi.SellerOrder.OrderId))
+            .Select(oi => new { oi.SellerOrder.OrderId, oi.Variant.ProductId })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        if (anchorOrderProducts.Count == 0)
         {
-            if (!ordersByProduct.TryGetValue(row.ProductId, out var orderSet))
+            return new MultiAnchorCoOccurrenceResult(totalOrders, new Dictionary<long, AssociationPairStats>());
+        }
+
+        var ordersByAnchor = new Dictionary<long, HashSet<long>>();
+        var productsByOrder = new Dictionary<long, List<long>>();
+        var anchorSet = anchors.ToHashSet();
+        var candidateIdSet = new HashSet<long>();
+
+        foreach (var row in anchorOrderProducts)
+        {
+            if (anchorSet.Contains(row.ProductId))
             {
-                orderSet = new HashSet<long>();
-                ordersByProduct[row.ProductId] = orderSet;
+                if (!ordersByAnchor.TryGetValue(row.ProductId, out var orderSet))
+                {
+                    orderSet = new HashSet<long>();
+                    ordersByAnchor[row.ProductId] = orderSet;
+                }
+                orderSet.Add(row.OrderId);
             }
-            orderSet.Add(row.OrderId);
+            else
+            {
+                candidateIdSet.Add(row.ProductId);
+            }
 
             if (!productsByOrder.TryGetValue(row.OrderId, out var prodList))
             {
@@ -395,13 +424,19 @@ public sealed class PersonalizationRepository : IPersonalizationRepository
             prodList.Add(row.ProductId);
         }
 
-        var totalOrders = productsByOrder.Count;
-        var anchorSet = anchors.ToHashSet();
+        var candidateOrderCounts = candidateIdSet.Count > 0
+            ? await baseQuery
+                .Where(oi => candidateIdSet.Contains(oi.Variant.ProductId))
+                .GroupBy(oi => oi.Variant.ProductId)
+                .Select(g => new { ProductId = g.Key, OrderCount = g.Select(x => x.SellerOrder.OrderId).Distinct().Count() })
+                .ToDictionaryAsync(x => x.ProductId, x => x.OrderCount, cancellationToken)
+            : new Dictionary<long, int>();
+
         var bestPairByCandidate = new Dictionary<long, AssociationPairStats>();
 
         foreach (var anchorId in anchors)
         {
-            if (!ordersByProduct.TryGetValue(anchorId, out var anchorOrders) || anchorOrders.Count == 0)
+            if (!ordersByAnchor.TryGetValue(anchorId, out var anchorOrders) || anchorOrders.Count == 0)
             {
                 continue;
             }
@@ -419,8 +454,8 @@ public sealed class PersonalizationRepository : IPersonalizationRepository
             var anchorOrderCount = anchorOrders.Count;
             foreach (var (candidateId, coCount) in coCounts)
             {
-                var candOrderCount = ordersByProduct.TryGetValue(candidateId, out var candOrders)
-                    ? Math.Max(coCount, candOrders.Count)
+                var candOrderCount = candidateOrderCounts.TryGetValue(candidateId, out var count)
+                    ? Math.Max(coCount, count)
                     : coCount;
 
                 var support = totalOrders > 0 ? (double)coCount / totalOrders : 0.0;

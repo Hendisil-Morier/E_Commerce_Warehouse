@@ -152,7 +152,11 @@ export const AdminProductAiModerationCard: React.FC<
             </div>
             <div style={{ fontSize: "0.8rem", fontWeight: 600 }}>
               Điểm rủi ro: {result.riskScore}/100 ·{" "}
-              {result.source === "RuleOnly" ? "Rule 0-token" : "Rule + Gemini AI"}
+              {result.source === "RuleOnly"
+                ? "Rule 0-token"
+                : result.source === "RuleFallback"
+                ? "Rule Fallback (AI tạm gián đoạn)"
+                : "Rule + Gemini AI"}
               {result.fromCache ? " (Cache)" : ""}
             </div>
           </div>

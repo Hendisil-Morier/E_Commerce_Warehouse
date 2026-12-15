@@ -226,7 +226,8 @@ public class DocumentConcurrencyTests
         public Task<bool> WarehouseExistsAsync(long warehouseId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<HashSet<long>> GetValidLocationIdsInWarehouseAsync(long warehouseId, IReadOnlyCollection<long> locationIds, CancellationToken cancellationToken = default) => Task.FromResult(locationIds.ToHashSet());
         public Task<HashSet<long>> GetValidVariantIdsAsync(IReadOnlyCollection<long> variantIds, CancellationToken cancellationToken = default) => Task.FromResult(variantIds.ToHashSet());
-        public Task<Dictionary<(long LocationId, long VariantId), int>> GetSystemQuantitiesAsync(long warehouseId, IReadOnlyCollection<(long LocationId, long VariantId)> pairs, CancellationToken cancellationToken = default) => Task.FromResult(new Dictionary<(long, long), int>());
+        public Task<Dictionary<(long LocationId, long VariantId), int>> GetSystemQuantitiesAsync(long warehouseId, IReadOnlyCollection<(long LocationId, long VariantId)> pairs, CancellationToken cancellationToken = default)
+            => Task.FromResult(entity.Details.ToDictionary(d => (d.LocationId, d.VariantId), d => d.SystemQuantity));
         public Task AddAsync(StockCount stockCount, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 

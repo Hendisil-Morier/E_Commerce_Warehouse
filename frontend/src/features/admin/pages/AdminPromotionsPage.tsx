@@ -243,6 +243,7 @@ export const AdminPromotionsPage: React.FC = () => {
                         size="sm"
                         variant={v.isActive ? "danger" : "primary"}
                         leftIcon={<Power size={14} />}
+                        disabled={toggleVoucherMutation.isPending}
                         onClick={() => toggleVoucherMutation.mutate({ id: v.voucherId, isActive: !v.isActive })}
                       >
                         {v.isActive ? "Tắt" : "Bật"}
@@ -292,6 +293,7 @@ export const AdminPromotionsPage: React.FC = () => {
                   size="sm"
                   variant={fs.isActive ? "danger" : "primary"}
                   leftIcon={<Power size={14} />}
+                  disabled={toggleFlashSaleMutation.isPending}
                   onClick={() => toggleFlashSaleMutation.mutate({ id: fs.flashSaleId, isActive: !fs.isActive })}
                 >
                   {fs.isActive ? "Tạm tắt" : "Kích hoạt"}
@@ -341,6 +343,14 @@ export const AdminPromotionsPage: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (vType === "Percentage" && Number(vValue) > 100) {
+              toast.error("Phần trăm giảm giá không được vượt quá 100%.");
+              return;
+            }
+            if (vStart && vEnd && new Date(vEnd) <= new Date(vStart)) {
+              toast.error("Thời điểm kết thúc phải sau thời điểm bắt đầu.");
+              return;
+            }
             createVoucherMutation.mutate();
           }}
           style={{ display: "flex", flexDirection: "column", gap: "12px" }}
@@ -412,6 +422,17 @@ export const AdminPromotionsPage: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (fsStart && fsEnd && new Date(fsEnd) <= new Date(fsStart)) {
+              toast.error("Giờ kết thúc Flash Sale phải sau giờ bắt đầu.");
+              return;
+            }
+            const invalidQuota = fsItems.some(
+              (item) => Number(item.maxPerCustomer) > Number(item.quantityLimit)
+            );
+            if (invalidQuota) {
+              toast.error("Giới hạn mỗi khách không được vượt quá tổng số lượng Flash Sale.");
+              return;
+            }
             createFlashSaleMutation.mutate();
           }}
           style={{ display: "flex", flexDirection: "column", gap: "12px" }}

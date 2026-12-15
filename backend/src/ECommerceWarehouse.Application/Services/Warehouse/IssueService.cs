@@ -307,31 +307,60 @@ public class IssueService : IIssueService
 
             foreach (var detail in issue.Details)
             {
-                if (detail.ReservationId.HasValue &&
-                    (detail.Reservation == null || detail.Reservation.Status != ReservationStatuses.Active))
+                if (detail.ReservationId.HasValue)
                 {
-                    throw new BusinessException(
-                        ErrorCodes.BusinessRuleViolation,
-                        $"Giữ chỗ tồn kho #{detail.ReservationId.Value} không còn ở trạng thái Active (hiện tại: '{detail.Reservation?.Status ?? "null"}'), không thể xuất kho.",
-                        409);
+                    if (detail.Reservation == null || detail.Reservation.Status != ReservationStatuses.Active)
+                    {
+                        throw new BusinessException(
+                            ErrorCodes.BusinessRuleViolation,
+                            $"Giữ chỗ tồn kho #{detail.ReservationId.Value} không còn ở trạng thái Active (hiện tại: '{detail.Reservation?.Status ?? "null"}'), không thể xuất kho.",
+                            409);
+                    }
+
+                    if (detail.Reservation.LocationId != detail.LocationId ||
+                        detail.Reservation.VariantId != detail.VariantId ||
+                        detail.Reservation.Quantity != detail.Quantity)
+                    {
+                        throw new BusinessException(
+                            ErrorCodes.BusinessRuleViolation,
+                            $"Chi tiết phiếu xuất #{detail.IssueDetailId} không khớp với giữ chỗ tồn kho #{detail.ReservationId.Value}.",
+                            409);
+                    }
                 }
             }
 
             foreach (var detail in issue.Details)
             {
-                await _inventoryLedgerService.DispatchReservedStockAsync(
-                    detail.LocationId,
-                    detail.VariantId,
-                    detail.Quantity,
-                    issue.IssueId,
-                    userId,
-                    $"Xuất kho theo phiếu {issue.IssueCode}",
-                    ct);
-
-                if (detail.Reservation != null && detail.Reservation.Status == ReservationStatuses.Active)
+                if (detail.ReservationId.HasValue)
                 {
-                    detail.Reservation.Status = ReservationStatuses.Consumed;
-                    detail.Reservation.ResolvedAt = now;
+                    await _inventoryLedgerService.DispatchReservedStockAsync(
+                        detail.LocationId,
+                        detail.VariantId,
+                        detail.Quantity,
+                        issue.IssueId,
+                        userId,
+                        $"Xuất kho theo phiếu {issue.IssueCode}",
+                        ct);
+
+                    if (detail.Reservation != null && detail.Reservation.Status == ReservationStatuses.Active)
+                    {
+                        detail.Reservation.Status = ReservationStatuses.Consumed;
+                        detail.Reservation.ResolvedAt = now;
+                    }
+                }
+                else
+                {
+                    await _inventoryLedgerService.AdjustOnHandAsync(
+                        issue.WarehouseId,
+                        detail.LocationId,
+                        detail.VariantId,
+                        -detail.Quantity,
+                        StockMovementTypes.Issue,
+                        StockReferenceTypes.Issue,
+                        issue.IssueId,
+                        userId,
+                        $"Xuất kho không giữ chỗ theo phiếu {issue.IssueCode}",
+                        ct);
                 }
             }
 
@@ -412,9 +441,9 @@ public class IssueService : IIssueService
     {
         var userId = RequireCurrentUserId();
         var reason = request.Reason?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(reason))
+        if (string.IsNullOrEmpty(reason) || reason.Length > 300)
         {
-            throw new BusinessException(ErrorCodes.ValidationError, "Lý do hủy phiếu xuất không được để trống.", 400);
+            throw new BusinessException(ErrorCodes.ValidationError, "Lý do hủy phiếu xuất phải từ 1 đến 300 ký tự.", 400);
         }
 
         var now = DateTime.UtcNow;

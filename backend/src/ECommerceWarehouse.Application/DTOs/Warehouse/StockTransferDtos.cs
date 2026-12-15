@@ -83,9 +83,17 @@ public class CreateStockTransferRequestValidator : AbstractValidator<CreateStock
     public CreateStockTransferRequestValidator()
     {
         RuleFor(x => x.SourceWarehouseId).GreaterThan(0);
-        RuleFor(x => x.DestinationWarehouseId).GreaterThan(0);
+        RuleFor(x => x.DestinationWarehouseId)
+            .GreaterThan(0)
+            .NotEqual(x => x.SourceWarehouseId)
+            .WithMessage("Kho đích phải khác kho nguồn (nếu chuyển kệ trong cùng kho, hãy dùng chức năng Putaway).");
         RuleFor(x => x.Note).MaximumLength(500);
-        RuleFor(x => x.Items).NotEmpty().WithMessage("Phiếu điều chuyển phải có ít nhất 1 dòng.");
+        RuleFor(x => x.Items)
+            .NotEmpty().WithMessage("Phiếu điều chuyển phải có ít nhất 1 dòng.")
+            .Must(items => items == null || items.Select(i => (i.SourceLocationId, i.VariantId)).Distinct().Count() == items.Count)
+            .WithMessage("Phiếu điều chuyển không được trùng lặp cặp (Vị trí nguồn, Biến thể).")
+            .Must(items => items == null || items.Select(i => (i.DestinationLocationId, i.VariantId)).Distinct().Count() == items.Count)
+            .WithMessage("Phiếu điều chuyển không được trùng lặp cặp (Vị trí đích, Biến thể).");
         RuleForEach(x => x.Items).ChildRules(item =>
         {
             item.RuleFor(i => i.VariantId).GreaterThan(0);
@@ -107,7 +115,7 @@ public class ReceiveStockTransferRequestValidator : AbstractValidator<ReceiveSto
         RuleForEach(x => x.Items).ChildRules(item =>
         {
             item.RuleFor(i => i.TransferDetailId).GreaterThan(0);
-            item.RuleFor(i => i.ReceivedQuantity).GreaterThan(0);
+            item.RuleFor(i => i.ReceivedQuantity).GreaterThanOrEqualTo(0);
         });
     }
 }

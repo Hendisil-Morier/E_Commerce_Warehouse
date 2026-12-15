@@ -28,6 +28,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { ISSUE_TYPE_LABELS } from "@/types/operations";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 export const WarehouseIssueDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -35,6 +36,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
   const issueId = Number(id);
 
   const [confirmDispatch, setConfirmDispatch] = useState(false);
@@ -133,7 +135,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
     <section>
       <Link to={ROUTES.WAREHOUSE_ISSUES} className="ew-back-link">
         <ArrowLeft size={15} aria-hidden="true" />
-        <span>Quay lại Danh sách phiếu xuất (W6)</span>
+        <span>Quay lại Danh sách phiếu xuất</span>
       </Link>
 
       <PageHeader
@@ -144,7 +146,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
         badge={<StatusBadge status={issue.status} domain="issue" size="md" />}
         actions={
           <>
-            {canCancel && (
+            {isWarehouseManager && canCancel && (
               <Button
                 variant="danger"
                 leftIcon={<XCircle size={15} />}
@@ -154,7 +156,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
               </Button>
             )}
 
-            {issue.status === "Draft" && (
+            {isWarehouseManager && issue.status === "Draft" && (
               <Button
                 variant="primary"
                 leftIcon={isSelfCreated ? <Lock size={15} /> : <CheckCircle2 size={16} />}
@@ -173,7 +175,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
                 loading={startPickingMutation.isPending}
                 onClick={() => startPickingMutation.mutate()}
               >
-                Bắt đầu soạn hàng (W7-Pick)
+                Bắt đầu soạn hàng
               </Button>
             )}
 
@@ -184,7 +186,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
                   leftIcon={<Barcode size={16} />}
                   onClick={() => navigate(`/warehouse/issues/${issue.issueId}/pick`)}
                 >
-                  Mở màn Quét mã (W7-Pick)
+                  Mở màn Quét mã
                 </Button>
                 <Button
                   variant="primary"
@@ -193,12 +195,12 @@ export const WarehouseIssueDetailPage: React.FC = () => {
                   title={!allPicked ? "Chỉ đóng gói được khi tất cả các dòng đã lấy đủ số lượng" : undefined}
                   onClick={() => navigate(`/warehouse/issues/${issue.issueId}/pack`)}
                 >
-                  Đóng gói (W7-Pack)
+                  Đóng gói
                 </Button>
               </>
             )}
 
-            {issue.status === "Packed" && (
+            {isWarehouseManager && issue.status === "Packed" && (
               <Button
                 variant="primary"
                 leftIcon={<Truck size={16} />}
@@ -217,7 +219,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
             <ShieldAlert size={16} aria-hidden="true" />
             <span>Tách quyền duyệt phiếu xuất (SELF_APPROVAL_NOT_ALLOWED)</span>
           </div>
-          Người tạo phiếu xuất ({issue.createdByName ?? `User #${issue.createdBy}`}) không được tự duyệt phiếu của mình (<code>CK_Issues_Separation</code>). Cần Quản lý kho khác duyệt.
+          Người tạo phiếu xuất ({issue.createdByName ?? `User #${issue.createdBy}`}) không được tự duyệt phiếu của mình theo quy tắc tách quyền. Cần Quản lý kho khác duyệt.
         </div>
       )}
 
@@ -323,7 +325,7 @@ export const WarehouseIssueDetailPage: React.FC = () => {
         open={confirmDispatch}
         onClose={() => setConfirmDispatch(false)}
         title="Xác nhận Xuất kho (Dispatched)"
-        description={`Phiếu ${issue.issueCode} sẽ chuyển sang Dispatched. Lúc này hệ thống mới trừ tồn thực (OnHand), tiêu thụ giữ chỗ (Reserved) và ghi Thẻ kho (W4).`}
+        description={`Phiếu ${issue.issueCode} sẽ chuyển sang Dispatched. Lúc này hệ thống mới trừ tồn thực (OnHand), tiêu thụ giữ chỗ (Reserved) và ghi Thẻ kho.`}
         confirmText="Xác nhận Xuất kho"
         variant="primary"
         loading={dispatchMutation.isPending}

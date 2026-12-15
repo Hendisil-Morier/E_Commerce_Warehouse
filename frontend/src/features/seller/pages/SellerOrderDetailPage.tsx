@@ -103,7 +103,7 @@ export const SellerOrderDetailPage: React.FC = () => {
   }
 
   const canConfirm = order.status === "Pending";
-  const canCancel = !["Shipped", "Delivered", "Cancelled", "Returned"].includes(order.status);
+  const canCancel = !["Shipped", "Delivered", "Completed", "DeliveryFailed", "Cancelled", "Returned"].includes(order.status);
   const fullAddress = [
     order.shippingStreetAddress,
     order.shippingWard,
@@ -132,7 +132,7 @@ export const SellerOrderDetailPage: React.FC = () => {
     <section>
       <Link to={ROUTES.SELLER_ORDERS} className="ew-back-link">
         <ArrowLeft size={15} aria-hidden="true" />
-        <span>Quay lại Danh sách đơn hàng (S5)</span>
+        <span>Quay lại Danh sách đơn hàng</span>
       </Link>
 
       <PageHeader

@@ -14,6 +14,7 @@ import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
@@ -37,6 +38,8 @@ export const AdminRefundsPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   const [statusFilter, setStatusFilter] = useState<"ALL" | RefundStatus>("Pending");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [actionModal, setActionModal] = useState<{
     type: "APPROVE" | "REJECT" | "COMPLETE";
@@ -44,8 +47,13 @@ export const AdminRefundsPage: React.FC = () => {
   } | null>(null);
 
   const refundsQuery = useQuery({
-    queryKey: ["admin", "refunds"],
-    queryFn: () => operationsApiService.getAdminRefunds({ page: 1, pageSize: 100 }),
+    queryKey: ["admin", "refunds", { statusFilter, page, pageSize }],
+    queryFn: () =>
+      operationsApiService.getAdminRefunds({
+        status: statusFilter !== "ALL" ? statusFilter : undefined,
+        page,
+        pageSize,
+      }),
   });
 
   const approveMutation = useMutation({
@@ -108,8 +116,8 @@ export const AdminRefundsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Quản lý hoàn tiền (A6)"
-        subtitle="Đối soát số đã thanh toán, số đã hoàn và hạn mức còn được hoàn trực tiếp từ MySQL (chống REFUND_EXCEEDS_PAID). Xác nhận kép cho giao dịch ≥ 5.000.000₫."
+        title="Quản lý hoàn tiền"
+        subtitle="Đối soát số đã thanh toán, số đã hoàn và hạn mức còn được hoàn. Yêu cầu xác nhận kép cho giao dịch từ 5.000.000₫ trở lên."
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái hoàn tiền">
@@ -229,6 +237,21 @@ export const AdminRefundsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {refundsQuery.data && refundsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={refundsQuery.data.page}
+                pageSize={refundsQuery.data.pageSize}
+                totalItems={refundsQuery.data.totalItems}
+                totalPages={refundsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 

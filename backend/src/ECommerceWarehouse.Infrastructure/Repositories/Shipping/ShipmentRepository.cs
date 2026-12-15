@@ -115,11 +115,22 @@ public class ShipmentRepository : IShipmentRepository
     }
 
     public async Task<Shipment?> GetByIdWithOrderAsync(long shipmentId, CancellationToken cancellationToken = default)
-        => await _context.Shipments
+    {
+        if (_context.Database.CurrentTransaction != null)
+        {
+            var locked = await _context.Shipments
+                .FromSqlInterpolated($"SELECT * FROM Shipments WHERE ShipmentId = {shipmentId} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+            if (locked == null) return null;
+        }
+
+        return await _context.Shipments
             .Include(s => s.Carrier)
             .Include(s => s.TrackingEvents)
             .Include(s => s.SellerOrder)
                 .ThenInclude(so => so.Warehouse)
+            .Include(s => s.SellerOrder)
+                .ThenInclude(so => so.Seller)
             .Include(s => s.SellerOrder)
                 .ThenInclude(so => so.Items)
             .Include(s => s.SellerOrder)
@@ -129,6 +140,7 @@ public class ShipmentRepository : IShipmentRepository
                 .ThenInclude(so => so.Order)
                     .ThenInclude(o => o.Payments)
             .FirstOrDefaultAsync(s => s.ShipmentId == shipmentId, cancellationToken);
+    }
 
     public async Task<long?> GetReturnLocationIdAsync(long warehouseId, CancellationToken cancellationToken = default)
         => await _context.WarehouseLocations

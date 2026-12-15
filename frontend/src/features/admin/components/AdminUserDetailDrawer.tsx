@@ -1,4 +1,5 @@
 import React from "react";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAdminUserDetail } from "@/features/admin/hooks/useAdminUsers";
@@ -97,22 +98,15 @@ export const AdminUserDetailDrawer: React.FC<AdminUserDetailDrawerProps> = ({
             <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
               {/* Profile Card */}
               <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                <div
-                  style={{
-                    width: "4rem",
-                    height: "4rem",
-                    borderRadius: "50%",
-                    backgroundColor: "var(--color-primary-light, #E6F4F1)",
-                    color: "var(--color-primary, #0E7C66)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontWeight: 700,
-                    fontSize: "1.5rem",
-                  }}
-                >
-                  {user.fullName.charAt(0).toUpperCase()}
-                </div>
+                <UserAvatar
+                  src={user.avatarUrl}
+                  name={user.fullName}
+                  size={64}
+                  rounded="full"
+                  backgroundColor="var(--color-primary-light, #E6F4F1)"
+                  color="var(--color-primary, #0E7C66)"
+                  fontSize="1.5rem"
+                />
                 <div>
                   <h4 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 700 }}>{user.fullName}</h4>
                   <div style={{ fontSize: "0.875rem", color: "var(--color-muted)" }}>{user.email}</div>

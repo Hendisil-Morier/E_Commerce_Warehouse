@@ -158,13 +158,29 @@ public class WarehouseService : IWarehouseService
 
         var name = request.WarehouseName?.Trim() ?? string.Empty;
         var address = request.Address?.Trim() ?? string.Empty;
+        var province = request.Province?.Trim();
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(address))
         {
             throw new BusinessException(ErrorCodes.ValidationError, "Tên và địa chỉ kho không được để trống.", 400);
         }
 
+        if (name.Length > 150 || address.Length > 300 || (province != null && province.Length > 100))
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Tên kho (≤150), địa chỉ (≤300) hoặc tỉnh/thành (≤100) vượt quá độ dài cho phép.", 400);
+        }
+
         warehouse.WarehouseName = name;
         warehouse.Address = address;
+        if (!string.IsNullOrWhiteSpace(province))
+        {
+            var resolvedGeo = VietnamGeoHelper.ResolveProvince(province) ?? VietnamGeoHelper.ResolveProvince(address);
+            warehouse.Province = resolvedGeo?.CanonicalName ?? province;
+            if (resolvedGeo != null)
+            {
+                warehouse.Latitude = (decimal)resolvedGeo.Latitude;
+                warehouse.Longitude = (decimal)resolvedGeo.Longitude;
+            }
+        }
         warehouse.UpdatedAt = DateTime.UtcNow;
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -177,6 +193,9 @@ public class WarehouseService : IWarehouseService
             OwnerSellerId = warehouse.OwnerSellerId,
             OwnerSellerName = warehouse.OwnerSeller?.BusinessName,
             Address = warehouse.Address,
+            Province = warehouse.Province,
+            Latitude = warehouse.Latitude,
+            Longitude = warehouse.Longitude,
             IsActive = warehouse.IsActive,
             LocationCount = warehouse.Locations.Count,
             CreatedAt = warehouse.CreatedAt,

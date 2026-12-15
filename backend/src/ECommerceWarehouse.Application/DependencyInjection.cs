@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IWishlistService, WishlistService>();
+        services.AddScoped<INotificationRealtimeBuffer, NotificationRealtimeBuffer>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISettlementService, SettlementService>();
         services.AddScoped<IPromotionService, PromotionService>();

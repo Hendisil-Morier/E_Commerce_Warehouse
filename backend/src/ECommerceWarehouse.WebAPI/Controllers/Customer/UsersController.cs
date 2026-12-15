@@ -1,7 +1,11 @@
+using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.DTOs.Customer;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerceWarehouse.WebAPI.Controllers.Customer;
 
@@ -15,6 +19,11 @@ public class UsersController : ControllerBase
     public UsersController(IUserService userService)
     {
         _userService = userService;
+    }
+
+    public sealed class UploadAvatarFormRequest
+    {
+        public IFormFile? File { get; set; }
     }
 
     /// <summary>
@@ -47,9 +56,52 @@ public class UsersController : ControllerBase
     }
 
     /// <summary>
+    /// Tải lên ảnh đại diện mới cho tài khoản đang đăng nhập (áp dụng cho tất cả vai trò)
+    /// </summary>
+    [HttpPost("avatar")]
+    [EnableRateLimiting(RateLimitingExtensions.FileUploadPolicy)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 6 * 1024 * 1024)]
+    [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<UserProfileDto>> UploadAvatar(
+        [FromForm] UploadAvatarFormRequest form,
+        CancellationToken cancellationToken)
+    {
+        await using var stream = form.File?.OpenReadStream();
+        var input = new UploadImageInput
+        {
+            FileName = form.File?.FileName ?? string.Empty,
+            ContentType = form.File?.ContentType ?? string.Empty,
+            SizeBytes = form.File?.Length ?? 0,
+            Content = stream
+        };
+
+        var result = await _userService.UploadCurrentUserAvatarAsync(input, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Xóa ảnh đại diện hiện tại của tài khoản đang đăng nhập (quay về hiển thị chữ cái đầu)
+    /// </summary>
+    [HttpDelete("avatar")]
+    [ProducesResponseType(typeof(UserProfileDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<UserProfileDto>> RemoveAvatar(CancellationToken cancellationToken)
+    {
+        var result = await _userService.RemoveCurrentUserAvatarAsync(cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Đổi mật khẩu tài khoản
     /// </summary>
     [HttpPut("password")]
+    [EnableRateLimiting(RateLimitingExtensions.AuthSensitivePolicy)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

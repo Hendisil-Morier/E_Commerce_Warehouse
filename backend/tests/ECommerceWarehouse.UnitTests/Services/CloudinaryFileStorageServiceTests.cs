@@ -126,6 +126,54 @@ public sealed class CloudinaryFileStorageServiceTests
     }
 
     [Fact]
+    public async Task SaveAvatarImageAsync_UploadsToAvatarsFolder_AndReturnsSecureUrl()
+    {
+        string? capturedBody = null;
+
+        var options = new CloudinaryOptions
+        {
+            CloudName = "demo-cloud",
+            ApiKey = "test-api-key",
+            ApiSecret = "super-secret-key",
+            Folder = "ewarehouse"
+        };
+
+        var handler = new StubHttpMessageHandler(async (request, ct) =>
+        {
+            capturedBody = await request.Content!.ReadAsStringAsync(ct);
+
+            var payload = """
+                {
+                  "secure_url": "https://res.cloudinary.com/demo-cloud/image/upload/v1/ewarehouse/avatars/user.png",
+                  "bytes": 456
+                }
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var httpClient = new HttpClient(handler);
+        var service = new CloudinaryFileStorageService(
+            httpClient,
+            options,
+            NullLogger<CloudinaryFileStorageService>.Instance);
+
+        await using var stream = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        var result = await service.SaveAvatarImageAsync(stream, ".png");
+
+        Assert.EndsWith(".png", result.FileName);
+        Assert.Equal("https://res.cloudinary.com/demo-cloud/image/upload/v1/ewarehouse/avatars/user.png", result.Url);
+        Assert.Equal(456, result.SizeBytes);
+
+        var now = DateTime.UtcNow;
+        var expectedFolder = $"ewarehouse/avatars/{now:yyyy}/{now:MM}";
+        Assert.NotNull(capturedBody);
+        Assert.Contains(expectedFolder, capturedBody);
+    }
+
+    [Fact]
     public void CloudinaryOptions_IsConfigured_OnlyTrueWhenAllThreeCredentialsPresent()
     {
         var incomplete = new CloudinaryOptions { CloudName = "a", ApiKey = "b", ApiSecret = "" };

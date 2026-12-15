@@ -74,7 +74,7 @@ WHERE NOT EXISTS (
 --      DAMAGED (hàng hỏng chờ xử lý). Hàng hoàn chỉ được chuyển sang kệ bán sau khi kiểm tra đạt.
 -- ============================================================================
 INSERT INTO Warehouses (WarehouseName, WarehouseType, OwnerSellerId, Address, Latitude, Longitude)
-SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Hà Nội (cập nhật địa chỉ thực tế)', 21.028511, 105.804817
+SELECT 'Kho sàn Hà Nội', 'Platform', NULL, 'Khu Công Nghiệp Bắc Thăng Long, Đông Anh, Hà Nội', 21.028511, 105.804817
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM Warehouses WHERE WarehouseName = 'Kho sàn Hà Nội' AND WarehouseType = 'Platform');
 
@@ -954,7 +954,7 @@ FROM (
     SELECT 'Bàn kê đùi làm việc với laptop có đệm nệm êm ái chống nóng đùi' AS ProductName, 'S02-H2-LP-007-VAN-GO-OC-CHO' AS SKU, 'Vân Gỗ Óc Chó' AS VariantName, 299000 AS Price, 950 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Bộ vệ sinh laptop và tai nghe đa năng 7 trong 1 tiện dụng để bàn' AS ProductName, 'S02-H2-LP-008-HOP-TRANG-HONG' AS SKU, 'Hộp Trắng Hồng' AS VariantName, 65000 AS Price, 110 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Bộ vệ sinh laptop và tai nghe đa năng 7 trong 1 tiện dụng để bàn' AS ProductName, 'S02-H2-LP-008-HOP-TRANG-XANH' AS SKU, 'Hộp Trắng Xanh' AS VariantName, 75000 AS Price, 110 AS WeightGrams, 1 AS IsActive UNION ALL
-    SELECT 'Phủ phím silicon siêu mỏng chống nước chống bụi cho bàn phím laptop' AS ProductName, 'S02-H2-LP-009-TRONG-SUOT-PHO-V1' AS SKU, 'Trong Suốt Phổ Thông' AS VariantName, 45000 AS Price, 30 AS WeightGrams, 0 AS IsActive UNION ALL
+    SELECT 'Phủ phím silicon siêu mỏng chống nước chống bụi cho bàn phím laptop' AS ProductName, 'S02-H2-LP-009-TRONG-SUOT-PHO-V1' AS SKU, 'Trong Suốt Phổ Thông' AS VariantName, 45000 AS Price, 30 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Dây khóa số chống trộm laptop bằng thép bọc nhựa dài 1.8m an toàn' AS ProductName, 'S02-H2-LP-010-DAI-1-8M-KHOA-SO' AS SKU, 'Dài 1.8m Khóa Số' AS VariantName, 85000 AS Price, 140 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Túi đựng củ sạc chuột và phụ kiện công nghệ chống sốc 2 ngăn' AS ProductName, 'S02-H2-LP-011-XAM-BAC' AS SKU, 'Xám Bạc' AS VariantName, 89000 AS Price, 120 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Túi đựng củ sạc chuột và phụ kiện công nghệ chống sốc 2 ngăn' AS ProductName, 'S02-H2-LP-011-XANH-NAVY' AS SKU, 'Xanh Navy' AS VariantName, 102000 AS Price, 120 AS WeightGrams, 1 AS IsActive UNION ALL
@@ -1122,7 +1122,7 @@ FROM (
     SELECT 'Nước tẩy trang công nghệ Micellar không cồn dịu nhẹ cho mắt môi 400ml sâu' AS ProductName, 'S05-H1-SK-005-CHAI-LON-400ML-V1' AS SKU, 'Chai Lớn 400ml Tiết Kiệm' AS VariantName, 145000 AS Price, 450 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Kem dưỡng ẩm khóa ẩm phục hồi Ceramide và rau má hũ 50g mềm mại' AS ProductName, 'S05-H1-SK-006-HU-THUY-TINH-50G' AS SKU, 'Hũ Thủy Tinh 50g' AS VariantName, 240000 AS Price, 120 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Hộp 10 mặt nạ giấy dưỡng trắng sáng da chiết xuất ngọc trai biển sâu mát' AS ProductName, 'S05-H1-SK-007-HOP-10-MIENG-M-V1' AS SKU, 'Hộp 10 Miếng Mặt Nạ' AS VariantName, 95000 AS Price, 280 AS WeightGrams, 1 AS IsActive UNION ALL
-    SELECT 'Gel tẩy tế bào chết da mặt dịu nhẹ chiết xuất enzyme đu đủ và táo xanh sạch' AS ProductName, 'S05-H1-SK-008-TUYP-120ML' AS SKU, 'Tuýp 120ml' AS VariantName, 110000 AS Price, 140 AS WeightGrams, 0 AS IsActive UNION ALL
+    SELECT 'Gel tẩy tế bào chết da mặt dịu nhẹ chiết xuất enzyme đu đủ và táo xanh sạch' AS ProductName, 'S05-H1-SK-008-TUYP-120ML' AS SKU, 'Tuýp 120ml' AS VariantName, 110000 AS Price, 140 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Kem dưỡng mắt giảm quầng thâm và bọng mắt đầu lăn kim loại mát lạnh' AS ProductName, 'S05-H1-SK-009-TUYP-15ML-AU-LAN' AS SKU, 'Tuýp 15ml Đầu Lăn' AS VariantName, 185000 AS Price, 45 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Xịt khoáng cấp ẩm tức thì từ nguồn suối khoáng núi lửa Pháp 150ml' AS ProductName, 'S05-H1-SK-010-CHAI-XIT-150ML' AS SKU, 'Chai Xịt 150ml' AS VariantName, 95000 AS Price, 210 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Xịt khoáng cấp ẩm tức thì từ nguồn suối khoáng núi lửa Pháp 150ml' AS ProductName, 'S05-H1-SK-010-CHAI-XIT-300ML' AS SKU, 'Chai Xịt 300ml' AS VariantName, 109000 AS Price, 210 AS WeightGrams, 1 AS IsActive UNION ALL
@@ -1154,7 +1154,7 @@ FROM (
     SELECT 'Bút tạo khối và bắt sáng 2 đầu thon gọn khuôn mặt chữ V-line' AS ProductName, 'S05-H2-MK-012-TONE-NAU-TU-NH-V1' AS SKU, 'Tone Nâu Tự Nhiên' AS VariantName, 69000 AS Price, 30 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Kẹp bấm mi lò xo góc rộng tạo độ cong tròn tự nhiên không gãy mi' AS ProductName, 'S05-H2-MK-013-KEP-BAM-MI-KEM-V1' AS SKU, 'Kẹp Bấm Mi Kèm 2 Đệm' AS VariantName, 35000 AS Price, 35 AS WeightGrams, 1 AS IsActive UNION ALL
     SELECT 'Bút kẻ bọng mắt cười 2 đầu tạo mắt to tròn ngây thơ phong cách Hàn' AS ProductName, 'S05-H2-MK-014-NHU-NGOC-TRAI-V1' AS SKU, 'Nhũ Ngọc Trai Nâu' AS VariantName, 55000 AS Price, 20 AS WeightGrams, 1 AS IsActive UNION ALL
-    SELECT 'Gel định hình lông mày trong suốt giữ nếp phẩy sợi tơi suốt ngày' AS ProductName, 'S05-H2-MK-015-GEL-TRONG-SUOT-V1' AS SKU, 'Gel Trong Suốt 8ml' AS VariantName, 48000 AS Price, 25 AS WeightGrams, 0 AS IsActive
+    SELECT 'Gel định hình lông mày trong suốt giữ nếp phẩy sợi tơi suốt ngày' AS ProductName, 'S05-H2-MK-015-GEL-TRONG-SUOT-V1' AS SKU, 'Gel Trong Suốt 8ml' AS VariantName, 48000 AS Price, 25 AS WeightGrams, 1 AS IsActive
 ) v
 JOIN Sellers sel ON sel.TaxCode = '0109988005'
 JOIN Shops sh ON sh.SellerId = sel.SellerId

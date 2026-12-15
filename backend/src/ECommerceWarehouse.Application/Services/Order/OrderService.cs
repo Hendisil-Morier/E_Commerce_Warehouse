@@ -202,6 +202,7 @@ public class OrderService : IOrderService
 
             if (!variant.IsActive ||
                 product.ProductStatus != Domain.Enums.ProductStatus.Active ||
+                (product.Category != null && !product.Category.IsActive) ||
                 !shop.IsActive ||
                 seller.Status != SellerStatus.Approved)
             {
@@ -713,6 +714,7 @@ public class OrderService : IOrderService
                 .Where(s => s.Status != SellerOrderStatuses.Cancelled)
                 .ToList();
 
+            var cancelledIssueCodes = new List<string>();
             var cancellingSellerOrderIds = newlyCancelledSellerOrders.Select(s => s.SellerOrderId).ToList();
             if (cancellingSellerOrderIds.Count > 0)
             {
@@ -728,6 +730,7 @@ public class OrderService : IOrderService
                 foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
                 {
                     linkedIssue.Status = IssueStatuses.Cancelled;
+                    cancelledIssueCodes.Add(linkedIssue.IssueCode);
                     var cancelNote = $"Tự động hủy do khách hủy đơn {order.OrderCode}: {reason}";
                     var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
                         ? cancelNote
@@ -756,6 +759,7 @@ public class OrderService : IOrderService
                     ct);
             }
 
+            decimal createdRefundTotal = 0m;
             var paidPayment = order.Payments.FirstOrDefault(p =>
                 p.PaymentMethod != PaymentMethods.COD &&
                 (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
@@ -766,9 +770,24 @@ public class OrderService : IOrderService
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
                 var remainingRefundable = lockedPayment.Amount - existingRefunds;
 
-                foreach (var so in newlyCancelledSellerOrders)
+                var totalShopDiscounts = order.SellerOrders.Sum(s => s.ShopDiscountAmount);
+                var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
+                var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
+                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
+                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
+                    : 1m;
+                var allCancelled = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+
+                for (var idx = 0; idx < newlyCancelledSellerOrders.Count; idx++)
                 {
-                    var refundAmount = Math.Min(so.Subtotal, remainingRefundable);
+                    var so = newlyCancelledSellerOrders[idx];
+                    var soNet = Math.Max(0m, so.Subtotal - so.ShopDiscountAmount);
+                    var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
+
+                    // Nếu toàn bộ đơn đều bị hủy trước khi giao, hoàn thêm phí vận chuyển ở gói cuối (giới hạn trong số tiền còn có thể hoàn)
+                    var isLastOfFullCancel = allCancelled && idx == newlyCancelledSellerOrders.Count - 1;
+                    var targetRefund = prorated + (isLastOfFullCancel ? order.ShippingFee : 0m);
+                    var refundAmount = Math.Min(targetRefund, remainingRefundable);
                     if (refundAmount <= 0) continue;
 
                     await _refundRepository.AddAsync(new Refund
@@ -781,6 +800,7 @@ public class OrderService : IOrderService
                         CreatedAt = now
                     }, ct);
 
+                    createdRefundTotal += refundAmount;
                     remainingRefundable -= refundAmount;
                 }
             }
@@ -825,6 +845,28 @@ public class OrderService : IOrderService
                             $"/seller/orders/{so.SellerOrderId}",
                             cancellationToken: ct);
                     }
+                }
+
+                if (cancelledIssueCodes.Count > 0)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                        NotificationTypes.WarehouseIssueCancelled,
+                        $"Phiếu xuất bị hủy do khách hủy đơn {order.OrderCode}",
+                        $"Các phiếu xuất {string.Join(", ", cancelledIssueCodes)} đã tự động hủy. Vui lòng dừng soạn hàng.",
+                        "/warehouse/issues",
+                        ct);
+                }
+
+                if (createdRefundTotal > 0m)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.Admin],
+                        NotificationTypes.AdminRefundPending,
+                        $"Yêu cầu hoàn tiền mới cho đơn {order.OrderCode}",
+                        $"Khách hàng đã hủy đơn đã thanh toán online. Tổng số tiền chờ duyệt hoàn: {createdRefundTotal:N0}₫.",
+                        "/admin/refunds",
+                        ct);
                 }
             }
 
@@ -933,6 +975,29 @@ public class OrderService : IOrderService
                     ChangedBy = customerId,
                     CreatedAt = now
                 }, ct);
+
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        customerId,
+                        NotificationTypes.OrderConfirmed,
+                        $"Đơn hàng {order.OrderCode} đã được xác nhận",
+                        "Đơn hàng của bạn đã chuyển sang thanh toán COD và đang chờ người bán xác nhận.",
+                        $"/orders/{order.OrderId}",
+                        sendCustomerEmailIfImportant: true,
+                        ct);
+
+                    foreach (var sellerUserId in order.SellerOrders.Where(so => so.Seller != null).Select(so => so.Seller.UserId).Distinct())
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            sellerUserId,
+                            NotificationTypes.SellerNewOrder,
+                            $"Đơn hàng mới {order.OrderCode}",
+                            "Bạn có đơn hàng mới từ khách hàng (COD), vui lòng kiểm tra và xác nhận.",
+                            "/seller/orders",
+                            cancellationToken: ct);
+                    }
+                }
             }
             await _unitOfWork.SaveChangesAsync(ct);
             resultPayment = payment;
@@ -1039,6 +1104,29 @@ public class OrderService : IOrderService
                         ChangedBy = userId,
                         CreatedAt = now
                     }, ct);
+
+                    if (_notificationService != null)
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            order.CustomerId,
+                            NotificationTypes.OrderConfirmed,
+                            $"Thanh toán đơn hàng {order.OrderCode} thành công",
+                            $"Đơn hàng của bạn đã thanh toán thành công qua {normalizedProvider} (Mã GD: {txCode}) và đang chờ người bán xác nhận.",
+                            $"/orders/{order.OrderId}",
+                            sendCustomerEmailIfImportant: true,
+                            ct);
+
+                        foreach (var sellerUserId in order.SellerOrders.Where(so => so.Seller != null).Select(so => so.Seller.UserId).Distinct())
+                        {
+                            await _notificationService.CreateForUserAsync(
+                                sellerUserId,
+                                NotificationTypes.SellerNewOrder,
+                                $"Đơn hàng mới {order.OrderCode} (đã thanh toán)",
+                                $"Khách hàng đã hoàn tất thanh toán qua {normalizedProvider}, vui lòng kiểm tra và xác nhận đơn.",
+                                "/seller/orders",
+                                cancellationToken: ct);
+                        }
+                    }
                 }
             }
             else
@@ -1124,6 +1212,17 @@ public class OrderService : IOrderService
                     now,
                     ct);
 
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        order.CustomerId,
+                        NotificationTypes.OrderExpired,
+                        $"Đơn hàng {order.OrderCode} đã hết hạn thanh toán",
+                        "Đơn hàng đã tự động hủy do quá thời gian thanh toán quy định.",
+                        $"/orders/{order.OrderId}",
+                        cancellationToken: ct);
+                }
+
                 await _unitOfWork.SaveChangesAsync(ct);
                 expiredInTx = true;
             }, cancellationToken);
@@ -1208,9 +1307,11 @@ public class OrderService : IOrderService
                     409);
             }
 
+            var cancelledIssueCodes = new List<string>();
             foreach (var linkedIssue in linkedIssues.Where(i => i.Status != IssueStatuses.Cancelled))
             {
                 linkedIssue.Status = IssueStatuses.Cancelled;
+                cancelledIssueCodes.Add(linkedIssue.IssueCode);
                 var cancelNote = $"Tự động hủy do khách hủy gói hàng #{sellerOrder.SellerOrderId}: {reason}";
                 var combined = string.IsNullOrWhiteSpace(linkedIssue.Note)
                     ? cancelNote
@@ -1235,6 +1336,7 @@ public class OrderService : IOrderService
                 now,
                 ct);
 
+            decimal createdRefundAmount = 0m;
             var paidPayment = order.Payments.FirstOrDefault(p =>
                 p.PaymentMethod != PaymentMethods.COD &&
                 (p.PaymentStatus == PaymentStatuses.Paid || p.PaymentStatus == PaymentStatuses.PartiallyRefunded));
@@ -1243,7 +1345,18 @@ public class OrderService : IOrderService
                 var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                     ?? paidPayment;
                 var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
-                var refundAmount = Math.Min(sellerOrder.Subtotal, lockedPayment.Amount - existingRefunds);
+                var remainingRefundable = Math.Max(0m, lockedPayment.Amount - existingRefunds);
+                var totalShopDiscounts = order.SellerOrders.Sum(s => s.ShopDiscountAmount);
+                var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
+                var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
+                var platformRatio = (platformDiscount > 0m && orderNetGoods > 0m)
+                    ? Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m)
+                    : 1m;
+                var soNet = Math.Max(0m, sellerOrder.Subtotal - sellerOrder.ShopDiscountAmount);
+                var prorated = Math.Round(soNet * platformRatio, 2, MidpointRounding.AwayFromZero);
+                var allCancelledNow = order.SellerOrders.All(s => s.Status == SellerOrderStatuses.Cancelled);
+                var targetRefund = prorated + (allCancelledNow ? order.ShippingFee : 0m);
+                var refundAmount = Math.Min(targetRefund, remainingRefundable);
                 if (refundAmount > 0)
                 {
                     await _refundRepository.AddAsync(new Refund
@@ -1255,6 +1368,7 @@ public class OrderService : IOrderService
                         RefundStatus = RefundStatuses.Pending,
                         CreatedAt = now
                     }, ct);
+                    createdRefundAmount = refundAmount;
                 }
             }
 
@@ -1303,6 +1417,28 @@ public class OrderService : IOrderService
                         $"/seller/orders/{sellerOrder.SellerOrderId}",
                         cancellationToken: ct);
                 }
+
+                if (cancelledIssueCodes.Count > 0)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.WarehouseStaff, RoleNames.WarehouseManager],
+                        NotificationTypes.WarehouseIssueCancelled,
+                        $"Phiếu xuất bị hủy do khách hủy kiện #{sellerOrder.SellerOrderId}",
+                        $"Các phiếu xuất {string.Join(", ", cancelledIssueCodes)} (đơn {order.OrderCode}) đã tự động hủy. Vui lòng dừng soạn hàng.",
+                        "/warehouse/issues",
+                        ct);
+                }
+
+                if (createdRefundAmount > 0m)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.Admin],
+                        NotificationTypes.AdminRefundPending,
+                        $"Yêu cầu hoàn tiền mới cho đơn {order.OrderCode}",
+                        $"Khách hàng đã hủy kiện #{sellerOrder.SellerOrderId} (đã thanh toán). Số tiền chờ duyệt hoàn: {createdRefundAmount:N0}₫.",
+                        "/admin/refunds",
+                        ct);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -1340,6 +1476,19 @@ public class OrderService : IOrderService
                     409);
             }
 
+            var hasActiveReturn = sellerOrder.ReturnRequests != null && sellerOrder.ReturnRequests.Any(r =>
+                r.Status == ReturnStatuses.Requested ||
+                r.Status == ReturnStatuses.Approved ||
+                r.Status == ReturnStatuses.ItemsReceived ||
+                r.Status == ReturnStatuses.Inspected);
+            if (hasActiveReturn)
+            {
+                throw new BusinessException(
+                    ErrorCodes.BusinessRuleViolation,
+                    "Không thể xác nhận đã nhận hàng khi kiện hàng đang có yêu cầu trả hàng chưa hoàn tất.",
+                    409);
+            }
+
             sellerOrder.Status = SellerOrderStatuses.Completed;
             sellerOrder.UpdatedAt = now;
 
@@ -1369,6 +1518,17 @@ public class OrderService : IOrderService
                     customerId,
                     now,
                     ct);
+            }
+
+            if (_notificationService != null && sellerOrder.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    sellerOrder.Seller.UserId,
+                    NotificationTypes.SellerOrderCompleted,
+                    $"Khách đã xác nhận nhận hàng - đơn {order.OrderCode}",
+                    $"Kiện hàng #{sellerOrder.SellerOrderId} đã hoàn tất và sẵn sàng cho kỳ đối soát.",
+                    $"/seller/orders/{sellerOrder.SellerOrderId}",
+                    cancellationToken: ct);
             }
 
             await _unitOfWork.SaveChangesAsync(ct);
@@ -1414,6 +1574,16 @@ public class OrderService : IOrderService
                     return;
                 }
 
+                var hasOpenReturn = sellerOrder.ReturnRequests != null && sellerOrder.ReturnRequests.Any(r =>
+                    r.Status == ReturnStatuses.Requested ||
+                    r.Status == ReturnStatuses.Approved ||
+                    r.Status == ReturnStatuses.ItemsReceived ||
+                    r.Status == ReturnStatuses.Inspected);
+                if (hasOpenReturn)
+                {
+                    return;
+                }
+
                 sellerOrder.Status = SellerOrderStatuses.Completed;
                 sellerOrder.UpdatedAt = now;
 
@@ -1443,6 +1613,17 @@ public class OrderService : IOrderService
                         null,
                         now,
                         ct);
+                }
+
+                if (_notificationService != null && sellerOrder.Seller != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        sellerOrder.Seller.UserId,
+                        NotificationTypes.SellerOrderCompleted,
+                        $"Đơn con #{sellerOrder.SellerOrderId} đã tự động hoàn tất",
+                        $"Đơn {sellerOrder.Order.OrderCode} đã tự động chuyển sang Hoàn tất sau {autoCompleteDays:0.#} ngày kể từ khi giao thành công.",
+                        $"/seller/orders/{sellerOrder.SellerOrderId}",
+                        cancellationToken: ct);
                 }
 
                 await _unitOfWork.SaveChangesAsync(ct);
@@ -1609,7 +1790,9 @@ public class OrderService : IOrderService
         for (var current = ex; current != null; current = current.InnerException)
         {
             if (current.Message.Contains("UQ_Orders_Customer_Idempotency", StringComparison.OrdinalIgnoreCase) ||
-                current.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase))
+                current.Message.Contains("IX_Orders_CustomerId_IdempotencyKey", StringComparison.OrdinalIgnoreCase) ||
+                (current.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) &&
+                 current.Message.Contains("Idempotency", StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
             }

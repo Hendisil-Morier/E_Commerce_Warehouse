@@ -65,6 +65,8 @@ export const ReasonActionModal: React.FC<ReasonActionModalProps> = ({
     setSubmitting(true);
     try {
       await onConfirm(trimmed);
+    } catch {
+      // Lỗi đã được callback onConfirm hiển thị qua toast; giữ modal ổn định không phát unhandled rejection
     } finally {
       setSubmitting(false);
     }

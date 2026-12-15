@@ -124,6 +124,8 @@ public class ReviewRepository : IReviewRepository
         => await _context.OrderItems
             .Include(oi => oi.SellerOrder)
                 .ThenInclude(so => so.Order)
+            .Include(oi => oi.SellerOrder)
+                .ThenInclude(so => so.Seller)
             .FirstOrDefaultAsync(oi => oi.OrderItemId == orderItemId, cancellationToken);
 
     public Task<bool> ExistsForOrderItemAsync(long orderItemId, CancellationToken cancellationToken = default)

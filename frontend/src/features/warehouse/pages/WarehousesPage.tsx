@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Grid2x2, MapPin, Plus, Warehouse } from "lucide-react";
+import { Grid2x2, MapPin, Pencil, Plus, Power, Warehouse } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -12,14 +12,18 @@ import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/hooks/useToast";
-import { warehouseService } from "@/services/warehouse.service";
+import { warehouseService, type WarehouseApiDto } from "@/services/warehouse.service";
+import { useAuthStore } from "@/stores/authStore";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 export const WarehousesPage: React.FC = () => {
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
 
   const warehousesQuery = useQuery({
     queryKey: ["warehouse", "list"],
@@ -31,15 +35,19 @@ export const WarehousesPage: React.FC = () => {
     queryFn: () => warehouseService.getInventory({ page: 1, pageSize: 100 }),
   });
 
+  const [openModal, setOpenModal] = useState(false);
+  const [editingWarehouse, setEditingWarehouse] = useState<WarehouseApiDto | null>(null);
+  const [warehouseName, setWarehouseName] = useState("");
+  const [province, setProvince] = useState("");
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
   const createMutation = useMutation({
-    mutationFn: (payload: { warehouseName: string; address: string }) =>
+    mutationFn: (payload: { warehouseName: string; address: string; province?: string }) =>
       warehouseService.createWarehouse({ ...payload, warehouseType: "Platform" }),
     onSuccess: (created) => {
       toast.success(`Đã tạo kho sàn "${created.warehouseName}".`);
-      setWarehouseName("");
-      setAddress("");
-      setError(null);
-      setOpenCreate(false);
+      closeModal();
       queryClient.invalidateQueries({ queryKey: ["warehouse"] });
     },
     onError: (err) => {
@@ -47,36 +55,97 @@ export const WarehousesPage: React.FC = () => {
     },
   });
 
-  const [openCreate, setOpenCreate] = useState(false);
-  const [warehouseName, setWarehouseName] = useState("");
-  const [address, setAddress] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const updateMutation = useMutation({
+    mutationFn: (vars: { warehouseId: number; warehouseName: string; address: string; province?: string }) =>
+      warehouseService.updateWarehouse(vars.warehouseId, {
+        warehouseName: vars.warehouseName,
+        address: vars.address,
+        province: vars.province,
+      }),
+    onSuccess: (updated) => {
+      toast.success(`Đã cập nhật thông tin kho "${updated.warehouseName}".`);
+      closeModal();
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => {
+      setError(getErrorMessage(err));
+    },
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: (vars: { warehouseId: number; isActive: boolean }) =>
+      warehouseService.updateWarehouseStatus(vars.warehouseId, vars.isActive),
+    onSuccess: (updated) => {
+      toast.success(
+        updated.isActive
+          ? `Đã kích hoạt lại kho "${updated.warehouseName}".`
+          : `Đã tạm ngưng kho "${updated.warehouseName}".`
+      );
+      queryClient.invalidateQueries({ queryKey: ["warehouse"] });
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const closeModal = () => {
+    setOpenModal(false);
+    setEditingWarehouse(null);
+    setWarehouseName("");
+    setProvince("");
+    setAddress("");
+    setError(null);
+  };
+
+  const openCreateModal = () => {
+    setEditingWarehouse(null);
+    setWarehouseName("");
+    setProvince("");
+    setAddress("");
+    setError(null);
+    setOpenModal(true);
+  };
+
+  const openEditModal = (wh: WarehouseApiDto) => {
+    setEditingWarehouse(wh);
+    setWarehouseName(wh.warehouseName);
+    setProvince(wh.province ?? "");
+    setAddress(wh.address);
+    setError(null);
+    setOpenModal(true);
+  };
 
   const warehouses = warehousesQuery.data?.items ?? [];
   const inventory = inventoryQuery.data?.items ?? [];
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!warehouseName.trim() || !address.trim()) {
       setError("Vui lòng nhập đầy đủ tên kho và địa chỉ vận hành.");
       return;
     }
     setError(null);
-    createMutation.mutate({
+    const payload = {
       warehouseName: warehouseName.trim(),
       address: address.trim(),
-    });
+      province: province.trim() || undefined,
+    };
+    if (editingWarehouse) {
+      updateMutation.mutate({ warehouseId: editingWarehouse.warehouseId, ...payload });
+    } else {
+      createMutation.mutate(payload);
+    }
   };
 
   return (
     <section>
       <PageHeader
         title="Kho và vị trí"
-        subtitle="Quản lý danh sách kho sàn (Platform) trên hệ thống và truy cập sơ đồ vị trí kệ 7 phân khu của từng kho."
+        subtitle="Quản lý danh sách kho sàn trên hệ thống và truy cập sơ đồ vị trí kệ của từng kho."
         actions={
-          <Button variant="primary" leftIcon={<Plus size={16} />} onClick={() => setOpenCreate(true)}>
-            Tạo kho sàn mới
-          </Button>
+          isWarehouseManager ? (
+            <Button variant="primary" leftIcon={<Plus size={16} />} onClick={openCreateModal}>
+              Tạo kho sàn mới
+            </Button>
+          ) : undefined
         }
       />
 
@@ -100,7 +169,7 @@ export const WarehousesPage: React.FC = () => {
             title="Chưa có kho hàng nào"
             description="Tạo kho sàn đầu tiên để khai báo các vị trí kệ lưu trữ."
             action={
-              <Button variant="primary" onClick={() => setOpenCreate(true)}>
+              <Button variant="primary" onClick={openCreateModal}>
                 Tạo kho sàn mới
               </Button>
             }
@@ -151,7 +220,10 @@ export const WarehousesPage: React.FC = () => {
                       }}
                     >
                       <MapPin size={14} style={{ flexShrink: 0, marginTop: "3px" }} aria-hidden="true" />
-                      <span>{wh.address}</span>
+                      <span>
+                        {wh.address}
+                        {wh.province ? ` (${wh.province})` : ""}
+                      </span>
                     </div>
                   </div>
 
@@ -161,7 +233,7 @@ export const WarehousesPage: React.FC = () => {
                       <span className="ew-info-val">{wh.locationCount} vị trí</span>
                     </div>
                     <div className="ew-info-row">
-                      <span className="ew-info-key">Tổng tồn thực (OnHand)</span>
+                      <span className="ew-info-key">Tổng tồn thực</span>
                       <span className="ew-info-val">{whUnits} SP</span>
                     </div>
                     <div className="ew-info-row">
@@ -196,6 +268,32 @@ export const WarehousesPage: React.FC = () => {
                     >
                       Sơ đồ 2D
                     </Button>
+                    {isWarehouseManager && (
+                      <>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          leftIcon={<Pencil size={13} />}
+                          onClick={() => openEditModal(wh)}
+                        >
+                          Sửa thông tin
+                        </Button>
+                        <Button
+                          variant={wh.isActive ? "danger" : "secondary"}
+                          size="sm"
+                          leftIcon={<Power size={13} />}
+                          disabled={toggleStatusMutation.isPending}
+                          onClick={() =>
+                            toggleStatusMutation.mutate({
+                              warehouseId: wh.warehouseId,
+                              isActive: !wh.isActive,
+                            })
+                          }
+                        >
+                          {wh.isActive ? "Tạm ngưng" : "Kích hoạt"}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               </article>
@@ -205,27 +303,33 @@ export const WarehousesPage: React.FC = () => {
       )}
 
       <Modal
-        open={openCreate}
-        onClose={() => setOpenCreate(false)}
-        title="Khai báo kho sàn mới (Warehouses)"
+        open={openModal}
+        onClose={closeModal}
+        title={editingWarehouse ? `Cập nhật kho #${editingWarehouse.warehouseId}` : "Khai báo kho sàn mới"}
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setOpenCreate(false)}>
+            <Button variant="secondary" onClick={closeModal}>
               Hủy
             </Button>
-            <Button variant="primary" loading={createMutation.isPending} onClick={handleCreate}>
-              Lưu kho mới
+            <Button
+              variant="primary"
+              loading={createMutation.isPending || updateMutation.isPending}
+              onClick={handleSubmit}
+            >
+              {editingWarehouse ? "Lưu thay đổi" : "Lưu kho mới"}
             </Button>
           </>
         }
       >
-        <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          <div className="ew-notice ew-notice--info">
-            Phạm vi MVP chỉ khởi tạo <strong>Kho sàn (Platform)</strong> — lưu trữ chung hàng hóa của nhiều người bán (<code>OwnerSellerId = NULL</code>).
-          </div>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          {!editingWarehouse && (
+            <div className="ew-notice ew-notice--info">
+              Kho sàn dùng để lưu trữ và điều phối chung hàng hóa của các gian hàng trên hệ thống.
+            </div>
+          )}
 
-          <FormField label="Tên kho hàng (WarehouseName)" required>
+          <FormField label="Tên kho hàng" required>
             <Input
               placeholder="VD: Kho sàn Đà Nẵng"
               value={warehouseName}
@@ -233,9 +337,17 @@ export const WarehousesPage: React.FC = () => {
             />
           </FormField>
 
-          <FormField label="Địa chỉ vận hành (Address)" required>
+          <FormField label="Tỉnh / Thành phố (dùng tính phí vận chuyển theo vùng)">
             <Input
-              placeholder="Khu công nghiệp, Quận/Huyện, Tỉnh/Thành phố..."
+              placeholder="VD: Hà Nội, TP. Hồ Chí Minh, Đà Nẵng..."
+              value={province}
+              onChange={(e) => setProvince(e.target.value)}
+            />
+          </FormField>
+
+          <FormField label="Địa chỉ vận hành" required>
+            <Input
+              placeholder="Số nhà, Khu công nghiệp, Quận/Huyện, Tỉnh/Thành phố..."
               value={address}
               onChange={(e) => setAddress(e.target.value)}
             />

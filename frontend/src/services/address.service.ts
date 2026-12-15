@@ -18,6 +18,17 @@ export const addressService = {
     return response.data;
   },
 
+  async updateAddress(
+    addressId: number,
+    payload: CreateAddressRequest
+  ): Promise<UserAddressDto> {
+    const response = await axiosClient.put<UserAddressDto>(
+      API_ENDPOINTS.USER_ADDRESSES.BY_ID(addressId),
+      payload
+    );
+    return response.data;
+  },
+
   async deleteAddress(addressId: number): Promise<void> {
     await axiosClient.delete(API_ENDPOINTS.USER_ADDRESSES.BY_ID(addressId));
   },

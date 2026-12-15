@@ -300,6 +300,25 @@ export const warehouseService = {
     return res.data;
   },
 
+  async updateWarehouse(
+    warehouseId: number,
+    payload: { warehouseName: string; address: string; province?: string }
+  ): Promise<WarehouseApiDto> {
+    const res = await axiosClient.put<WarehouseApiDto>(
+      `/api/v1/warehouses/${warehouseId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  async updateWarehouseStatus(warehouseId: number, isActive: boolean): Promise<WarehouseApiDto> {
+    const res = await axiosClient.patch<WarehouseApiDto>(
+      `/api/v1/warehouses/${warehouseId}/status`,
+      { isActive }
+    );
+    return res.data;
+  },
+
   async getLocations(warehouseId: number): Promise<WarehouseLocationApiDto[]> {
     const res = await axiosClient.get<WarehouseLocationApiDto[]>(
       `/api/v1/warehouses/${warehouseId}/locations`
@@ -491,6 +510,29 @@ export const warehouseService = {
     const res = await axiosClient.patch<ShipmentApiDto>(
       `/api/v1/shipments/${shipmentId}/status`,
       payload
+    );
+    return res.data;
+  },
+
+  async failShipment(shipmentId: number, reason: string): Promise<ShipmentApiDto> {
+    const res = await axiosClient.post<ShipmentApiDto>(
+      `/api/v1/shipments/${shipmentId}/fail`,
+      { reason }
+    );
+    return res.data;
+  },
+
+  async redeliverShipment(shipmentId: number): Promise<ShipmentApiDto> {
+    const res = await axiosClient.post<ShipmentApiDto>(
+      `/api/v1/shipments/${shipmentId}/redeliver`
+    );
+    return res.data;
+  },
+
+  async returnShipment(shipmentId: number, reason?: string): Promise<ShipmentApiDto> {
+    const res = await axiosClient.post<ShipmentApiDto>(
+      `/api/v1/shipments/${shipmentId}/return`,
+      reason ? { reason } : {}
     );
     return res.data;
   },

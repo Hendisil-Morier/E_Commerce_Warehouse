@@ -10,6 +10,7 @@ interface AuthState {
   refreshToken: string | null;
   isAuthenticated: boolean;
   setAuth: (data: AuthResponse) => void;
+  updateUser: (patch: Partial<User>) => void;
   logout: () => void;
 }
 
@@ -27,7 +28,9 @@ export const useAuthStore = create<AuthState>()(
           user: {
             userId: data.userId,
             fullName: data.fullName,
+            username: data.username,
             email: data.email,
+            avatarUrl: data.avatarUrl ?? null,
             role: data.role || "Customer",
             roles: data.roles || ["Customer"],
           },
@@ -37,9 +40,29 @@ export const useAuthStore = create<AuthState>()(
         });
       },
 
+      updateUser: (patch: Partial<User>) => {
+        set((state) =>
+          state.user
+            ? {
+                user: {
+                  ...state.user,
+                  ...patch,
+                },
+              }
+            : state
+        );
+      },
+
       logout: () => {
         queryClient.clear();
         rotateSessionOnLogout();
+        try {
+          if (typeof window !== "undefined") {
+            window.sessionStorage.removeItem("ew_storefront_chat_messages_v1");
+          }
+        } catch {
+          // ignore storage access errors
+        }
         set({
           user: null,
           accessToken: null,

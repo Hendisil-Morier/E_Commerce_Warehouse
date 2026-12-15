@@ -56,8 +56,22 @@ public class GlobalExceptionMiddleware
                 problemDetails.Extensions["code"], exception.Message);
         }
 
+        if (context.Response.HasStarted)
+        {
+            _logger.LogWarning("Response has already started; skipping ProblemDetails body for traceId {TraceId}",
+                problemDetails.Extensions["traceId"]);
+            return;
+        }
+
         context.Response.ContentType = "application/problem+json; charset=utf-8";
         context.Response.StatusCode = problemDetails.Status ?? (int)HttpStatusCode.InternalServerError;
+
+        if (context.Response.StatusCode == StatusCodes.Status429TooManyRequests &&
+            problemDetails.Extensions.TryGetValue("retryAfterSeconds", out var retryObj) &&
+            retryObj is int retrySec && retrySec > 0)
+        {
+            context.Response.Headers.RetryAfter = retrySec.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         var payload = JsonSerializer.Serialize(problemDetails, JsonOptions);
         await context.Response.WriteAsync(payload);
@@ -150,6 +164,17 @@ public class GlobalExceptionMiddleware
         if (errors != null)
         {
             problem.Extensions["errors"] = errors;
+        }
+
+        if (exception is BusinessException bizEx && bizEx.Extensions != null)
+        {
+            foreach (var (key, value) in bizEx.Extensions)
+            {
+                if (!string.IsNullOrWhiteSpace(key) && value != null && !problem.Extensions.ContainsKey(key))
+                {
+                    problem.Extensions[key] = value;
+                }
+            }
         }
 
         return problem;

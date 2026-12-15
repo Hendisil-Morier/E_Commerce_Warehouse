@@ -24,12 +24,14 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { useToast } from "@/hooks/useToast";
 import { warehouseService } from "@/services/warehouse.service";
+import { useAuthStore } from "@/stores/authStore";
 import {
   NON_SELLABLE_STORAGE_TYPES,
   STORAGE_TYPE_META,
   type StorageType,
 } from "@/types/operations";
 import { getErrorMessage } from "@/utils/errorHandler";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 const ALL_STORAGE_TYPES: StorageType[] = [
   "Standard",
@@ -46,6 +48,8 @@ export const WarehouseLocationsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
 
   const warehousesQuery = useQuery({
     queryKey: ["warehouse", "list"],
@@ -173,7 +177,7 @@ export const WarehouseLocationsPage: React.FC = () => {
     <section>
       <Link to={ROUTES.WAREHOUSE_LIST} className="ew-back-link">
         <ArrowLeft size={15} aria-hidden="true" />
-        <span>Quay lại Danh sách kho (W2a)</span>
+        <span>Quay lại Danh sách kho</span>
       </Link>
 
       <PageHeader
@@ -204,9 +208,11 @@ export const WarehouseLocationsPage: React.FC = () => {
               </button>
             </div>
 
-            <Button variant="primary" leftIcon={<Plus size={16} />} onClick={() => setOpenAdd(true)}>
-              Thêm vị trí kệ
-            </Button>
+            {isWarehouseManager && (
+              <Button variant="primary" leftIcon={<Plus size={16} />} onClick={() => setOpenAdd(true)}>
+                Thêm vị trí kệ
+              </Button>
+            )}
           </>
         }
       />
@@ -378,20 +384,24 @@ export const WarehouseLocationsPage: React.FC = () => {
                         <StatusBadge status={loc.isActive ? "Active" : "Inactive"} />
                       </td>
                       <td className="ew-table__cell--right">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={toggleStatusMutation.isPending}
-                          leftIcon={<Power size={13} />}
-                          onClick={() =>
-                            toggleStatusMutation.mutate({
-                              locationId: loc.locationId,
-                              isActive: !loc.isActive,
-                            })
-                          }
-                        >
-                          {loc.isActive ? "Ngừng dùng" : "Kích hoạt"}
-                        </Button>
+                        {isWarehouseManager ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={toggleStatusMutation.isPending}
+                            leftIcon={<Power size={13} />}
+                            onClick={() =>
+                              toggleStatusMutation.mutate({
+                                locationId: loc.locationId,
+                                isActive: !loc.isActive,
+                              })
+                            }
+                          >
+                            {loc.isActive ? "Ngừng dùng" : "Kích hoạt"}
+                          </Button>
+                        ) : (
+                          <span style={{ fontSize: "12px", color: "var(--color-muted)" }}>Chỉ xem</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -485,7 +495,7 @@ export const WarehouseLocationsPage: React.FC = () => {
                   <div className="ew-notice ew-notice--warning">
                     <div className="ew-notice__head">
                       <ShieldAlert size={14} aria-hidden="true" />
-                      <span>Khu vực đặc biệt (CK_Locations_Sellable)</span>
+                      <span>Khu vực đặc biệt (không dùng để bán hàng)</span>
                     </div>
                     Hàng hóa tại khu <strong>{activeBin.storageType}</strong> không bao giờ được tính vào tồn khả dụng bán trên Storefront.
                   </div>
@@ -519,20 +529,22 @@ export const WarehouseLocationsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <Button
-                  variant="secondary"
-                  fullWidth
-                  disabled={toggleStatusMutation.isPending}
-                  leftIcon={<Power size={14} />}
-                  onClick={() =>
-                    toggleStatusMutation.mutate({
-                      locationId: activeBin.locationId,
-                      isActive: !activeBin.isActive,
-                    })
-                  }
-                >
-                  {activeBin.isActive ? "Tạm ngừng sử dụng kệ này" : "Kích hoạt lại kệ này"}
-                </Button>
+                {isWarehouseManager && (
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    disabled={toggleStatusMutation.isPending}
+                    leftIcon={<Power size={14} />}
+                    onClick={() =>
+                      toggleStatusMutation.mutate({
+                        locationId: activeBin.locationId,
+                        isActive: !activeBin.isActive,
+                      })
+                    }
+                  >
+                    {activeBin.isActive ? "Tạm ngừng sử dụng kệ này" : "Kích hoạt lại kệ này"}
+                  </Button>
+                )}
               </div>
             </aside>
           )}

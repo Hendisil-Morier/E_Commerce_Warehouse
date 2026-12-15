@@ -11,7 +11,12 @@ import { ROUTES } from "@/constants/routes";
 
 export const AuthLayout: React.FC = () => {
   const location = useLocation();
-  const isLoginPage = location.pathname === ROUTES.LOGIN;
+  const pageHeading =
+    location.pathname === ROUTES.LOGIN
+      ? "Đăng nhập"
+      : location.pathname === ROUTES.FORGOT_PASSWORD
+      ? "Quên mật khẩu"
+      : "Đăng ký";
 
   return (
     <div className="ks-auth-shell">
@@ -31,7 +36,7 @@ export const AuthLayout: React.FC = () => {
             </Link>
 
             <span className="ks-auth-header__divider">
-              {isLoginPage ? "Đăng nhập" : "Đăng ký"}
+              {pageHeading}
             </span>
           </div>
 

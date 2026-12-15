@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import axios from "axios";
 import { useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -27,7 +28,9 @@ import {
 } from "@/features/customer/hooks/useAddresses";
 import { useCheckoutMutation } from "@/features/customer/hooks/useOrders";
 import { useToast } from "@/hooks/useToast";
+import { AddressMapPicker } from "@/features/customer/components/AddressMapPicker";
 import { orderService } from "@/services/order.service";
+import { promotionService } from "@/services/promotion.service";
 import type { PaymentMethod } from "@/types/order";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, resolveAssetUrl } from "@/utils/formatters";
@@ -44,13 +47,8 @@ const PAYMENT_OPTIONS: Array<{
   },
   {
     value: "BankTransfer",
-    label: "Chuyển khoản ngân hàng",
-    desc: "Chuyển khoản qua ngân hàng (đơn được giữ trong 15 phút để thanh toán).",
-  },
-  {
-    value: "EWallet",
-    label: "Ví điện tử",
-    desc: "Thanh toán nhanh qua ví điện tử sau khi xác nhận đặt hàng.",
+    label: "Chuyển khoản ngân hàng (VietQR / SePay)",
+    desc: "Chuyển khoản tự động qua mã VietQR (đơn được giữ trong 15 phút để thanh toán).",
   },
 ];
 
@@ -75,11 +73,12 @@ export const CheckoutPage: React.FC = () => {
   const [appliedPlatformVoucher, setAppliedPlatformVoucher] = useState("");
   const [shopVoucherInputs, setShopVoucherInputs] = useState<Record<number, string>>({});
   const [appliedShopVouchers, setAppliedShopVouchers] = useState<Record<number, string>>({});
-  const [idempotencyKey] = useState(() =>
+  const generateIdempotencyKey = () =>
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID()
-      : `idem-${Date.now()}`
-  );
+      : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const [idempotencyKey, setIdempotencyKey] = useState(generateIdempotencyKey);
 
   const [showAddAddress, setShowAddAddress] = useState(false);
   const [recipientName, setRecipientName] = useState("");
@@ -88,6 +87,21 @@ export const CheckoutPage: React.FC = () => {
   const [district, setDistrict] = useState("");
   const [ward, setWard] = useState("");
   const [streetAddress, setStreetAddress] = useState("");
+  const [addrLatitude, setAddrLatitude] = useState<number | null>(null);
+  const [addrLongitude, setAddrLongitude] = useState<number | null>(null);
+
+  const availableVouchersQuery = useQuery({
+    queryKey: ["vouchers", "available"],
+    queryFn: () => promotionService.getAvailableVouchers(),
+  });
+  const availableVouchers = useMemo(
+    () => availableVouchersQuery.data ?? [],
+    [availableVouchersQuery.data]
+  );
+  const platformVouchers = useMemo(
+    () => availableVouchers.filter((v) => v.scope === "Platform"),
+    [availableVouchers]
+  );
 
   const effectiveAddressId = useMemo(() => {
     if (selectedAddressId && addresses.some((a) => a.addressId === selectedAddressId)) {
@@ -174,6 +188,8 @@ export const CheckoutPage: React.FC = () => {
         district: district.trim(),
         ward: ward.trim(),
         streetAddress: streetAddress.trim(),
+        latitude: addrLatitude,
+        longitude: addrLongitude,
         isDefault: addresses.length === 0,
       });
       setSelectedAddressId(created.addressId);
@@ -184,6 +200,8 @@ export const CheckoutPage: React.FC = () => {
       setDistrict("");
       setWard("");
       setStreetAddress("");
+      setAddrLatitude(null);
+      setAddrLongitude(null);
       toast.success("Đã thêm địa chỉ giao hàng.");
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -216,6 +234,10 @@ export const CheckoutPage: React.FC = () => {
       toast.success(`Đặt hàng thành công (${created.orderCode})!`);
       navigate(`/orders/${created.orderId}`, { replace: true });
     } catch (err) {
+      // Chỉ tạo Idempotency-Key mới khi server trả lỗi 4xx rõ ràng; giữ nguyên key nếu timeout/5xx để chống tạo trùng đơn khi thử lại
+      if (axios.isAxiosError(err) && err.response && err.response.status >= 400 && err.response.status < 500) {
+        setIdempotencyKey(generateIdempotencyKey());
+      }
       toast.error(getErrorMessage(err));
     }
   };
@@ -549,18 +571,35 @@ export const CheckoutPage: React.FC = () => {
               </div>
               <div className="ks-summary-row ks-tabular">
                 <span>Tạm tính tiền hàng</span>
-                <strong>{formatCurrency(totalAmount)}</strong>
+                <strong>{formatCurrency(previewQuery.data?.subtotal ?? totalAmount)}</strong>
               </div>
               <div className="ks-summary-row ks-tabular">
                 <span>Phí vận chuyển</span>
                 <strong>
                   {previewQuery.isLoading
                     ? "Đang tính..."
+                    : previewQuery.isError
+                    ? "Không thể tính phí"
                     : shippingFee === 0
                     ? "Miễn phí"
                     : formatCurrency(shippingFee)}
                 </strong>
               </div>
+              {previewQuery.isError && (
+                <div
+                  role="alert"
+                  style={{
+                    fontSize: "12px",
+                    color: "#b91c1c",
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: "8px",
+                    padding: "8px 10px",
+                  }}
+                >
+                  {getErrorMessage(previewQuery.error)}
+                </div>
+              )}
               {discountAmount > 0 && (
                 <div className="ks-summary-row ks-tabular" style={{ color: "#059669" }}>
                   <span>
@@ -602,6 +641,47 @@ export const CheckoutPage: React.FC = () => {
                     Áp dụng
                   </Button>
                 </div>
+
+                {platformVouchers.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {platformVouchers.slice(0, 6).map((v) => {
+                      const isPicked = appliedPlatformVoucher === v.code;
+                      return (
+                        <button
+                          key={v.voucherId}
+                          type="button"
+                          onClick={() => {
+                            if (isPicked) {
+                              setPlatformVoucherInput("");
+                              setAppliedPlatformVoucher("");
+                            } else {
+                              setPlatformVoucherInput(v.code);
+                              setAppliedPlatformVoucher(v.code);
+                            }
+                          }}
+                          style={{
+                            fontSize: "11px",
+                            padding: "4px 8px",
+                            borderRadius: "999px",
+                            border: isPicked
+                              ? "1.5px solid var(--color-primary)"
+                              : "1px solid var(--color-border)",
+                            background: isPicked ? "#ecfdf5" : "#fff",
+                            color: isPicked ? "var(--color-primary)" : "var(--color-dark)",
+                            cursor: "pointer",
+                            fontWeight: 600,
+                          }}
+                          title={`${v.title} · Đơn từ ${formatCurrency(v.minOrderAmount)}`}
+                        >
+                          {v.code} ·{" "}
+                          {v.discountType === "Percentage"
+                            ? `-${v.discountValue}%`
+                            : `-${formatCurrency(v.discountValue)}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {checkoutShops.map((shop) => (
                   <div key={shop.shopId} style={{ display: "flex", gap: "6px", alignItems: "center" }}>
@@ -678,7 +758,12 @@ export const CheckoutPage: React.FC = () => {
                 size="lg"
                 fullWidth
                 loading={checkoutMutation.isPending}
-                disabled={!effectiveAddressId || checkoutMutation.isPending}
+                disabled={
+                  !effectiveAddressId ||
+                  checkoutMutation.isPending ||
+                  previewQuery.isLoading ||
+                  previewQuery.isError
+                }
                 leftIcon={<CheckCircle2 size={18} />}
                 onClick={() => void handlePlaceOrder()}
               >
@@ -758,6 +843,16 @@ export const CheckoutPage: React.FC = () => {
               value={streetAddress}
               onChange={(e) => setStreetAddress(e.target.value)}
               placeholder="Số 1 Xuân Thủy"
+            />
+          </FormField>
+          <FormField label="Vị trí trên bản đồ">
+            <AddressMapPicker
+              latitude={addrLatitude}
+              longitude={addrLongitude}
+              onChange={(lat, lng) => {
+                setAddrLatitude(lat);
+                setAddrLongitude(lng);
+              }}
             />
           </FormField>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "6px" }}>

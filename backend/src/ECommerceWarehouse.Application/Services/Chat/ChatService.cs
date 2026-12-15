@@ -1,7 +1,9 @@
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
 using ECommerceWarehouse.Application.DTOs.Chat;
+using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Entities.Chat;
+using ECommerceWarehouse.Domain.Enums;
 using ECommerceWarehouse.Domain.Exceptions;
 
 namespace ECommerceWarehouse.Application.Services;
@@ -63,6 +65,10 @@ public class ChatService : IChatService
         var userId = _currentUser.UserId ?? throw BusinessException.Unauthorized();
         if (string.Equals(mode, "seller", StringComparison.OrdinalIgnoreCase))
         {
+            if (!_currentUser.IsInRole(RoleNames.Seller))
+            {
+                throw new BusinessException(ErrorCodes.Forbidden, "Tài khoản không có quyền Nhà bán để truy cập hội thoại Shop.", 403);
+            }
             var sellerId = await _currentUser.GetSellerIdAsync(cancellationToken)
                 ?? throw new BusinessException(ErrorCodes.Forbidden, "Tài khoản không có hồ sơ Nhà bán hợp lệ.", 403);
             return await _repo.GetSellerConversationsAsync(sellerId, cancellationToken);
@@ -129,7 +135,16 @@ public class ChatService : IChatService
     {
         var conv = await _repo.GetConversationByIdWithParticipantsAsync(conversationId, cancellationToken);
         if (conv == null) return false;
-        return conv.CustomerId == userId || conv.Shop.Seller.UserId == userId;
+        if (conv.CustomerId == userId)
+        {
+            return conv.Customer == null || conv.Customer.IsActive;
+        }
+        if (conv.Shop.Seller.UserId == userId)
+        {
+            var sellerUserActive = conv.Shop.Seller.User == null || conv.Shop.Seller.User.IsActive;
+            return sellerUserActive && conv.Shop.Seller.Status == SellerStatus.Approved;
+        }
+        return false;
     }
 
     private async Task<(ChatConversation Conv, string SenderRole)> RequireParticipantAsync(
@@ -142,11 +157,20 @@ public class ChatService : IChatService
 
         if (conv.CustomerId == userId)
         {
+            if (conv.Customer != null && !conv.Customer.IsActive)
+            {
+                throw new BusinessException(ErrorCodes.AccountLocked, "Tài khoản của bạn đã bị khóa.", 403);
+            }
             return (conv, "Customer");
         }
 
         if (conv.Shop.Seller.UserId == userId)
         {
+            if ((conv.Shop.Seller.User != null && !conv.Shop.Seller.User.IsActive) ||
+                conv.Shop.Seller.Status != SellerStatus.Approved)
+            {
+                throw new BusinessException(ErrorCodes.Forbidden, "Hồ sơ Nhà bán hiện không còn hoạt động để nhắn tin.", 403);
+            }
             return (conv, "Seller");
         }
 

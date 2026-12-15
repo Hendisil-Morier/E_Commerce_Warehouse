@@ -135,7 +135,7 @@ public class PromotionRepository : IPromotionRepository
     public async Task<bool> TryConsumeVoucherAtomicAsync(long voucherId, CancellationToken cancellationToken = default)
     {
         var affected = await _context.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE Vouchers SET UsedCount = UsedCount + 1 WHERE VoucherId = {voucherId} AND IsActive = 1 AND UsedCount < UsageLimit",
+            $"UPDATE Vouchers SET UsedCount = UsedCount + 1 WHERE VoucherId = {voucherId} AND IsActive = 1 AND UsedCount < UsageLimit AND StartTime <= UTC_TIMESTAMP(3) AND EndTime >= UTC_TIMESTAMP(3)",
             cancellationToken);
         return affected == 1;
     }

@@ -189,7 +189,7 @@ public class SellerProductService : ISellerProductService
         var utcNow = DateTime.UtcNow;
         var newName = request.ProductName.Trim();
         var newDescription = CatalogValidationExtensions.NormalizeOptionalText(request.Description);
-        var requiresReReview = product.ProductStatus == ProductStatus.Active && (
+        var requiresReReview = (product.ProductStatus == ProductStatus.Active || product.ProductStatus == ProductStatus.Inactive) && (
             product.ShopId != shop.ShopId ||
             product.CategoryId != category.CategoryId ||
             !string.Equals(product.ProductName, newName, StringComparison.Ordinal) ||
@@ -337,7 +337,7 @@ public class SellerProductService : ISellerProductService
         var variant = BuildProductVariant(request, sku, barcode, utcNow);
         variant.ProductId = product.ProductId;
 
-        if (product.ProductStatus == ProductStatus.Active)
+        if (product.ProductStatus == ProductStatus.Active || product.ProductStatus == ProductStatus.Inactive)
         {
             product.ProductStatus = ProductStatus.PendingReview;
             product.RejectReason = null;
@@ -380,7 +380,7 @@ public class SellerProductService : ISellerProductService
         var (sku, barcode) = await ValidateUniqueSkuAndBarcodeAsync(request, excludeVariantId: variantId, cancellationToken);
         var utcNow = DateTime.UtcNow;
         var newVariantName = request.VariantName.Trim();
-        var requiresReReview = variant.Product.ProductStatus == ProductStatus.Active && (
+        var requiresReReview = (variant.Product.ProductStatus == ProductStatus.Active || variant.Product.ProductStatus == ProductStatus.Inactive) && (
             !string.Equals(variant.SKU, sku, StringComparison.Ordinal) ||
             !string.Equals(variant.Barcode, barcode, StringComparison.Ordinal) ||
             !string.Equals(variant.VariantName, newVariantName, StringComparison.Ordinal) ||

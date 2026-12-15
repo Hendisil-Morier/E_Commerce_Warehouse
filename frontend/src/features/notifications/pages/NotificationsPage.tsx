@@ -67,7 +67,9 @@ export const NotificationsPage: React.FC = () => {
           size="sm"
           leftIcon={<CheckCheck size={15} />}
           loading={markAllMutation.isPending}
-          onClick={() => void markAllMutation.mutateAsync()}
+          onClick={() => {
+            void markAllMutation.mutateAsync().catch(() => undefined);
+          }}
         >
           Đánh dấu tất cả đã đọc
         </Button>
@@ -183,7 +185,7 @@ export const NotificationsPage: React.FC = () => {
           <Pagination
             page={data.page}
             pageSize={data.pageSize}
-            totalItems={data.totalCount}
+            totalItems={data.totalItems}
             totalPages={data.totalPages}
             onPageChange={(nextPage) => setPage(nextPage)}
           />

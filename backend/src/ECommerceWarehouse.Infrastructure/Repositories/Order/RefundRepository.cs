@@ -83,6 +83,8 @@ public class RefundRepository : IRefundRepository
 
         await _context.Entry(refund)
             .Reference(r => r.Payment)
+            .Query()
+            .Include(p => p.Order)
             .LoadAsync(cancellationToken);
 
         if (refund.ReturnRequestId.HasValue)

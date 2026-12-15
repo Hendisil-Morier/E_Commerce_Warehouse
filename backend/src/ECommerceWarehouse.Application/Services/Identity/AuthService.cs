@@ -270,7 +270,18 @@ public class AuthService : IAuthService
         if (!string.IsNullOrWhiteSpace(model.Username))
         {
             var cleanUsername = model.Username.Trim();
-            var existingUsername = await _unitOfWork.Repository<User>().FindAsync(u => u.Username == cleanUsername);
+            if (cleanUsername.Length < 3 || cleanUsername.Length > 50 ||
+                cleanUsername.Contains('@') ||
+                !System.Text.RegularExpressions.Regex.IsMatch(cleanUsername, @"^[a-zA-Z0-9._-]+$"))
+            {
+                throw new BusinessException(
+                    ErrorCodes.ValidationError,
+                    "Tên đăng nhập phải dài từ 3 đến 50 ký tự, không chứa '@' và chỉ gồm chữ cái, số, '.', '_' hoặc '-'.",
+                    400);
+            }
+
+            var existingUsername = await _unitOfWork.Repository<User>().FindAsync(u =>
+                u.Username == cleanUsername || u.Email == cleanUsername.ToLowerInvariant());
             if (existingUsername.Any())
             {
                 throw new BusinessException(ErrorCodes.UsernameAlreadyExists, "Tên đăng nhập này đã có người sử dụng. Vui lòng chọn tên khác!", 409);
@@ -292,10 +303,6 @@ public class AuthService : IAuthService
         var customerRole = roles.FirstOrDefault(r => r.RoleName == "Customer");
         var userRolesList = new List<string>();
         if (customerRole != null) userRolesList.Add("Customer");
-        if (string.Equals(model.AccountType, "seller", StringComparison.OrdinalIgnoreCase))
-        {
-            userRolesList.Add("SellerPending");
-        }
 
         var primaryRole = userRolesList.FirstOrDefault() ?? "Customer";
         var accessToken = string.Empty;
@@ -340,12 +347,33 @@ public class AuthService : IAuthService
                 await _unitOfWork.SaveChangesAsync(ct);
             });
         }
+        catch (Exception ex) when (IsUniqueUsernameViolation(ex))
+        {
+            throw new BusinessException(ErrorCodes.UsernameAlreadyExists, "Tên đăng nhập này đã có người sử dụng. Vui lòng chọn tên khác!", 409);
+        }
         catch (Exception ex) when (IsUniqueEmailViolation(ex))
         {
             throw new BusinessException(ErrorCodes.EmailAlreadyExists, "Email này đã được sử dụng.", 409);
         }
 
         return BuildAuthResponse(user, primaryRole, userRolesList, accessToken, rawRefreshToken);
+    }
+
+    private static bool IsUniqueUsernameViolation(Exception ex)
+    {
+        var current = ex;
+        while (current != null)
+        {
+            var msg = current.Message;
+            if (msg.Contains("UQ_Users_Username", StringComparison.OrdinalIgnoreCase) ||
+                (msg.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) &&
+                 msg.Contains("Username", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            current = current.InnerException;
+        }
+        return false;
     }
 
     private static bool IsUniqueEmailViolation(Exception ex)
@@ -372,6 +400,11 @@ public class AuthService : IAuthService
             throw new BusinessException(ErrorCodes.ValidationError, "Vui lòng nhập email/tên đăng nhập và mật khẩu.", 400);
         }
 
+        if (model.Password.Length > 128)
+        {
+            throw new BusinessException(ErrorCodes.InvalidCredentials, "Email hoặc mật khẩu không chính xác.", 401);
+        }
+
         var identifier = model.Email.Trim();
         var lockKey = $"login:{identifier.ToLowerInvariant()}";
 
@@ -384,10 +417,12 @@ public class AuthService : IAuthService
                 429);
         }
 
-        // Cho phép đăng nhập bằng cả Email hoặc Tên đăng nhập (Username)
-        var users = await _unitOfWork.Repository<User>().FindAsync(u =>
-            u.Email == identifier || (u.Username != null && u.Username == identifier));
-        var user = users.FirstOrDefault();
+        // Cho phép đăng nhập bằng cả Email hoặc Tên đăng nhập (Username); ưu tiên khớp chính xác Email nếu có '@'
+        var users = (await _unitOfWork.Repository<User>().FindAsync(u =>
+            u.Email == identifier || (u.Username != null && u.Username == identifier))).ToList();
+        var user = identifier.Contains('@')
+            ? users.FirstOrDefault(u => string.Equals(u.Email, identifier, StringComparison.OrdinalIgnoreCase)) ?? users.FirstOrDefault()
+            : users.FirstOrDefault(u => string.Equals(u.Username, identifier, StringComparison.OrdinalIgnoreCase)) ?? users.FirstOrDefault();
 
         if (user == null)
         {
@@ -1003,6 +1038,7 @@ public class AuthService : IAuthService
             Username = user.Username,
             FullName = user.FullName,
             Email = user.Email,
+            AvatarUrl = user.AvatarUrl,
             Role = primaryRole,
             Roles = roleNames,
             AccessToken = accessToken,
@@ -1062,11 +1098,15 @@ public class AuthService : IAuthService
         var rawToken = Convert.ToHexString(randomNumber).ToLowerInvariant();
         var tokenHash = ComputeTokenHash(rawToken);
 
+        var refreshDays = int.TryParse(_configuration["JwtSettings:RefreshTokenExpirationDays"], out var configuredDays) && configuredDays > 0
+            ? configuredDays
+            : 7;
+
         var entity = new RefreshToken
         {
             UserId = userId,
             TokenHash = tokenHash,
-            ExpiresAt = DateTime.UtcNow.AddDays(7),
+            ExpiresAt = DateTime.UtcNow.AddDays(refreshDays),
             CreatedAt = DateTime.UtcNow,
             CreatedByIp = ipAddress
         };

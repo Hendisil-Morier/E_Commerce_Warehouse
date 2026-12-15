@@ -1,7 +1,9 @@
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerceWarehouse.WebAPI.Controllers.Order;
 
@@ -34,6 +36,7 @@ public class SePayController : ControllerBase
     /// </summary>
     [HttpPost("webhook")]
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.PaymentWebhookPolicy)]
     [ProducesResponseType(typeof(SePayWebhookResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> HandleWebhook(

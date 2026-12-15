@@ -703,7 +703,7 @@ public sealed class StorefrontChatService : IStorefrontChatService
             sb.AppendLine("Lịch sử hội thoại gần nhất:");
             foreach (var h in history)
             {
-                sb.AppendLine($"- {h.Role}: {h.Content}");
+                sb.AppendLine($"- {h.Role}: {SanitizePromptTag(h.Content)}");
             }
         }
         if (lastProductIds is { Count: > 0 })
@@ -711,7 +711,7 @@ public sealed class StorefrontChatService : IStorefrontChatService
             sb.AppendLine($"Các productId vừa gợi ý ở lượt trước: [{string.Join(", ", lastProductIds)}]");
         }
         sb.AppendLine("<user_message>");
-        sb.AppendLine(message);
+        sb.AppendLine(SanitizePromptTag(message));
         sb.AppendLine("</user_message>");
         return sb.ToString();
     }
@@ -875,10 +875,8 @@ public sealed class StorefrontChatService : IStorefrontChatService
     private static string SanitizePromptTag(string? text)
         => string.IsNullOrEmpty(text)
             ? string.Empty
-            : text.Replace("</user_message>", "[/user_message]", StringComparison.OrdinalIgnoreCase)
-                  .Replace("</user_profile>", "[/user_profile]", StringComparison.OrdinalIgnoreCase)
-                  .Replace("</catalog_products>", "[/catalog_products]", StringComparison.OrdinalIgnoreCase)
-                  .Replace("</fallback_note>", "[/fallback_note]", StringComparison.OrdinalIgnoreCase);
+            : text.Replace("<", "&lt;", StringComparison.Ordinal)
+                  .Replace(">", "&gt;", StringComparison.Ordinal);
 
     private sealed class IntentExtractionRaw
     {

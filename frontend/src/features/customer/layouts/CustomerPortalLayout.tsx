@@ -10,18 +10,14 @@ import {
   Store,
   User,
 } from "lucide-react";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import { ROUTES } from "@/constants/routes";
 import { useAuthStore } from "@/stores/authStore";
 import { ROLE_LABELS, getPrimaryRole, hasRole, ROLES } from "@/utils/roleUtils";
 
-function getInitials(fullName: string | undefined): string {
-  if (!fullName?.trim()) return "KH";
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 function getSectionTitle(pathname: string): string {
+  if (pathname.startsWith(ROUTES.NOTIFICATIONS)) return "Thông báo";
+  if (pathname.startsWith(ROUTES.CHANGE_PASSWORD)) return "Đổi mật khẩu";
   if (pathname.startsWith(ROUTES.ACCOUNT_MESSAGES)) return "Tin nhắn với Gian hàng";
   if (pathname.startsWith(ROUTES.ACCOUNT_WISHLIST)) return "Sản phẩm yêu thích";
   if (pathname.startsWith(ROUTES.ACCOUNT_ADDRESSES)) return "Sổ địa chỉ nhận hàng";
@@ -53,9 +49,14 @@ export const CustomerPortalLayout: React.FC = () => {
         <div className="ks-portal-grid">
           <aside className="ks-customer-sidebar" aria-label="Menu tài khoản khách hàng">
             <div className="ks-sidebar-profile">
-              <div className="ks-sidebar-avatar" aria-hidden="true">
-                {getInitials(user?.fullName)}
-              </div>
+              <UserAvatar
+                src={user?.avatarUrl}
+                name={user?.fullName}
+                size={44}
+                rounded="md"
+                backgroundColor="var(--color-primary)"
+                className="ks-sidebar-avatar"
+              />
               <div className="ks-sidebar-user-meta">
                 <div className="ks-sidebar-name">{user?.fullName || "Khách hàng"}</div>
                 <div className="ks-sidebar-tier">{roleLabel}</div>

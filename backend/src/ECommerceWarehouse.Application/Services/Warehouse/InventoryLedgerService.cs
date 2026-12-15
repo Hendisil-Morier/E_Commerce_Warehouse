@@ -361,11 +361,14 @@ public class InventoryLedgerService : IInventoryLedgerService
         PutawayRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Quantity <= 0 || request.SourceLocationId == request.DestinationLocationId)
+        if (request.WarehouseId <= 0 || request.VariantId <= 0 ||
+            request.SourceLocationId <= 0 || request.DestinationLocationId <= 0 ||
+            request.Quantity <= 0 || request.SourceLocationId == request.DestinationLocationId ||
+            (request.Note != null && request.Note.Length > 300))
         {
             throw new BusinessException(
                 ErrorCodes.ValidationError,
-                "Số lượng phải lớn hơn 0 và vị trí đích phải khác vị trí nguồn.",
+                "Dữ liệu chuyển kệ (putaway) không hợp lệ: cần đủ mã kho, biến thể, số lượng > 0, vị trí đích khác nguồn và ghi chú ≤ 300 ký tự.",
                 400);
         }
 
@@ -392,6 +395,15 @@ public class InventoryLedgerService : IInventoryLedgerService
                     ErrorCodes.InvalidLocation,
                     "Vị trí nguồn và vị trí đích đều phải đang hoạt động.",
                     400);
+            }
+
+            if ((sourceLocation.Warehouse != null && !sourceLocation.Warehouse.IsActive) ||
+                (destinationLocation.Warehouse != null && !destinationLocation.Warehouse.IsActive))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    "Kho hiện đang ngừng hoạt động, không thể thực hiện chuyển kệ (putaway).",
+                    409);
             }
 
             if (sourceLocation.StorageType is StorageTypes.Returns or StorageTypes.Damaged)

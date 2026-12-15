@@ -34,9 +34,9 @@ CREATE INDEX IX_Products_Shop_Status
 CREATE INDEX IX_Products_Category_Status
     ON Products (CategoryId, ProductStatus);
 
--- Admin: hàng đợi duyệt sản phẩm mới nhất trước (WHERE ProductStatus = 'PendingReview' ORDER BY CreatedAt).
+-- Admin & Storefront: hàng đợi duyệt / danh sách sản phẩm mới nhất trước.
 CREATE INDEX IX_Products_Status_Created
-    ON Products (ProductStatus, CreatedAt);
+    ON Products (ProductStatus, CreatedAt DESC, ProductId DESC);
 
 -- Tìm kiếm theo tên sản phẩm (MATCH ... AGAINST). Parser mặc định tách từ theo khoảng trắng, phù hợp tiếng Việt có dấu.
 CREATE FULLTEXT INDEX FT_Products_Name

@@ -316,19 +316,25 @@ public sealed class AdminProductModerationAiService : IAdminProductModerationAiS
         var sb = new StringBuilder();
         sb.AppendLine("Hãy kiểm duyệt sản phẩm sau:");
         sb.AppendLine("<product_data>");
-        sb.AppendLine($"- Tên sản phẩm: {product.ProductName}");
-        sb.AppendLine($"- Danh mục đăng ký: {categoryPath}");
-        sb.AppendLine($"- Gian hàng: {product.Shop?.ShopName ?? "N/A"}");
+        sb.AppendLine($"- Tên sản phẩm: {SanitizePromptField(product.ProductName)}");
+        sb.AppendLine($"- Danh mục đăng ký: {SanitizePromptField(categoryPath)}");
+        sb.AppendLine($"- Gian hàng: {SanitizePromptField(product.Shop?.ShopName ?? "N/A")}");
         sb.AppendLine($"- Số lượng hình ảnh: {product.Images?.Count ?? 0}");
-        sb.AppendLine($"- Mô tả: {(string.IsNullOrWhiteSpace(product.Description) ? "(Trống)" : product.Description)}");
+        sb.AppendLine($"- Mô tả: {(string.IsNullOrWhiteSpace(product.Description) ? "(Trống)" : SanitizePromptField(product.Description))}");
         sb.AppendLine("- Biến thể:");
         foreach (var v in (product.Variants ?? Array.Empty<ProductVariant>()).Take(20))
         {
-            sb.AppendLine($"  * SKU={v.SKU} | Tên={v.VariantName} | Giá={v.Price:0}đ | Active={v.IsActive}");
+            sb.AppendLine($"  * SKU={SanitizePromptField(v.SKU)} | Tên={SanitizePromptField(v.VariantName)} | Giá={v.Price:0}đ | Active={v.IsActive}");
         }
         sb.AppendLine("</product_data>");
         return sb.ToString();
     }
+
+    private static string SanitizePromptField(string? value)
+        => string.IsNullOrEmpty(value)
+            ? string.Empty
+            : value.Replace("<", "&lt;", StringComparison.Ordinal)
+                   .Replace(">", "&gt;", StringComparison.Ordinal);
 
     private sealed class AiModerationRaw
     {

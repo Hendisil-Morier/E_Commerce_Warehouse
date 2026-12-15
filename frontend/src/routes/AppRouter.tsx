@@ -39,11 +39,6 @@ const CheckoutPage = lazy(() =>
     default: m.CheckoutPage,
   }))
 );
-const VnPayReturnPage = lazy(() =>
-  import("@/features/customer/pages/VnPayReturnPage").then((m) => ({
-    default: m.VnPayReturnPage,
-  }))
-);
 const CustomerPortalLayout = lazy(() =>
   import("@/features/customer/layouts/CustomerPortalLayout").then((m) => ({
     default: m.CustomerPortalLayout,
@@ -323,7 +318,6 @@ const router = createBrowserRouter([
       { path: ROUTES.PRODUCTS, element: withSuspense(<PublicProductsPage />) },
       { path: ROUTES.PRODUCT_DETAIL, element: withSuspense(<ProductDetailPage />) },
       { path: ROUTES.SHOP_DETAIL, element: withSuspense(<ShopDetailPage />) },
-      { path: ROUTES.VNPAY_RETURN, element: withSuspense(<VnPayReturnPage />) },
       {
         element: <ProtectedRoute allowedRoles={[ROLES.CUSTOMER]} />,
         children: [
@@ -344,12 +338,25 @@ const router = createBrowserRouter([
             element: withSuspense(<CustomerPortalLayout />),
             children: [
               {
-                path: ROUTES.ORDERS,
-                element: withSuspense(<CustomerOrdersPage />),
-              },
-              {
-                path: ROUTES.ORDER_DETAIL,
-                element: withSuspense(<CustomerOrderDetailPage />),
+                element: <ProtectedRoute allowedRoles={[ROLES.CUSTOMER]} />,
+                children: [
+                  {
+                    path: ROUTES.ORDERS,
+                    element: withSuspense(<CustomerOrdersPage />),
+                  },
+                  {
+                    path: ROUTES.ORDER_DETAIL,
+                    element: withSuspense(<CustomerOrderDetailPage />),
+                  },
+                  {
+                    path: ROUTES.ACCOUNT_WISHLIST,
+                    element: withSuspense(<CustomerWishlistPage />),
+                  },
+                  {
+                    path: ROUTES.ACCOUNT_MESSAGES,
+                    element: withSuspense(<DirectChatPage mode="customer" />),
+                  },
+                ],
               },
               {
                 path: ROUTES.ACCOUNT,
@@ -358,14 +365,6 @@ const router = createBrowserRouter([
               {
                 path: ROUTES.ACCOUNT_ADDRESSES,
                 element: withSuspense(<CustomerAccountPage />),
-              },
-              {
-                path: ROUTES.ACCOUNT_WISHLIST,
-                element: withSuspense(<CustomerWishlistPage />),
-              },
-              {
-                path: ROUTES.ACCOUNT_MESSAGES,
-                element: withSuspense(<DirectChatPage mode="customer" />),
               },
               {
                 path: ROUTES.CHANGE_PASSWORD,

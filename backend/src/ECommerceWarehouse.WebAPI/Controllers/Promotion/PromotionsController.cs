@@ -4,8 +4,10 @@ using ECommerceWarehouse.Application.DTOs.Promotion;
 using ECommerceWarehouse.Application.Services;
 using ECommerceWarehouse.Domain.Constants;
 using ECommerceWarehouse.Domain.Exceptions;
+using ECommerceWarehouse.WebAPI.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerceWarehouse.WebAPI.Controllers.Promotion;
 
@@ -134,6 +136,7 @@ public class CustomerUploadsController : ControllerBase
     /// Khách hàng tải lên ảnh bằng chứng cho Đánh giá hoặc Yêu cầu trả hàng (jpg, png, webp <= 5MB)
     /// </summary>
     [HttpPost("images")]
+    [EnableRateLimiting(RateLimitingExtensions.FileUploadPolicy)]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(6 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 6 * 1024 * 1024)]
@@ -151,19 +154,35 @@ public class CustomerUploadsController : ControllerBase
             throw new BusinessException(ErrorCodes.ValidationError, "Dung lượng ảnh vượt quá giới hạn 5MB.", 400);
         }
 
-        var ext = Path.GetExtension(form.File.FileName);
-        if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
+        if (!ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.TryGetExpectedFormat(
+                form.File.FileName,
+                form.File.ContentType,
+                out var format))
         {
             throw new BusinessException(ErrorCodes.ValidationError, "Chỉ hỗ trợ định dạng ảnh jpg, jpeg, png hoặc webp.", 400);
         }
 
-        await using var stream = form.File.OpenReadStream();
-        var stored = await _fileStorageService.SaveProductImageAsync(stream, ext.ToLowerInvariant(), cancellationToken);
+        using var memory = new MemoryStream();
+        await using (var rawStream = form.File.OpenReadStream())
+        {
+            await rawStream.CopyToAsync(memory, cancellationToken);
+        }
+        memory.Position = 0;
+
+        if (!ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.HasValidMagicBytes(memory, format))
+        {
+            throw new BusinessException(ErrorCodes.ValidationError, "Nội dung tệp ảnh không khớp với định dạng khai báo.", 400);
+        }
+
+        memory.Position = 0;
+        var canonicalExt = ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.GetCanonicalExtension(format);
+        var canonicalContentType = ECommerceWarehouse.Application.Validators.Catalog.ImageFileFormatHelper.GetCanonicalContentType(format);
+        var stored = await _fileStorageService.SaveProductImageAsync(memory, canonicalExt, cancellationToken);
         var dto = new ImageUploadResponseDto
         {
             Url = stored.Url,
             FileName = stored.FileName,
-            ContentType = form.File.ContentType,
+            ContentType = canonicalContentType,
             SizeBytes = stored.SizeBytes
         };
         return Created(stored.Url, dto);

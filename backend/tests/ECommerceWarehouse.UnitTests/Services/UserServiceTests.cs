@@ -1,8 +1,10 @@
 using System.Linq.Expressions;
 using ECommerceWarehouse.Application.Contracts.Persistence;
 using ECommerceWarehouse.Application.Contracts.Services;
+using ECommerceWarehouse.Application.DTOs.Catalog;
 using ECommerceWarehouse.Application.DTOs.Customer;
 using ECommerceWarehouse.Application.Services;
+using ECommerceWarehouse.Application.Validators.Catalog;
 using ECommerceWarehouse.Application.Validators.Customer;
 using ECommerceWarehouse.Domain.Entities.Identity;
 using ECommerceWarehouse.Domain.Exceptions;
@@ -64,6 +66,69 @@ public class UserServiceTests
         public bool IsAuthenticated => UserId.HasValue;
         public bool IsInRole(string role) => Roles.Contains(role);
         public Task<long?> GetSellerIdAsync(CancellationToken cancellationToken = default) => Task.FromResult<long?>(null);
+    }
+
+    private sealed class StubFileStorageService : IFileStorageService
+    {
+        public string? LastSavedKind { get; private set; }
+        public string? LastExtension { get; private set; }
+
+        public Task<StoredFileResult> SaveProductImageAsync(Stream content, string canonicalExtension, CancellationToken cancellationToken = default)
+        {
+            LastSavedKind = "product";
+            LastExtension = canonicalExtension;
+            return Task.FromResult(new StoredFileResult($"prod{canonicalExtension}", $"https://res.cloudinary.com/demo/products/prod{canonicalExtension}", content.Length));
+        }
+
+        public Task<StoredFileResult> SaveAvatarImageAsync(Stream content, string canonicalExtension, CancellationToken cancellationToken = default)
+        {
+            LastSavedKind = "avatar";
+            LastExtension = canonicalExtension;
+            return Task.FromResult(new StoredFileResult($"avatar{canonicalExtension}", $"https://res.cloudinary.com/demo/avatars/avatar{canonicalExtension}", content.Length));
+        }
+    }
+
+    private static (UserService Service, InMemoryRepo<User> Users, TestCurrentUser CurrentUser, StubFileStorageService Storage) CreateSutWithStorage(string roleName = "Customer")
+    {
+        var users = new InMemoryRepo<User>(u => u.UserId);
+        var roles = new InMemoryRepo<Role>(r => r.RoleId);
+        var userRoles = new InMemoryRepo<UserRole>();
+
+        roles.Items.Add(new Role { RoleId = 1, RoleName = roleName });
+
+        var hasher = new PasswordHasher<User>();
+        var user = new User
+        {
+            UserId = 100,
+            Username = "user100",
+            FullName = "Nguyễn Văn A",
+            Email = "user100@emarket.vn",
+            PhoneNumber = "0912345678",
+            IsActive = true
+        };
+        user.PasswordHash = hasher.HashPassword(user, "OldPassword@123");
+
+        users.Items.Add(user);
+        userRoles.Items.Add(new UserRole { UserId = 100, RoleId = 1 });
+
+        var uow = new TestUnitOfWork();
+        uow.Register(users);
+        uow.Register(roles);
+        uow.Register(userRoles);
+
+        var currentUser = new TestCurrentUser { Roles = [roleName] };
+        var storage = new StubFileStorageService();
+        var options = new FileStorageOptions();
+        var service = new UserService(
+            uow,
+            currentUser,
+            new UpdateProfileRequestValidator(),
+            new ChangePasswordRequestValidator(),
+            storage,
+            new UploadImageInputValidator(options),
+            options);
+
+        return (service, users, currentUser, storage);
     }
 
     private static (UserService Service, InMemoryRepo<User> Users, TestCurrentUser CurrentUser) CreateSut()
@@ -185,5 +250,65 @@ public class UserServiceTests
         };
 
         await Assert.ThrowsAsync<ValidationException>(() => service.ChangePasswordAsync(request));
+    }
+
+    [Theory]
+    [InlineData("Customer")]
+    [InlineData("Seller")]
+    [InlineData("WarehouseStaff")]
+    [InlineData("WarehouseManager")]
+    [InlineData("Admin")]
+    public async Task UploadCurrentUserAvatarAsync_ValidPng_WorksForAllRolesAndPersistsUrl(string roleName)
+    {
+        var (service, users, _, storage) = CreateSutWithStorage(roleName);
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00 };
+        await using var stream = new MemoryStream(pngBytes);
+
+        var updated = await service.UploadCurrentUserAvatarAsync(new UploadImageInput
+        {
+            FileName = "avatar.png",
+            ContentType = "image/png",
+            SizeBytes = pngBytes.Length,
+            Content = stream
+        });
+
+        Assert.Equal("avatar", storage.LastSavedKind);
+        Assert.Equal(".png", storage.LastExtension);
+        Assert.Equal("https://res.cloudinary.com/demo/avatars/avatar.png", updated.AvatarUrl);
+        Assert.Contains(roleName, updated.Roles);
+
+        var persisted = users.Items.Single(u => u.UserId == 100);
+        Assert.Equal("https://res.cloudinary.com/demo/avatars/avatar.png", persisted.AvatarUrl);
+        Assert.NotNull(persisted.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task UploadCurrentUserAvatarAsync_DisguisedNonImage_ThrowsValidationException()
+    {
+        var (service, users, _, _) = CreateSutWithStorage("Admin");
+        var fakeBytes = "not-a-real-png"u8.ToArray();
+        await using var stream = new MemoryStream(fakeBytes);
+
+        await Assert.ThrowsAsync<ValidationException>(() => service.UploadCurrentUserAvatarAsync(new UploadImageInput
+        {
+            FileName = "fake.png",
+            ContentType = "image/png",
+            SizeBytes = fakeBytes.Length,
+            Content = stream
+        }));
+
+        Assert.Null(users.Items.Single(u => u.UserId == 100).AvatarUrl);
+    }
+
+    [Fact]
+    public async Task RemoveCurrentUserAvatarAsync_ClearsPersistedAvatarUrl()
+    {
+        var (service, users, _, _) = CreateSutWithStorage("Seller");
+        users.Items.Single(u => u.UserId == 100).AvatarUrl = "https://res.cloudinary.com/demo/avatars/old.jpg";
+
+        var updated = await service.RemoveCurrentUserAvatarAsync();
+
+        Assert.Null(updated.AvatarUrl);
+        Assert.Null(users.Items.Single(u => u.UserId == 100).AvatarUrl);
     }
 }

@@ -9,6 +9,7 @@ namespace ECommerceWarehouse.Application.Services;
 public sealed class InMemoryLoginAttemptTracker : ILoginAttemptTracker
 {
     private const int MaxFailedAttempts = 5;
+    private const int PruneThreshold = 2048;
     private static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(5);
 
@@ -20,6 +21,26 @@ public sealed class InMemoryLoginAttemptTracker : ILoginAttemptTracker
     }
 
     private readonly ConcurrentDictionary<string, AttemptState> _states = new(StringComparer.OrdinalIgnoreCase);
+
+    private void PruneExpiredIfNeeded(DateTime now)
+    {
+        if (_states.Count < PruneThreshold) return;
+
+        foreach (var kvp in _states)
+        {
+            var isExpired = false;
+            lock (kvp.Value)
+            {
+                var notLocked = !kvp.Value.LockedUntilUtc.HasValue || kvp.Value.LockedUntilUtc.Value <= now;
+                isExpired = notLocked && (now - kvp.Value.WindowStartUtc > FailureWindow);
+            }
+
+            if (isExpired)
+            {
+                _states.TryRemove(kvp.Key, out _);
+            }
+        }
+    }
 
     public bool IsLockedOut(string accountKey, out TimeSpan retryAfter)
     {
@@ -54,6 +75,7 @@ public sealed class InMemoryLoginAttemptTracker : ILoginAttemptTracker
         if (string.IsNullOrWhiteSpace(accountKey)) return;
 
         var now = DateTime.UtcNow;
+        PruneExpiredIfNeeded(now);
         var state = _states.GetOrAdd(accountKey, _ => new AttemptState { WindowStartUtc = now });
 
         lock (state)

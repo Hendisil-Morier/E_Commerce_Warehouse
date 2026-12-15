@@ -18,6 +18,7 @@ public class ReceiptService : IReceiptService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<ReceiptQueryDto> _queryValidator;
     private readonly IValidator<CreateReceiptRequestDto> _createValidator;
+    private readonly INotificationService? _notificationService;
 
     public ReceiptService(
         IReceiptRepository receiptRepository,
@@ -26,7 +27,8 @@ public class ReceiptService : IReceiptService
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<ReceiptQueryDto> queryValidator,
-        IValidator<CreateReceiptRequestDto> createValidator)
+        IValidator<CreateReceiptRequestDto> createValidator,
+        INotificationService? notificationService = null)
     {
         _receiptRepository = receiptRepository;
         _warehouseRepository = warehouseRepository;
@@ -35,6 +37,7 @@ public class ReceiptService : IReceiptService
         _currentUser = currentUser;
         _queryValidator = queryValidator;
         _createValidator = createValidator;
+        _notificationService = notificationService;
     }
 
     public async Task<PagedResult<ReceiptDto>> GetReceiptsAsync(
@@ -77,6 +80,22 @@ public class ReceiptService : IReceiptService
             }
         }
 
+        if (request.ReceiptType == ReceiptTypes.TransferInbound && request.TransferId.HasValue)
+        {
+            if (!await _receiptRepository.TransferExistsAsync(request.TransferId.Value, cancellationToken))
+            {
+                throw new NotFoundException("StockTransfer", request.TransferId.Value);
+            }
+        }
+
+        if (request.ReceiptType == ReceiptTypes.CustomerReturn && request.ReturnRequestId.HasValue)
+        {
+            if (!await _receiptRepository.ReturnRequestExistsAsync(request.ReturnRequestId.Value, cancellationToken))
+            {
+                throw new NotFoundException("ReturnRequest", request.ReturnRequestId.Value);
+            }
+        }
+
         foreach (var line in request.Details)
         {
             var location = await _warehouseRepository.GetLocationByIdAsync(line.LocationId, cancellationToken)
@@ -87,6 +106,24 @@ public class ReceiptService : IReceiptService
                 throw new BusinessException(
                     ErrorCodes.InvalidLocation,
                     $"Vị trí kệ #{line.LocationId} không thuộc kho '{warehouse.WarehouseName}' hoặc đang ngừng sử dụng.",
+                    400);
+            }
+
+            if (request.ReceiptType == ReceiptTypes.CustomerReturn &&
+                location.StorageType != StorageTypes.Returns)
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    $"Phiếu nhập hàng trả (CustomerReturn) chỉ được nhập vào vị trí khu Returns (kệ '{location.LocationCode}' thuộc '{location.StorageType}').",
+                    400);
+            }
+
+            if (request.ReceiptType == ReceiptTypes.SellerInbound &&
+                (location.StorageType == StorageTypes.Returns || location.StorageType == StorageTypes.Damaged))
+            {
+                throw new BusinessException(
+                    ErrorCodes.InvalidLocation,
+                    $"Phiếu nhập hàng SellerInbound không được nhập trực tiếp vào khu cách ly '{location.StorageType}'.",
                     400);
             }
 
@@ -118,22 +155,6 @@ public class ReceiptService : IReceiptService
             }
         }
 
-        if (request.ReceiptType == ReceiptTypes.TransferInbound && request.TransferId.HasValue)
-        {
-            if (!await _receiptRepository.TransferExistsAsync(request.TransferId.Value, cancellationToken))
-            {
-                throw new NotFoundException("StockTransfer", request.TransferId.Value);
-            }
-        }
-
-        if (request.ReceiptType == ReceiptTypes.CustomerReturn && request.ReturnRequestId.HasValue)
-        {
-            if (!await _receiptRepository.ReturnRequestExistsAsync(request.ReturnRequestId.Value, cancellationToken))
-            {
-                throw new NotFoundException("ReturnRequest", request.ReturnRequestId.Value);
-            }
-        }
-
         var receipt = new InventoryReceipt
         {
             WarehouseId = warehouse.WarehouseId,
@@ -157,6 +178,16 @@ public class ReceiptService : IReceiptService
         };
 
         await _receiptRepository.AddAsync(receipt, cancellationToken);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForRolesAsync(
+                [RoleNames.WarehouseManager],
+                NotificationTypes.WarehouseReceiptPending,
+                $"Phiếu nhập mới {receipt.ReceiptCode} chờ xác nhận",
+                $"Kho '{warehouse.WarehouseName}' có phiếu nhập mới ({receipt.Details.Count} dòng hàng) cần quản lý kho xác nhận.",
+                "/warehouse/receipts",
+                cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return await _receiptRepository.GetDtoByIdAsync(receipt.ReceiptId, cancellationToken)
@@ -214,6 +245,18 @@ public class ReceiptService : IReceiptService
             }
 
             _receiptRepository.Update(receipt);
+            if (_notificationService != null &&
+                receipt.ReceiptType == ReceiptTypes.SellerInbound &&
+                receipt.SenderSeller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    receipt.SenderSeller.UserId,
+                    NotificationTypes.SellerReceiptConfirmed,
+                    $"Phiếu nhập hàng {receipt.ReceiptCode} đã được kho xác nhận",
+                    $"Kho sàn đã tiếp nhận và cộng tồn kho cho phiếu nhập {receipt.ReceiptCode} ({receipt.Details.Sum(d => d.Quantity)} sản phẩm).",
+                    "/seller/inventory",
+                    cancellationToken: ct);
+            }
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 

@@ -7,6 +7,7 @@ import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
+import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -21,22 +22,34 @@ export const WarehouseReturnsPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<number>(0);
+
   const returnsQuery = useQuery({
-    queryKey: ["warehouse", "returns"],
-    queryFn: () => warehouseService.getReturns({ page: 1, pageSize: 100 }),
+    queryKey: ["warehouse", "returns", page, pageSize],
+    queryFn: () => warehouseService.getReturns({ page, pageSize }),
   });
 
   const warehousesQuery = useQuery({
     queryKey: ["warehouse", "list"],
-    queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 20 }),
+    queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 50 }),
   });
 
-  const primaryWarehouseId = warehousesQuery.data?.items[0]?.warehouseId ?? 1;
+  const activeWarehouses = useMemo(
+    () => (warehousesQuery.data?.items ?? []).filter((w) => w.isActive),
+    [warehousesQuery.data]
+  );
+
+  const activeWarehouseId =
+    selectedWarehouseId > 0 && activeWarehouses.some((w) => w.warehouseId === selectedWarehouseId)
+      ? selectedWarehouseId
+      : activeWarehouses[0]?.warehouseId ?? 0;
 
   const locationsQuery = useQuery({
-    queryKey: ["warehouse", "locations", primaryWarehouseId],
-    queryFn: () => warehouseService.getLocations(primaryWarehouseId),
-    enabled: primaryWarehouseId > 0,
+    queryKey: ["warehouse", "locations", activeWarehouseId],
+    queryFn: () => warehouseService.getLocations(activeWarehouseId),
+    enabled: activeWarehouseId > 0,
   });
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -140,8 +153,26 @@ export const WarehouseReturnsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Xử lý hàng trả về (W9)"
-        subtitle="Tiếp nhận kiện hàng hoàn đã duyệt (Approved → ItemsReceived) và kiểm định từng dòng (Good / MinorDefect / Damaged) trực tiếp trên MySQL."
+        title="Xử lý hàng trả về"
+        subtitle="Tiếp nhận kiện hàng hoàn đã duyệt và kiểm định từng sản phẩm trước khi đưa lại lên kệ bán hoặc khu cách ly."
+        actions={
+          activeWarehouses.length > 1 ? (
+            <div style={{ minWidth: "240px" }}>
+              <Select
+                aria-label="Chọn kho kiểm định"
+                value={String(activeWarehouseId)}
+                options={activeWarehouses.map((w) => ({
+                  value: String(w.warehouseId),
+                  label: `Kho kiểm định: ${w.warehouseName}`,
+                }))}
+                onChange={(e) => {
+                  setSelectedWarehouseId(Number(e.target.value));
+                  setRestockLocationId("");
+                }}
+              />
+            </div>
+          ) : undefined
+        }
       />
 
       <div className="ew-notice ew-notice--info" style={{ marginBottom: "16px" }}>
@@ -169,9 +200,24 @@ export const WarehouseReturnsPage: React.FC = () => {
         <div className="ew-card">
           <EmptyState
             icon={<PackageCheck size={28} />}
-            title="Không có kiện hàng trả về chờ kiểm"
+            title="Không có kiện hàng trả về chờ kiểm ở trang này"
             description="Khi Seller hoặc Admin duyệt yêu cầu trả hàng (Approved), phiếu sẽ xuất hiện tại đây."
           />
+          {returnsQuery.data && returnsQuery.data.totalPages > 1 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={returnsQuery.data.page}
+                pageSize={returnsQuery.data.pageSize}
+                totalItems={returnsQuery.data.totalItems}
+                totalPages={returnsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       ) : (
         <div className="ew-card">
@@ -243,6 +289,21 @@ export const WarehouseReturnsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {returnsQuery.data && returnsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={returnsQuery.data.page}
+                pageSize={returnsQuery.data.pageSize}
+                totalItems={returnsQuery.data.totalItems}
+                totalPages={returnsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 

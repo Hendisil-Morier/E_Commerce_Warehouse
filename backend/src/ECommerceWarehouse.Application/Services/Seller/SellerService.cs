@@ -197,6 +197,16 @@ public class SellerService : ISellerService
             seller.UpdatedAt = utcNow;
 
             _sellerRepository.Update(seller);
+            if (_notificationService != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    seller.UserId,
+                    NotificationTypes.SellerApplicationUpdated,
+                    $"Hồ sơ Seller '{seller.BusinessName}' đã được phê duyệt",
+                    "Chúc mừng! Tài khoản của bạn đã được cấp quyền Người bán và có thể bắt đầu tạo gian hàng.",
+                    "/seller",
+                    cancellationToken: ct);
+            }
             await _unitOfWork.SaveChangesAsync(ct);
         }, cancellationToken);
 
@@ -218,6 +228,16 @@ public class SellerService : ISellerService
         seller.UpdatedAt = DateTime.UtcNow;
 
         _sellerRepository.Update(seller);
+        if (_notificationService != null)
+        {
+            await _notificationService.CreateForUserAsync(
+                seller.UserId,
+                NotificationTypes.SellerApplicationUpdated,
+                $"Hồ sơ Seller '{seller.BusinessName}' bị từ chối",
+                $"Lý do: {seller.RejectReason}. Bạn có thể chỉnh sửa thông tin và gửi duyệt lại.",
+                "/become-seller",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return seller.ToDto();
@@ -238,6 +258,19 @@ public class SellerService : ISellerService
         seller.UpdatedAt = DateTime.UtcNow;
 
         _sellerRepository.Update(seller);
+        if (_notificationService != null)
+        {
+            var reasonText = string.IsNullOrWhiteSpace(seller.RejectReason)
+                ? "Vui lòng liên hệ quản trị viên để biết thêm chi tiết."
+                : $"Lý do: {seller.RejectReason}";
+            await _notificationService.CreateForUserAsync(
+                seller.UserId,
+                NotificationTypes.SellerApplicationUpdated,
+                $"Hồ sơ Seller '{seller.BusinessName}' đã bị tạm đình chỉ",
+                reasonText,
+                "/seller/profile",
+                cancellationToken: cancellationToken);
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return seller.ToDto();

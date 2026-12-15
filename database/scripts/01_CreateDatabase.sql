@@ -8,11 +8,16 @@
 
  THỨ TỰ CHẠY (bắt buộc):
    01_CreateDatabase.sql   -> tạo database
-   02_CreateTables.sql     -> tạo bảng (kèm PK, UNIQUE, CHECK)
+   02_CreateTables.sql     -> tạo 45 bảng nền tảng (kèm PK, UNIQUE, CHECK)
    03_CreateForeignKeys.sql-> tạo khóa ngoại
    04_CreateIndexes.sql    -> tạo chỉ mục truy vấn
    05_TriggersAndViews.sql -> trigger bảo vệ nghiệp vụ + view đối soát
    06_SeedData.sql         -> dữ liệu gốc (vai trò, hãng vận chuyển, kho sàn...)
+   migrations/20261130_01_shipping_rates_and_warehouse_geo.sql
+   migrations/20261130_02_vouchers_flashsale_and_evidence_images.sql
+   migrations/20261130_03_buyer_seller_chat.sql
+   migrations/20261130_04_user_behavior_events.sql
+   (Bắt buộc chạy đủ 4 file migrations/ ở trên để có đủ 55 bảng + 2 cột khớp EF Core)
 
  Cách chạy bằng dòng lệnh:
    mysql -u root -p < 01_CreateDatabase.sql

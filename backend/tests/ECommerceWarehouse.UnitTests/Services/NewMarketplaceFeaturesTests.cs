@@ -68,37 +68,6 @@ public class NewMarketplaceFeaturesTests
     }
 
     [Fact]
-    public void VnPayCryptoHelper_BuildsAndVerifiesHmacSha512_AndRejectsTamperedParams()
-    {
-        const string secret = "TEST_VNPAY_SECRET_KEY_1234567890";
-        var rawParams = new Dictionary<string, string>
-        {
-            ["vnp_Version"] = "2.1.0",
-            ["vnp_Command"] = "pay",
-            ["vnp_TmnCode"] = "DEMO1234",
-            ["vnp_Amount"] = "15000000",
-            ["vnp_TxnRef"] = "ORD-20261130-001",
-            ["vnp_ResponseCode"] = "00"
-        };
-
-        var signedQuery = VnPayCryptoHelper.BuildSignedQuery(rawParams, secret);
-        var parsed = signedQuery.Split('&')
-            .Select(p => p.Split('=', 2))
-            .ToDictionary(p => p[0], p => System.Net.WebUtility.UrlDecode(p[1]));
-
-        Assert.True(VnPayCryptoHelper.VerifySignature(parsed, secret));
-
-        // Giả mạo số tiền -> chữ ký phải bị từ chối
-        var tampered = new Dictionary<string, string>(parsed) { ["vnp_Amount"] = "100" };
-        Assert.False(VnPayCryptoHelper.VerifySignature(tampered, secret));
-
-        // Thiếu chữ ký -> bị từ chối
-        var missingHash = new Dictionary<string, string>(parsed);
-        missingHash.Remove("vnp_SecureHash");
-        Assert.False(VnPayCryptoHelper.VerifySignature(missingHash, secret));
-    }
-
-    [Fact]
     public void SePayHelper_VerifiesApiKeyInConstantTime_AndRejectsInvalidHeaders()
     {
         const string expectedKey = "sepay_live_secret_987654321";

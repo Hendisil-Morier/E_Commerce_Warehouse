@@ -137,15 +137,10 @@ export const SellerProductFormPage: React.FC = () => {
         productName: detail.productName,
         description: detail.description ?? "",
       });
-    } else if (!isEdit && activeShops.length === 1) {
-      reset({
-        shopId: String(activeShops[0].shopId),
-        categoryId: "",
-        productName: "",
-        description: "",
-      });
+    } else if (!isEdit && activeShops.length === 1 && !watchedShopId) {
+      setValue("shopId", String(activeShops[0].shopId), { shouldDirty: false });
     }
-  }, [activeShops, detail, isEdit, reset]);
+  }, [activeShops, detail, isEdit, reset, setValue, watchedShopId]);
 
   const validateDraftVariantsForCreate = (): boolean => {
     const filled = draftVariants.filter(

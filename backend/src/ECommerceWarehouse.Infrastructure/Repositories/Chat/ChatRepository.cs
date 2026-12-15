@@ -26,6 +26,7 @@ public class ChatRepository : IChatRepository
             .Include(c => c.Customer)
             .Include(c => c.Shop)
                 .ThenInclude(s => s.Seller)
+                    .ThenInclude(sel => sel.User)
             .FirstOrDefaultAsync(c => c.ConversationId == conversationId, cancellationToken);
 
     public Task<List<ChatConversationDto>> GetCustomerConversationsAsync(long customerId, CancellationToken cancellationToken = default)

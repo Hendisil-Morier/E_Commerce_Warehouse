@@ -6,6 +6,7 @@ import { ROUTES } from "@/constants/routes";
 import { GoogleSignInButton } from "@/features/auth/components/GoogleSignInButton";
 import { authService } from "@/services/authService";
 import { useAuthStore } from "@/stores/authStore";
+import { mergeGuestSessionAfterLogin } from "@/utils/behaviorTracker";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { getDefaultRouteForUser } from "@/utils/roleUtils";
 
@@ -150,6 +151,7 @@ export const RegisterPage: React.FC = () => {
       });
 
       setAuth(data);
+      void mergeGuestSessionAfterLogin();
       navigate(getDefaultRouteForUser(data), { replace: true });
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err));

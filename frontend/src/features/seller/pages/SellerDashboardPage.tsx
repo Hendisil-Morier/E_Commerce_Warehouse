@@ -106,7 +106,7 @@ export const SellerDashboardPage: React.FC = () => {
         title={`Tổng quan Kênh Người bán${
           sellerProfile?.businessName ? ` · ${sellerProfile.businessName}` : ""
         }`}
-        subtitle="Theo dõi đơn con chờ xác nhận, tiến độ duyệt sản phẩm, tồn kho tại Kho sàn và yêu cầu trả hàng trực tiếp từ MySQL."
+        subtitle="Theo dõi đơn hàng chờ xác nhận, tiến độ duyệt sản phẩm, tồn kho tại Kho sàn và yêu cầu trả hàng."
         badge={
           sellerProfile ? (
             <StatusBadge status={sellerProfile.status} domain="seller" size="md" />
@@ -212,7 +212,7 @@ export const SellerDashboardPage: React.FC = () => {
             <Store size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Quản lý Gian hàng (S2)</div>
+            <div className="ew-quick-card__title">Quản lý Gian hàng</div>
             <div className="ew-quick-card__sub">
               {shopsQuery.isLoading ? "Đang tải..." : `${activeShopsCount} gian hàng đang hoạt động`}
             </div>
@@ -228,7 +228,7 @@ export const SellerDashboardPage: React.FC = () => {
             <ShoppingBag size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Đơn hàng của Shop (S5)</div>
+            <div className="ew-quick-card__title">Đơn hàng của Shop</div>
             <div className="ew-quick-card__sub">
               {totalOrdersCount} đơn con · xác nhận &amp; theo dõi
             </div>
@@ -244,7 +244,7 @@ export const SellerDashboardPage: React.FC = () => {
             <RotateCcw size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Yêu cầu trả hàng (S8)</div>
+            <div className="ew-quick-card__title">Yêu cầu trả hàng</div>
             <div className="ew-quick-card__sub">
               {requestedReturnsCount} yêu cầu đang mở
             </div>
@@ -260,7 +260,7 @@ export const SellerDashboardPage: React.FC = () => {
             <UserCog size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Hồ sơ Người bán (S9)</div>
+            <div className="ew-quick-card__title">Hồ sơ Người bán</div>
             <div className="ew-quick-card__sub">
               Hoa hồng sàn {sellerProfile?.commissionRate ?? 5}% · thông tin doanh nghiệp
             </div>

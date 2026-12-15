@@ -16,19 +16,22 @@ public class ReviewService : IReviewService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<CreateReviewRequestDto> _createValidator;
     private readonly IRecommendationCacheInvalidator? _cacheInvalidator;
+    private readonly INotificationService? _notificationService;
 
     public ReviewService(
         IReviewRepository reviewRepository,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<CreateReviewRequestDto> createValidator,
-        IRecommendationCacheInvalidator? cacheInvalidator = null)
+        IRecommendationCacheInvalidator? cacheInvalidator = null,
+        INotificationService? notificationService = null)
     {
         _reviewRepository = reviewRepository;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _createValidator = createValidator;
         _cacheInvalidator = cacheInvalidator;
+        _notificationService = notificationService;
     }
 
     public Task<ProductReviewsSummaryDto> GetProductReviewsAsync(
@@ -55,11 +58,12 @@ public class ReviewService : IReviewService
             throw new NotFoundException("OrderItem", request.OrderItemId);
         }
 
-        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered)
+        if (orderItem.SellerOrder.Status != SellerOrderStatuses.Delivered &&
+            orderItem.SellerOrder.Status != SellerOrderStatuses.Completed)
         {
             throw new BusinessException(
                 ErrorCodes.BusinessRuleViolation,
-                "Chỉ có thể đánh giá sản phẩm sau khi đơn hàng đã được giao thành công.",
+                "Chỉ có thể đánh giá sản phẩm sau khi đơn hàng đã được giao thành công hoặc hoàn tất.",
                 409);
         }
 
@@ -88,6 +92,32 @@ public class ReviewService : IReviewService
         };
 
         await _reviewRepository.AddAsync(review, cancellationToken);
+        if (_notificationService != null)
+        {
+            if (orderItem.SellerOrder?.Seller != null)
+            {
+                await _notificationService.CreateForUserAsync(
+                    orderItem.SellerOrder.Seller.UserId,
+                    NotificationTypes.SellerNewReview,
+                    $"Đánh giá {request.Rating}★ mới cho '{orderItem.ProductNameSnapshot}'",
+                    string.IsNullOrWhiteSpace(review.Comment)
+                        ? $"Khách hàng đã đánh giá {request.Rating}/5 sao cho sản phẩm '{orderItem.ProductNameSnapshot}'."
+                        : $"Khách hàng đánh giá {request.Rating}/5 sao: \"{review.Comment}\"",
+                    "/seller/products",
+                    cancellationToken: cancellationToken);
+            }
+
+            if (request.Rating <= 2)
+            {
+                await _notificationService.CreateForRolesAsync(
+                    [RoleNames.Admin],
+                    NotificationTypes.AdminReviewFlagged,
+                    $"Đánh giá thấp ({request.Rating}★) cần kiểm duyệt",
+                    $"Sản phẩm '{orderItem.ProductNameSnapshot}' vừa nhận đánh giá {request.Rating}/5 sao từ khách hàng.",
+                    "/admin/reviews",
+                    cancellationToken);
+            }
+        }
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         _cacheInvalidator?.InvalidateUser(customerId);
 

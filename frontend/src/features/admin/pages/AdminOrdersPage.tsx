@@ -7,6 +7,7 @@ import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusTimeline } from "@/components/common/StatusTimeline";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { Input } from "@/components/ui/Input";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
@@ -34,18 +35,20 @@ export const AdminOrdersPage: React.FC = () => {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const ordersQuery = useQuery({
-    queryKey: ["admin", "orders", { statusFilter, fromDate, toDate, search: query.trim() }],
+    queryKey: ["admin", "orders", { statusFilter, fromDate, toDate, search: query.trim(), page, pageSize }],
     queryFn: () =>
       operationsApiService.getAdminOrders({
         status: statusFilter !== "ALL" ? statusFilter : undefined,
         search: query.trim() || undefined,
         from: fromDate ? `${fromDate}T00:00:00Z` : undefined,
         to: toDate ? `${toDate}T23:59:59Z` : undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -61,8 +64,8 @@ export const AdminOrdersPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Đơn hàng toàn sàn (A4)"
-        subtitle="Tra cứu toàn bộ đơn tổng (Orders) → các đơn con theo từng shop (SellerOrders) → dòng hàng, thanh toán và vận đơn trực tiếp từ MySQL."
+        title="Đơn hàng toàn sàn"
+        subtitle="Tra cứu toàn bộ đơn hàng tổng, các đơn con theo từng gian hàng, thanh toán và vận đơn trên sàn."
         badge={
           <span className="ew-chip">
             <Lock size={12} aria-hidden="true" />
@@ -75,7 +78,10 @@ export const AdminOrdersPage: React.FC = () => {
         <div className="ew-toolbar__search">
           <SearchInput
             value={query}
-            onChange={setQuery}
+            onChange={(val) => {
+              setQuery(val);
+              setPage(1);
+            }}
             placeholder="Tìm mã đơn tổng (ORD-...), tên người nhận hoặc SĐT..."
             ariaLabel="Tìm đơn hàng toàn sàn"
           />
@@ -85,7 +91,10 @@ export const AdminOrdersPage: React.FC = () => {
             aria-label="Lọc trạng thái đơn tổng"
             value={statusFilter}
             options={ORDER_STATUS_OPTIONS}
-            onChange={(e) => setStatusFilter(e.target.value as "ALL" | OrderStatus)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as "ALL" | OrderStatus);
+              setPage(1);
+            }}
           />
         </div>
         <div className="ew-date-range">
@@ -200,6 +209,21 @@ export const AdminOrdersPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {ordersQuery.data && ordersQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={ordersQuery.data.page}
+                pageSize={ordersQuery.data.pageSize}
+                totalItems={ordersQuery.data.totalItems}
+                totalPages={ordersQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 

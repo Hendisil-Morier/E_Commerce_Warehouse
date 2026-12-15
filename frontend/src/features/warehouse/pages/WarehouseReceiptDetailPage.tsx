@@ -23,6 +23,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { RECEIPT_TYPE_LABELS } from "@/types/operations";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 export const WarehouseReceiptDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -30,6 +31,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
   const receiptId = Number(id);
 
   const [modalMode, setModalMode] = useState<"CONFIRM" | "CANCEL" | null>(null);
@@ -115,7 +117,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
     <section>
       <Link to={ROUTES.WAREHOUSE_RECEIPTS} className="ew-back-link">
         <ArrowLeft size={15} aria-hidden="true" />
-        <span>Quay lại Danh sách phiếu nhập (W5a)</span>
+        <span>Quay lại Danh sách phiếu nhập</span>
       </Link>
 
       <PageHeader
@@ -132,19 +134,21 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
               >
                 Hủy phiếu Draft
               </Button>
-              <Button
-                variant="primary"
-                leftIcon={isSelfCreated ? <Lock size={16} /> : <CheckCircle2 size={16} />}
-                disabled={isSelfCreated}
-                title={
-                  isSelfCreated
-                    ? "Người tạo phiếu không được tự xác nhận (SELF_APPROVAL_NOT_ALLOWED)"
-                    : undefined
-                }
-                onClick={() => setModalMode("CONFIRM")}
-              >
-                Xác nhận nhập kho
-              </Button>
+              {isWarehouseManager && (
+                <Button
+                  variant="primary"
+                  leftIcon={isSelfCreated ? <Lock size={16} /> : <CheckCircle2 size={16} />}
+                  disabled={isSelfCreated}
+                  title={
+                    isSelfCreated
+                      ? "Người tạo phiếu không được tự xác nhận (SELF_APPROVAL_NOT_ALLOWED)"
+                      : undefined
+                  }
+                  onClick={() => setModalMode("CONFIRM")}
+                >
+                  Xác nhận nhập kho
+                </Button>
+              )}
             </>
           ) : undefined
         }
@@ -158,7 +162,7 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
           </div>
           <div>
             Bạn (<strong>{currentUser?.fullName}</strong>) là người tạo phiếu nhập này. Theo ràng buộc{" "}
-            <code>CK_Receipts_Separation</code>, vui lòng đăng nhập bằng tài khoản Quản lý kho thứ 2 để xác nhận nhập kho.
+            quy tắc tách quyền, vui lòng đăng nhập bằng tài khoản Quản lý kho thứ 2 để xác nhận nhập kho.
           </div>
         </div>
       )}
@@ -172,9 +176,13 @@ export const WarehouseReceiptDetailPage: React.FC = () => {
           <div>
             Xác nhận bởi <strong>{receipt.confirmedByName ?? `User #${receipt.confirmedBy}`}</strong> lúc{" "}
             <span className="ks-tabular">{formatDate(receipt.confirmedAt)}</span>. Tồn kho đã được cộng và bút toán đã ghi vào{" "}
-            <Link to={ROUTES.WAREHOUSE_STOCK_MOVEMENTS} style={{ textDecoration: "underline", fontWeight: 700 }}>
-              Thẻ kho (W4)
-            </Link>
+            {isWarehouseManager ? (
+              <Link to={ROUTES.WAREHOUSE_STOCK_MOVEMENTS} style={{ textDecoration: "underline", fontWeight: 700 }}>
+                Thẻ kho
+              </Link>
+            ) : (
+              <strong>Thẻ kho</strong>
+            )}
             .
           </div>
         </div>

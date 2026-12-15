@@ -41,7 +41,7 @@ public class DashboardRepository : IDashboardRepository
             cancellationToken);
 
         var totalRevenue = await FilterRevenueEligibleSellerOrders(_context.SellerOrders)
-            .SumAsync(so => (decimal?)so.Subtotal, cancellationToken) ?? 0m;
+            .SumAsync(so => (decimal?)(so.Subtotal > so.ShopDiscountAmount ? so.Subtotal - so.ShopDiscountAmount : 0m), cancellationToken) ?? 0m;
 
         var pendingRefunds = await _context.Refunds.CountAsync(r => r.RefundStatus == RefundStatuses.Pending, cancellationToken);
         var pendingRefundAmount = await _context.Refunds
@@ -81,18 +81,19 @@ public class DashboardRepository : IDashboardRepository
             so => so.SellerId == sellerId && so.Status == SellerOrderStatuses.Pending,
             cancellationToken);
         var completedOrders = await _context.SellerOrders.CountAsync(
-            so => so.SellerId == sellerId && so.Status == SellerOrderStatuses.Delivered,
+            so => so.SellerId == sellerId && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed),
             cancellationToken);
 
         var totalRevenue = await FilterRevenueEligibleSellerOrders(
                 _context.SellerOrders.Where(so => so.SellerId == sellerId))
-            .SumAsync(so => (decimal?)so.Subtotal, cancellationToken) ?? 0m;
+            .SumAsync(so => (decimal?)(so.Subtotal > so.ShopDiscountAmount ? so.Subtotal - so.ShopDiscountAmount : 0m), cancellationToken) ?? 0m;
 
         var openReturns = await _context.ReturnRequests.CountAsync(
             rr => rr.SellerOrder.SellerId == sellerId
                && (rr.Status == ReturnStatuses.Requested
                 || rr.Status == ReturnStatuses.Approved
-                || rr.Status == ReturnStatuses.ItemsReceived),
+                || rr.Status == ReturnStatuses.ItemsReceived
+                || rr.Status == ReturnStatuses.Inspected),
             cancellationToken);
 
         var lowStockVariantCount = await _context.ProductVariants
@@ -101,7 +102,7 @@ public class DashboardRepository : IDashboardRepository
             {
                 v.VariantId,
                 Available = _context.Inventories
-                    .Where(i => i.VariantId == v.VariantId && i.Location.IsSellable)
+                    .Where(i => i.VariantId == v.VariantId && i.Location.IsSellable && i.Location.IsActive && i.Location.Warehouse.IsActive)
                     .Sum(i => (int?)(i.QuantityOnHand - i.QuantityReserved)) ?? 0
             })
             .CountAsync(x => x.Available <= lowStockThreshold, cancellationToken);
@@ -141,7 +142,7 @@ public class DashboardRepository : IDashboardRepository
 
         var lowStockItems = await _context.Inventories
             .AsNoTracking()
-            .Where(i => i.Location.IsSellable && (i.QuantityOnHand - i.QuantityReserved) <= lowStockThreshold)
+            .Where(i => i.Location.IsSellable && i.Location.IsActive && i.Location.Warehouse.IsActive && (i.QuantityOnHand - i.QuantityReserved) <= lowStockThreshold)
             .OrderBy(i => i.QuantityOnHand - i.QuantityReserved)
             .Take(20)
             .Select(i => new LowStockAlertItemDto

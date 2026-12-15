@@ -1,11 +1,18 @@
+import * as signalR from "@microsoft/signalr";
 import { API_ENDPOINTS } from "@/constants/endpoints";
-import axiosClient from "@/lib/axios";
+import axiosClient, { API_BASE_URL } from "@/lib/axios";
+import { useAuthStore } from "@/stores/authStore";
 import type {
   NotificationDto,
   NotificationPagedResult,
   NotificationQuery,
   NotificationUnreadCountDto,
 } from "@/types/notification";
+
+function resolveNotificationHubUrl(): string {
+  const base = API_BASE_URL.replace(/\/+$/, "");
+  return `${base}/hubs/notifications`;
+}
 
 export const notificationService = {
   async getMyNotifications(
@@ -42,5 +49,15 @@ export const notificationService = {
       API_ENDPOINTS.NOTIFICATIONS.READ_ALL
     );
     return response.data;
+  },
+
+  createHubConnection(): signalR.HubConnection {
+    return new signalR.HubConnectionBuilder()
+      .withUrl(resolveNotificationHubUrl(), {
+        accessTokenFactory: () => useAuthStore.getState().accessToken ?? "",
+      })
+      .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
+      .configureLogging(signalR.LogLevel.Warning)
+      .build();
   },
 };

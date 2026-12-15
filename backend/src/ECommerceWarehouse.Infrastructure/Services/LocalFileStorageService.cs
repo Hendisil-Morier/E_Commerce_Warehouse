@@ -18,9 +18,22 @@ public class LocalFileStorageService : IFileStorageService
         _options = options;
     }
 
-    public async Task<StoredFileResult> SaveProductImageAsync(
+    public Task<StoredFileResult> SaveProductImageAsync(
         Stream content,
         string canonicalExtension,
+        CancellationToken cancellationToken = default)
+        => SaveImageToCategoryAsync(content, canonicalExtension, "products", cancellationToken);
+
+    public Task<StoredFileResult> SaveAvatarImageAsync(
+        Stream content,
+        string canonicalExtension,
+        CancellationToken cancellationToken = default)
+        => SaveImageToCategoryAsync(content, canonicalExtension, "avatars", cancellationToken);
+
+    private async Task<StoredFileResult> SaveImageToCategoryAsync(
+        Stream content,
+        string canonicalExtension,
+        string categoryFolder,
         CancellationToken cancellationToken = default)
     {
         var normalizedExtension = (canonicalExtension ?? string.Empty).Trim().ToLowerInvariant();
@@ -40,7 +53,7 @@ public class LocalFileStorageService : IFileStorageService
         var randomFileName = $"{Guid.NewGuid():N}{normalizedExtension}";
 
         var rootFullPath = Path.GetFullPath(_options.ResolvedRootPath);
-        var targetDirectory = Path.GetFullPath(Path.Combine(rootFullPath, "products", yearSegment, monthSegment));
+        var targetDirectory = Path.GetFullPath(Path.Combine(rootFullPath, categoryFolder, yearSegment, monthSegment));
         var destinationPath = Path.GetFullPath(Path.Combine(targetDirectory, randomFileName));
 
         if (!destinationPath.StartsWith(rootFullPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -63,7 +76,7 @@ public class LocalFileStorageService : IFileStorageService
             writtenBytes = output.Length;
         }
 
-        var url = $"{_options.NormalizedRequestPath}/products/{yearSegment}/{monthSegment}/{randomFileName}";
+        var url = $"{_options.NormalizedRequestPath}/{categoryFolder}/{yearSegment}/{monthSegment}/{randomFileName}";
         return new StoredFileResult(randomFileName, url, writtenBytes);
     }
 }

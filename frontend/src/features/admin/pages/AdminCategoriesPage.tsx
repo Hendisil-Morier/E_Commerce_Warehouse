@@ -234,8 +234,8 @@ export const AdminCategoriesPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Quản lý danh mục (A8)"
-        subtitle="Cây danh mục sản phẩm đồng bộ trực tiếp với API quản trị /api/v1/admin/categories (bao gồm cả danh mục đang ẩn)."
+        title="Quản lý danh mục"
+        subtitle="Quản lý cây danh mục sản phẩm trên toàn sàn (bao gồm cả danh mục đang hiển thị và tạm ẩn)."
         actions={
           <Button
             variant="primary"
@@ -335,6 +335,7 @@ export const AdminCategoriesPage: React.FC = () => {
                           variant="secondary"
                           size="sm"
                           leftIcon={<Power size={13} />}
+                          disabled={toggleStatusMutation.isPending}
                           onClick={() => handleToggleActive(cat)}
                         >
                           {cat.isActive ? "Ẩn" : "Hiện"}

@@ -104,7 +104,9 @@ public class SettlementRepository : ISettlementRepository
             .FirstOrDefaultAsync(cancellationToken);
 
     public Task<SellerSettlement?> GetByIdAsync(long settlementId, CancellationToken cancellationToken = default)
-        => _context.SellerSettlements.FirstOrDefaultAsync(x => x.SettlementId == settlementId, cancellationToken);
+        => _context.SellerSettlements
+            .Include(x => x.Seller)
+            .FirstOrDefaultAsync(x => x.SettlementId == settlementId, cancellationToken);
 
     public Task<Domain.Entities.Seller.Seller?> GetSellerForUpdateAsync(long sellerId, CancellationToken cancellationToken = default)
         => _context.Sellers.FirstOrDefaultAsync(s => s.SellerId == sellerId, cancellationToken);
@@ -118,14 +120,15 @@ public class SettlementRepository : ISettlementRepository
         return await _context.SellerOrders
             .AsNoTracking()
             .Where(so => so.SellerId == sellerId
-                && so.Status == SellerOrderStatuses.Delivered
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed)
                 && so.CreatedAt >= periodStart
                 && so.CreatedAt <= periodEnd
                 && !_context.SellerSettlementItems.Any(si => si.SellerOrderId == so.SellerOrderId)
                 && !so.ReturnRequests.Any(rr =>
                     rr.Status == ReturnStatuses.Requested
                     || rr.Status == ReturnStatuses.Approved
-                    || rr.Status == ReturnStatuses.ItemsReceived))
+                    || rr.Status == ReturnStatuses.ItemsReceived
+                    || rr.Status == ReturnStatuses.Inspected))
             .Select(so => new EligibleSettlementOrderData
             {
                 SellerOrderId = so.SellerOrderId,
@@ -150,13 +153,14 @@ public class SettlementRepository : ISettlementRepository
 
         var totalDeliveredGross = await _context.SellerOrders
             .AsNoTracking()
-            .Where(so => so.SellerId == sellerId && so.Status == SellerOrderStatuses.Delivered)
+            .Where(so => so.SellerId == sellerId
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed))
             .SumAsync(so => (decimal?)(so.Subtotal - so.ShopDiscountAmount), cancellationToken) ?? 0m;
 
         var unsettled = await _context.SellerOrders
             .AsNoTracking()
             .Where(so => so.SellerId == sellerId
-                && so.Status == SellerOrderStatuses.Delivered
+                && (so.Status == SellerOrderStatuses.Delivered || so.Status == SellerOrderStatuses.Completed)
                 && !_context.SellerSettlementItems.Any(si => si.SellerOrderId == so.SellerOrderId))
             .Select(so => new
             {

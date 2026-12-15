@@ -49,6 +49,9 @@ public class OrderRepository : IOrderRepository
             .Include(ci => ci.Cart)
             .Include(ci => ci.Variant)
                 .ThenInclude(v => v.Product)
+                    .ThenInclude(p => p.Category)
+            .Include(ci => ci.Variant)
+                .ThenInclude(v => v.Product)
                     .ThenInclude(p => p.Shop)
                         .ThenInclude(s => s.Seller)
             .Where(ci => ci.Cart.UserId == customerId);
@@ -489,6 +492,7 @@ public class OrderRepository : IOrderRepository
             .Query()
             .Include(so => so.Items)
             .Include(so => so.Seller)
+            .Include(so => so.ReturnRequests)
             .LoadAsync(cancellationToken);
 
         await _context.Entry(order)
@@ -682,13 +686,35 @@ public class OrderRepository : IOrderRepository
     public async Task<SellerOrder?> GetSellerOrderWithOrderAsync(
         long sellerOrderId,
         CancellationToken cancellationToken = default)
-        => await _context.SellerOrders
+    {
+        // Khi đang ở trong transaction, khóa dòng Order cha (FOR UPDATE) trước để đồng bộ thứ tự khóa với OrderService,
+        // chặn race condition giữa Seller xác nhận/hủy đơn và Customer hủy đơn hoặc hoàn tiền trùng lặp.
+        if (_context.Database.CurrentTransaction != null)
+        {
+            var orderId = await _context.SellerOrders
+                .AsNoTracking()
+                .Where(so => so.SellerOrderId == sellerOrderId)
+                .Select(so => (long?)so.OrderId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!orderId.HasValue)
+            {
+                return null;
+            }
+
+            await _context.Orders
+                .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {orderId.Value} FOR UPDATE")
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return await _context.SellerOrders
             .Include(so => so.Items)
             .Include(so => so.Order)
                 .ThenInclude(o => o.SellerOrders)
             .Include(so => so.Order)
                 .ThenInclude(o => o.Payments)
             .FirstOrDefaultAsync(so => so.SellerOrderId == sellerOrderId, cancellationToken);
+    }
 
     public async Task<List<Order>> GetExpiredPendingOrdersAsync(
         DateTime utcNow,
@@ -706,11 +732,18 @@ public class OrderRepository : IOrderRepository
         DateTime cutoffUtc,
         CancellationToken cancellationToken = default)
         => await _context.SellerOrders
+            .Include(so => so.Seller)
             .Include(so => so.Order)
                 .ThenInclude(o => o.SellerOrders)
             .Include(so => so.Shipments)
+            .Include(so => so.ReturnRequests)
             .Where(so =>
                 so.Status == SellerOrderStatuses.Delivered &&
+                !so.ReturnRequests.Any(r =>
+                    r.Status == ReturnStatuses.Requested ||
+                    r.Status == ReturnStatuses.Approved ||
+                    r.Status == ReturnStatuses.ItemsReceived ||
+                    r.Status == ReturnStatuses.Inspected) &&
                 so.Shipments.Any(s =>
                     s.ShippingStatus == ShippingStatuses.Delivered &&
                     s.DeliveredAt != null &&

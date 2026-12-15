@@ -1,4 +1,5 @@
 import React from "react";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Table, type TableColumn } from "@/components/ui/Table";
@@ -44,23 +45,14 @@ export const AdminUsersTable: React.FC<AdminUsersTableProps> = ({
       header: "Người dùng",
       render: (item: AdminUserListItem) => (
         <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-          <div
-            style={{
-              width: "2.5rem",
-              height: "2.5rem",
-              borderRadius: "50%",
-              backgroundColor: "var(--color-primary-light, #E6F4F1)",
-              color: "var(--color-primary, #0E7C66)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontWeight: 700,
-              fontSize: "1rem",
-              flexShrink: 0,
-            }}
-          >
-            {item.fullName.charAt(0).toUpperCase()}
-          </div>
+          <UserAvatar
+            src={item.avatarUrl}
+            name={item.fullName}
+            size={40}
+            rounded="full"
+            backgroundColor="var(--color-primary-light, #E6F4F1)"
+            color="var(--color-primary, #0E7C66)"
+          />
           <div>
             <div style={{ fontWeight: 600, color: "var(--color-dark, #1F2937)" }}>
               {item.fullName}

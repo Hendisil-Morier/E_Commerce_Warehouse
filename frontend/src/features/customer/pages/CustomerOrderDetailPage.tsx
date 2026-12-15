@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CheckCircle2, Copy, CreditCard, MapPin, QrCode, RefreshCw, Star, Store, XCircle } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, CheckCircle2, Copy, MapPin, QrCode, RefreshCw, RotateCcw, Star, Store, XCircle } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
+import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -15,13 +16,12 @@ import {
   useCancelSellerOrderMutation,
   useConfirmReceivedMutation,
   useMyOrderDetail,
-  usePayOrderMutation,
 } from "@/features/customer/hooks/useOrders";
 import { useToast } from "@/hooks/useToast";
 import { orderService, type SePayQrInfoDto } from "@/services/order.service";
 import { promotionService } from "@/services/promotion.service";
 import { reviewService } from "@/services/review.service";
-import type { PaymentMethod } from "@/types/order";
+import type { OrderSellerOrderDto } from "@/types/order";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatCurrency, formatDate, resolveAssetUrl } from "@/utils/formatters";
 import { OrderTrackingSection } from "@/features/customer/components/OrderTrackingSection";
@@ -38,13 +38,76 @@ export const CustomerOrderDetailPage: React.FC = () => {
   const cancelMutation = useCancelOrderMutation();
   const cancelSellerOrderMutation = useCancelSellerOrderMutation();
   const confirmReceivedMutation = useConfirmReceivedMutation();
-  const payMutation = usePayOrderMutation();
+
+  const myReturnsQuery = useQuery({
+    queryKey: ["orders", "my-returns"],
+    queryFn: () => orderService.getMyReturns({ page: 1, pageSize: 50 }),
+    enabled: Number.isFinite(orderId) && orderId > 0,
+  });
+
+  const [returnTarget, setReturnTarget] = useState<OrderSellerOrderDto | null>(null);
+  const [returnReason, setReturnReason] = useState("");
+  const [returnQuantities, setReturnQuantities] = useState<Record<number, number>>({});
+  const [returnImages, setReturnImages] = useState<string[]>([]);
+  const [uploadingReturnImg, setUploadingReturnImg] = useState(false);
+
+  const createReturnMutation = useMutation({
+    mutationFn: () => {
+      const items = Object.entries(returnQuantities)
+        .map(([itemId, qty]) => ({ orderItemId: Number(itemId), quantity: qty }))
+        .filter((x) => x.quantity > 0);
+      return orderService.createReturnRequest(returnTarget!.sellerOrderId, {
+        reason: returnReason.trim(),
+        items,
+        imageUrls: returnImages.length > 0 ? returnImages : undefined,
+      });
+    },
+    onSuccess: (created) => {
+      toast.success(`Đã gửi yêu cầu trả hàng ${created.requestCode}. Shop sẽ sớm phản hồi.`);
+      setReturnTarget(null);
+      setReturnReason("");
+      setReturnQuantities({});
+      setReturnImages([]);
+      void queryClient.invalidateQueries({ queryKey: ["orders"] });
+      void refetch();
+    },
+    onError: (err) => toast.error(getErrorMessage(err)),
+  });
+
+  const handleOpenReturnModal = (so: OrderSellerOrderDto) => {
+    setReturnTarget(so);
+    setReturnReason("");
+    setReturnImages([]);
+    const initialQty: Record<number, number> = {};
+    for (const item of so.items) {
+      initialQty[item.orderItemId] = item.quantity;
+    }
+    setReturnQuantities(initialQty);
+  };
+
+  const handleUploadReturnImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (returnImages.length >= 5) {
+      toast.error("Tối đa 5 ảnh bằng chứng cho mỗi yêu cầu trả hàng.");
+      return;
+    }
+    setUploadingReturnImg(true);
+    try {
+      const uploaded = await promotionService.uploadEvidenceImage(file);
+      setReturnImages((prev) => [...prev, uploaded.url]);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setUploadingReturnImg(false);
+      e.target.value = "";
+    }
+  };
 
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelTargetSellerOrderId, setCancelTargetSellerOrderId] = useState<number | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [confirmReceivedTargetId, setConfirmReceivedTargetId] = useState<number | null>(null);
-  const [vnPayLoading, setVnPayLoading] = useState(false);
   const [sePayQr, setSePayQr] = useState<SePayQrInfoDto | null>(null);
   const [sePayLoading, setSePayLoading] = useState(false);
   const [checkingSePay, setCheckingSePay] = useState(false);
@@ -157,7 +220,7 @@ export const CustomerOrderDetailPage: React.FC = () => {
     order.orderStatus !== "Expired" &&
     order.orderStatus !== "Completed" &&
     !order.sellerOrders.some((so) =>
-      ["Shipped", "Delivered"].includes(so.status)
+      ["Shipped", "Delivered", "Completed", "DeliveryFailed", "Returned"].includes(so.status)
     );
 
   const handleOpenSePayQr = async () => {
@@ -206,30 +269,6 @@ export const CustomerOrderDetailPage: React.FC = () => {
       }, 1800);
     } catch {
       toast.error("Không thể sao chép tự động, vui lòng bôi đen để copy.");
-    }
-  };
-
-  const handlePayVnPay = async () => {
-    setVnPayLoading(true);
-    try {
-      const res = await orderService.createVnPayUrl(order.orderId);
-      window.location.href = res.paymentUrl;
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-      setVnPayLoading(false);
-    }
-  };
-
-  const handlePay = async () => {
-    const method = (order.payments[0]?.paymentMethod as PaymentMethod | undefined) ?? "BankTransfer";
-    try {
-      await payMutation.mutateAsync({
-        orderId: order.orderId,
-        payload: { paymentMethod: method },
-      });
-      toast.success("Thanh toán đơn hàng thành công!");
-    } catch (err) {
-      toast.error(getErrorMessage(err));
     }
   };
 
@@ -300,35 +339,15 @@ export const CustomerOrderDetailPage: React.FC = () => {
 
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
           {canPay && (
-            <>
-              <Button
-                variant="primary"
-                size="md"
-                leftIcon={<QrCode size={16} />}
-                loading={sePayLoading}
-                onClick={() => void handleOpenSePayQr()}
-              >
-                Chuyển khoản VietQR
-              </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                leftIcon={<CreditCard size={16} />}
-                loading={vnPayLoading}
-                onClick={() => void handlePayVnPay()}
-              >
-                VNPay Sandbox
-              </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                leftIcon={<CreditCard size={16} />}
-                loading={payMutation.isPending}
-                onClick={() => void handlePay()}
-              >
-                Xác nhận nhanh (Test)
-              </Button>
-            </>
+            <Button
+              variant="primary"
+              size="md"
+              leftIcon={<QrCode size={16} />}
+              loading={sePayLoading}
+              onClick={() => void handleOpenSePayQr()}
+            >
+              Chuyển khoản VietQR
+            </Button>
           )}
           {canCancel && (
             <Button
@@ -404,6 +423,10 @@ export const CustomerOrderDetailPage: React.FC = () => {
             so.status
           );
         const canConfirmPackage = so.status === "Delivered";
+        const existingReturn = (myReturnsQuery.data?.items ?? []).find(
+          (r) => r.sellerOrderId === so.sellerOrderId
+        );
+        const canRequestReturn = so.status === "Delivered" && !existingReturn;
 
         return (
           <div key={so.sellerOrderId} className="ks-cart-shop-card">
@@ -413,6 +436,21 @@ export const CustomerOrderDetailPage: React.FC = () => {
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                 <StatusBadge status={so.status} domain="sellerOrder" />
+                {existingReturn && (
+                  <span style={{ fontSize: "12px", color: "#b45309", fontWeight: 600 }}>
+                    Trả hàng ({existingReturn.requestCode}): {existingReturn.status}
+                  </span>
+                )}
+                {canRequestReturn && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<RotateCcw size={14} />}
+                    onClick={() => handleOpenReturnModal(so)}
+                  >
+                    Yêu cầu trả hàng
+                  </Button>
+                )}
                 {canConfirmPackage && (
                   <Button
                     variant="primary"
@@ -470,6 +508,7 @@ export const CustomerOrderDetailPage: React.FC = () => {
                           });
                           setReviewRating(5);
                           setReviewComment("");
+                          setReviewImages([]);
                         }}
                       >
                         {reviewedItemIds.includes(item.orderItemId) ? "Đã đánh giá" : "Đánh giá"}
@@ -824,6 +863,131 @@ export const CustomerOrderDetailPage: React.FC = () => {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={returnTarget !== null}
+        title={returnTarget ? `Yêu cầu trả hàng · ${returnTarget.sellerBusinessName}` : "Yêu cầu trả hàng"}
+        onClose={() => setReturnTarget(null)}
+      >
+        {returnTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const hasItem = Object.values(returnQuantities).some((q) => q > 0);
+              if (!hasItem) {
+                toast.error("Vui lòng chọn ít nhất 1 sản phẩm với số lượng > 0.");
+                return;
+              }
+              if (!returnReason.trim()) {
+                toast.error("Vui lòng nhập lý do trả hàng.");
+                return;
+              }
+              createReturnMutation.mutate();
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: "14px" }}
+          >
+            <FormField label="Chọn sản phẩm và số lượng cần trả" required>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {returnTarget.items.map((item) => (
+                  <div
+                    key={item.orderItemId}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "12px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "1px solid var(--color-border)",
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: "13px" }}>{item.productName}</div>
+                      <div style={{ fontSize: "12px", color: "var(--color-muted)" }}>
+                        SKU: {item.sku} · Đã mua: {item.quantity}
+                      </div>
+                    </div>
+                    <div style={{ width: "86px" }}>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={item.quantity}
+                        value={String(returnQuantities[item.orderItemId] ?? 0)}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(item.quantity, Number(e.target.value) || 0));
+                          setReturnQuantities((prev) => ({ ...prev, [item.orderItemId]: v }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </FormField>
+
+            <FormField label="Lý do trả hàng / hoàn tiền" required>
+              <Textarea
+                required
+                rows={3}
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                placeholder="Mô tả rõ tình trạng sản phẩm (lỗi kỹ thuật, sai mẫu, hư hỏng khi vận chuyển...)"
+              />
+            </FormField>
+
+            <FormField label="Ảnh bằng chứng (tối đa 5 ảnh)">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingReturnImg || returnImages.length >= 5}
+                onChange={(e) => void handleUploadReturnImage(e)}
+              />
+              {returnImages.length > 0 && (
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                  {returnImages.map((url, idx) => (
+                    <div key={`${url}-${idx}`} style={{ position: "relative" }}>
+                      <img
+                        src={resolveAssetUrl(url)}
+                        alt={`Bằng chứng ${idx + 1}`}
+                        style={{ width: "64px", height: "64px", objectFit: "cover", borderRadius: "6px", border: "1px solid var(--color-border)" }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setReturnImages((prev) => prev.filter((_, i) => i !== idx))}
+                        style={{
+                          position: "absolute",
+                          top: "-6px",
+                          right: "-6px",
+                          width: "20px",
+                          height: "20px",
+                          borderRadius: "50%",
+                          border: "none",
+                          background: "#dc2626",
+                          color: "#fff",
+                          cursor: "pointer",
+                          fontSize: "12px",
+                          lineHeight: 1,
+                        }}
+                        aria-label="Xóa ảnh"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </FormField>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <Button type="button" variant="secondary" onClick={() => setReturnTarget(null)}>
+                Đóng
+              </Button>
+              <Button type="submit" variant="primary" loading={createReturnMutation.isPending}>
+                Gửi yêu cầu trả hàng
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

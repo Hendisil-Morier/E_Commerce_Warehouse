@@ -161,6 +161,7 @@ export const SellerVouchersPage: React.FC = () => {
                       size="sm"
                       variant={v.isActive ? "danger" : "primary"}
                       leftIcon={<Power size={14} />}
+                      disabled={toggleMutation.isPending}
                       onClick={() => toggleMutation.mutate({ id: v.voucherId, isActive: !v.isActive })}
                     >
                       {v.isActive ? "Tắt" : "Bật"}
@@ -179,6 +180,14 @@ export const SellerVouchersPage: React.FC = () => {
             e.preventDefault();
             if (!shopId) {
               toast.error("Vui lòng chọn gian hàng áp dụng.");
+              return;
+            }
+            if (discountType === "Percentage" && Number(discountValue) > 100) {
+              toast.error("Phần trăm giảm giá không được vượt quá 100%.");
+              return;
+            }
+            if (startTime && endTime && new Date(endTime) <= new Date(startTime)) {
+              toast.error("Thời điểm kết thúc phải sau thời điểm bắt đầu.");
               return;
             }
             createMutation.mutate();

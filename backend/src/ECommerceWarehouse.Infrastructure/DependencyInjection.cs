@@ -44,10 +44,6 @@ public static class DependencyInjection
         services.AddSingleton(recommendationOptions);
         services.AddSingleton<IRecommendationCacheInvalidator, RecommendationCacheInvalidator>();
 
-        var vnPayOptions = BuildVnPayOptions(configuration);
-        services.AddSingleton(vnPayOptions);
-        services.AddScoped<IVnPayService, VnPayService>();
-
         var sePayOptions = BuildSePayOptions(configuration);
         services.AddSingleton(sePayOptions);
         services.AddScoped<ISePayService, SePayService>();
@@ -253,31 +249,6 @@ public static class DependencyInjection
             options.RecommendationCacheMinutes = recTtl;
         if (int.TryParse(section[nameof(RecommendationOptions.PopularFallbackCacheMinutes)], out var popTtl) && popTtl > 0)
             options.PopularFallbackCacheMinutes = popTtl;
-
-        return options;
-    }
-
-    private static VnPayOptions BuildVnPayOptions(IConfiguration configuration)
-    {
-        var section = configuration.GetSection(VnPayOptions.SectionName);
-        var options = new VnPayOptions();
-
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.TmnCode)]))
-            options.TmnCode = section[nameof(VnPayOptions.TmnCode)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.HashSecret)]))
-            options.HashSecret = section[nameof(VnPayOptions.HashSecret)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.BaseUrl)]))
-            options.BaseUrl = section[nameof(VnPayOptions.BaseUrl)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.ReturnUrl)]))
-            options.ReturnUrl = section[nameof(VnPayOptions.ReturnUrl)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Version)]))
-            options.Version = section[nameof(VnPayOptions.Version)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Command)]))
-            options.Command = section[nameof(VnPayOptions.Command)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.CurrCode)]))
-            options.CurrCode = section[nameof(VnPayOptions.CurrCode)]!.Trim();
-        if (!string.IsNullOrWhiteSpace(section[nameof(VnPayOptions.Locale)]))
-            options.Locale = section[nameof(VnPayOptions.Locale)]!.Trim();
 
         return options;
     }

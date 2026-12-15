@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { CheckCircle2, KeyRound, Mail, MapPin, Plus, Save, ShieldCheck, Store, Trash2, User } from "lucide-react";
+import { CheckCircle2, KeyRound, Mail, MapPin, Pencil, Plus, Save, ShieldCheck, Store, Trash2, User } from "lucide-react";
+import { AvatarUploader } from "@/components/common/AvatarUploader";
 import { EmptyState } from "@/components/common/EmptyState";
+import { UserAvatar } from "@/components/common/UserAvatar";
 import { Button } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
@@ -14,6 +16,7 @@ import {
   useDeleteAddress,
   useMyAddresses,
   useSetDefaultAddress,
+  useUpdateAddress,
 } from "@/features/customer/hooks/useAddresses";
 import {
   useChangePassword,
@@ -25,13 +28,6 @@ import { AddressMapPicker } from "@/features/customer/components/AddressMapPicke
 import { useAuthStore } from "@/stores/authStore";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { getUserRoles, hasRole, ROLE_LABELS, ROLES } from "@/utils/roleUtils";
-
-function getInitials(fullName: string | undefined): string {
-  if (!fullName?.trim()) return "KH";
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 export const CustomerAccountPage: React.FC = () => {
   const location = useLocation();
@@ -64,10 +60,13 @@ export const CustomerAccountPage: React.FC = () => {
 
   const { data: addresses = [], isLoading: addrLoading } = useMyAddresses();
   const createAddress = useCreateAddress();
+  const updateAddress = useUpdateAddress();
   const deleteAddress = useDeleteAddress();
   const setDefaultAddress = useSetDefaultAddress();
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<number | null>(null);
+  const [editingIsDefault, setEditingIsDefault] = useState(false);
   const [recipientName, setRecipientName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [province, setProvince] = useState("");
@@ -77,30 +76,61 @@ export const CustomerAccountPage: React.FC = () => {
   const [addrLatitude, setAddrLatitude] = useState<number | null>(null);
   const [addrLongitude, setAddrLongitude] = useState<number | null>(null);
 
-  const handleCreateAddress = async (e: React.FormEvent) => {
+  const resetAddressForm = () => {
+    setEditingAddressId(null);
+    setEditingIsDefault(false);
+    setRecipientName("");
+    setPhoneNumber("");
+    setProvince("");
+    setDistrict("");
+    setWard("");
+    setStreetAddress("");
+    setAddrLatitude(null);
+    setAddrLongitude(null);
+  };
+
+  const openAddAddressModal = () => {
+    resetAddressForm();
+    setShowAddModal(true);
+  };
+
+  const openEditAddressModal = (addr: (typeof addresses)[number]) => {
+    setEditingAddressId(addr.addressId);
+    setEditingIsDefault(addr.isDefault);
+    setRecipientName(addr.recipientName);
+    setPhoneNumber(addr.phoneNumber);
+    setProvince(addr.province);
+    setDistrict(addr.district);
+    setWard(addr.ward);
+    setStreetAddress(addr.streetAddress);
+    setAddrLatitude(addr.latitude ?? null);
+    setAddrLongitude(addr.longitude ?? null);
+    setShowAddModal(true);
+  };
+
+  const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
+    const payload = {
+      recipientName: recipientName.trim(),
+      phoneNumber: phoneNumber.trim(),
+      province: province.trim(),
+      district: district.trim(),
+      ward: ward.trim(),
+      streetAddress: streetAddress.trim(),
+      latitude: addrLatitude,
+      longitude: addrLongitude,
+      isDefault: editingAddressId ? editingIsDefault : addresses.length === 0,
+    };
     try {
-      await createAddress.mutateAsync({
-        recipientName: recipientName.trim(),
-        phoneNumber: phoneNumber.trim(),
-        province: province.trim(),
-        district: district.trim(),
-        ward: ward.trim(),
-        streetAddress: streetAddress.trim(),
-        latitude: addrLatitude,
-        longitude: addrLongitude,
-        isDefault: addresses.length === 0,
-      });
+      if (editingAddressId) {
+        await updateAddress.mutateAsync({ addressId: editingAddressId, payload });
+        toast.success("Đã cập nhật địa chỉ nhận hàng.");
+      } else {
+        await createAddress.mutateAsync(payload);
+        toast.success("Đã thêm địa chỉ nhận hàng.");
+      }
       setShowAddModal(false);
-      setRecipientName("");
-      setPhoneNumber("");
-      setProvince("");
-      setDistrict("");
-      setWard("");
-      setStreetAddress("");
-      setAddrLatitude(null);
-      setAddrLongitude(null);
-      toast.success("Đã thêm địa chỉ nhận hàng.");
+      resetAddressForm();
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
@@ -163,6 +193,22 @@ export const CustomerAccountPage: React.FC = () => {
               </Button>
             </div>
 
+            <div
+              style={{
+                padding: "16px",
+                borderRadius: "10px",
+                border: "1px solid var(--color-border)",
+                backgroundColor: "#f8fafc",
+                marginBottom: "18px",
+              }}
+            >
+              <AvatarUploader
+                avatarUrl={profile ? profile.avatarUrl : user?.avatarUrl}
+                fullName={profile?.fullName ?? user?.fullName}
+                size={76}
+              />
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -170,18 +216,8 @@ export const CustomerAccountPage: React.FC = () => {
                   .mutateAsync({
                     fullName: fullName.trim(),
                     phoneNumber: phoneNumberProfile.trim() || null,
-                    avatarUrl: profile?.avatarUrl ?? null,
                   })
-                  .then((updated) => {
-                    if (user) {
-                      useAuthStore.setState({
-                        user: {
-                          ...user,
-                          fullName: updated.fullName,
-                          phoneNumber: updated.phoneNumber ?? undefined,
-                        },
-                      });
-                    }
+                  .then(() => {
                     toast.success("Đã cập nhật thông tin hồ sơ.");
                   })
                   .catch((err) => toast.error(getErrorMessage(err)));
@@ -266,6 +302,14 @@ export const CustomerAccountPage: React.FC = () => {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (newPassword.length < 6) {
+                    toast.error("Mật khẩu mới phải có tối thiểu 6 ký tự.");
+                    return;
+                  }
+                  if (newPassword !== confirmPassword) {
+                    toast.error("Mật khẩu xác nhận không khớp.");
+                    return;
+                  }
                   void changePassword
                     .mutateAsync({ currentPassword, newPassword, confirmPassword })
                     .then(() => {
@@ -303,23 +347,13 @@ export const CustomerAccountPage: React.FC = () => {
           {/* Right: Member Summary & Roles Card */}
           <aside className="ew-card" style={{ padding: "22px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-              <div
-                style={{
-                  width: "54px",
-                  height: "54px",
-                  borderRadius: "10px",
-                  backgroundColor: "var(--color-forest-900)",
-                  color: "#ffffff",
-                  fontSize: "18px",
-                  fontWeight: 800,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                {getInitials(user?.fullName)}
-              </div>
+              <UserAvatar
+                src={profile ? profile.avatarUrl : user?.avatarUrl}
+                name={profile?.fullName ?? user?.fullName}
+                size={54}
+                rounded="md"
+                fontSize={18}
+              />
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: "16px", fontWeight: 700, color: "var(--color-dark)" }}>
                   {user?.fullName || "Tài khoản"}
@@ -405,7 +439,7 @@ export const CustomerAccountPage: React.FC = () => {
               variant="primary"
               size="sm"
               leftIcon={<Plus size={15} />}
-              onClick={() => setShowAddModal(true)}
+              onClick={openAddAddressModal}
             >
               Thêm địa chỉ mới
             </Button>
@@ -419,7 +453,7 @@ export const CustomerAccountPage: React.FC = () => {
               title="Bạn chưa lưu địa chỉ nhận hàng nào"
               description="Thêm địa chỉ nhận hàng để đặt hàng nhanh hơn trong các lần mua sắm tiếp theo."
               action={
-                <Button variant="primary" size="md" leftIcon={<Plus size={15} />} onClick={() => setShowAddModal(true)}>
+                <Button variant="primary" size="md" leftIcon={<Plus size={15} />} onClick={openAddAddressModal}>
                   Thêm địa chỉ đầu tiên
                 </Button>
               }
@@ -470,6 +504,14 @@ export const CustomerAccountPage: React.FC = () => {
                       </Button>
                     )}
                     <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Pencil size={14} />}
+                      onClick={() => openEditAddressModal(addr)}
+                    >
+                      Sửa
+                    </Button>
+                    <Button
                       variant="danger"
                       size="sm"
                       leftIcon={<Trash2 size={14} />}
@@ -491,11 +533,14 @@ export const CustomerAccountPage: React.FC = () => {
 
           <Modal
             open={showAddModal}
-            title="Thêm địa chỉ nhận hàng"
-            onClose={() => setShowAddModal(false)}
+            title={editingAddressId ? "Chỉnh sửa địa chỉ nhận hàng" : "Thêm địa chỉ nhận hàng"}
+            onClose={() => {
+              setShowAddModal(false);
+              resetAddressForm();
+            }}
           >
             <form
-              onSubmit={(e) => void handleCreateAddress(e)}
+              onSubmit={(e) => void handleSaveAddress(e)}
               style={{ display: "flex", flexDirection: "column", gap: "12px" }}
             >
               <FormField label="Họ tên người nhận" required>
@@ -530,7 +575,7 @@ export const CustomerAccountPage: React.FC = () => {
                 <Button type="button" variant="secondary" onClick={() => setShowAddModal(false)}>
                   Hủy
                 </Button>
-                <Button type="submit" variant="primary" loading={createAddress.isPending}>
+                <Button type="submit" variant="primary" loading={createAddress.isPending || updateAddress.isPending}>
                   Lưu địa chỉ
                 </Button>
               </div>

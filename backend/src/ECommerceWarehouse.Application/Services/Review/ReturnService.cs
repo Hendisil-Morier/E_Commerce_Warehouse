@@ -155,15 +155,26 @@ public class ReturnService : IReturnService
             };
 
             await _returnRepository.AddAsync(returnRequest, ct);
-            if (_notificationService != null && sellerOrder.Seller != null)
+            if (_notificationService != null)
             {
-                await _notificationService.CreateForUserAsync(
-                    sellerOrder.Seller.UserId,
-                    NotificationTypes.SellerReturnRequested,
+                if (sellerOrder.Seller != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        sellerOrder.Seller.UserId,
+                        NotificationTypes.SellerReturnRequested,
+                        $"Yêu cầu trả hàng mới {returnRequest.RequestCode}",
+                        $"Khách hàng đã gửi yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId}.",
+                        "/seller/returns",
+                        cancellationToken: ct);
+                }
+
+                await _notificationService.CreateForRolesAsync(
+                    [RoleNames.Admin],
+                    NotificationTypes.AdminReturnRequested,
                     $"Yêu cầu trả hàng mới {returnRequest.RequestCode}",
-                    $"Khách hàng đã gửi yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId}.",
-                    "/seller/returns",
-                    cancellationToken: ct);
+                    $"Khách hàng đã tạo yêu cầu trả hàng cho đơn con #{sellerOrder.SellerOrderId} ({sellerOrder.Order.OrderCode}).",
+                    "/admin/returns",
+                    ct);
             }
             await _unitOfWork.SaveChangesAsync(ct);
             createdReturnId = returnRequest.ReturnRequestId;
@@ -535,7 +546,29 @@ public class ReturnService : IReturnService
                     var lockedPayment = await _refundRepository.GetPaymentForUpdateAsync(paidPayment.PaymentId, ct)
                         ?? paidPayment;
 
-                    var refundAmount = rr.Items.Sum(i => i.OrderItem.UnitPrice * i.Quantity);
+                    var rawItemsTotal = rr.Items.Sum(i => i.OrderItem.UnitPrice * i.Quantity);
+                    var soSubtotal = rr.SellerOrder.Subtotal;
+                    var soNetAfterShopDiscount = Math.Max(0m, soSubtotal - rr.SellerOrder.ShopDiscountAmount);
+                    var afterShopDiscount = soSubtotal > 0m
+                        ? Math.Round(rawItemsTotal * (soNetAfterShopDiscount / soSubtotal), 2, MidpointRounding.AwayFromZero)
+                        : rawItemsTotal;
+
+                    var order = rr.SellerOrder.Order;
+                    decimal refundAmount = afterShopDiscount;
+                    if (order != null && order.DiscountAmount > 0m)
+                    {
+                        var totalShopDiscounts = order.SellerOrders != null && order.SellerOrders.Count > 0
+                            ? order.SellerOrders.Sum(s => s.ShopDiscountAmount)
+                            : rr.SellerOrder.ShopDiscountAmount;
+                        var platformDiscount = Math.Max(0m, order.DiscountAmount - totalShopDiscounts);
+                        var orderNetGoods = Math.Max(0m, order.Subtotal - totalShopDiscounts);
+                        if (platformDiscount > 0m && orderNetGoods > 0m)
+                        {
+                            var platformRatio = Math.Clamp((orderNetGoods - platformDiscount) / orderNetGoods, 0m, 1m);
+                            refundAmount = Math.Round(afterShopDiscount * platformRatio, 2, MidpointRounding.AwayFromZero);
+                        }
+                    }
+
                     var existingRefunds = await _refundRepository.GetTotalNonRejectedRefundsForPaymentAsync(lockedPayment.PaymentId, ct);
 
                     if (existingRefunds + refundAmount > lockedPayment.Amount)
@@ -556,6 +589,28 @@ public class ReturnService : IReturnService
                         RefundStatus = RefundStatuses.Pending,
                         CreatedAt = now
                     }, ct);
+
+                    if (_notificationService != null)
+                    {
+                        await _notificationService.CreateForRolesAsync(
+                            [RoleNames.Admin],
+                            NotificationTypes.AdminRefundPending,
+                            $"Yêu cầu hoàn tiền mới từ đơn trả hàng {rr.RequestCode}",
+                            $"Kho đã kiểm định xong hàng hoàn. Số tiền hoàn chờ Admin duyệt: {refundAmount:N0}₫.",
+                            "/admin/refunds",
+                            ct);
+                    }
+                }
+
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForUserAsync(
+                        rr.CustomerId,
+                        NotificationTypes.ReturnUpdated,
+                        $"Hoàn tất kiểm định hàng hoàn {rr.RequestCode}",
+                        "Kho đã hoàn tất kiểm định kiện hàng hoàn trả của bạn và chuyển sang bước xử lý hoàn tiền.",
+                        $"/orders/{rr.SellerOrder?.OrderId}",
+                        cancellationToken: ct);
                 }
             }
 

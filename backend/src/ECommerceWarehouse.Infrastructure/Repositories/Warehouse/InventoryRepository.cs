@@ -21,16 +21,19 @@ public class InventoryRepository : IInventoryRepository
         long locationId,
         long variantId,
         CancellationToken cancellationToken = default)
-        => await _context.Inventories
-            .FirstOrDefaultAsync(i => i.LocationId == locationId && i.VariantId == variantId, cancellationToken);
+        => _context.Inventories.Local.FirstOrDefault(i => i.LocationId == locationId && i.VariantId == variantId)
+           ?? await _context.Inventories
+               .FirstOrDefaultAsync(i => i.LocationId == locationId && i.VariantId == variantId, cancellationToken);
 
     public async Task<Inventory?> GetByIdAsync(long inventoryId, CancellationToken cancellationToken = default)
         => await _context.Inventories
+            .AsNoTracking()
             .FirstOrDefaultAsync(i => i.InventoryId == inventoryId, cancellationToken);
 
     public async Task<WarehouseLocation?> GetLocationByIdAsync(long locationId, CancellationToken cancellationToken = default)
         => await _context.WarehouseLocations
             .AsNoTracking()
+            .Include(l => l.Warehouse)
             .FirstOrDefaultAsync(l => l.LocationId == locationId, cancellationToken);
 
     public async Task AddInventoryAsync(Inventory inventory, CancellationToken cancellationToken = default)

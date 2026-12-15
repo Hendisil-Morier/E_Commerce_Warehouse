@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, Eye, Plus, RotateCcw, ShieldAlert } from "lucide-react";
@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -31,13 +32,17 @@ export const WarehouseReceiptsPage: React.FC = () => {
     defaults: { status: "ALL", q: "" },
   });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const receiptsQuery = useQuery({
-    queryKey: ["warehouse", "receipts", { search: filters.q.trim() }],
+    queryKey: ["warehouse", "receipts", { status: filters.status, search: filters.q.trim(), page, pageSize }],
     queryFn: () =>
       warehouseService.getReceipts({
+        status: filters.status !== "ALL" ? filters.status : undefined,
         search: filters.q.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -54,7 +59,7 @@ export const WarehouseReceiptsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Danh sách phiếu nhập kho (W5a)"
+        title="Danh sách phiếu nhập kho"
         subtitle="Quản lý phiếu nhập hàng từ Người bán vào Kho sàn theo luồng Draft → Confirmed (tách quyền người tạo ≠ người xác nhận)."
         actions={
           <Button
@@ -62,7 +67,7 @@ export const WarehouseReceiptsPage: React.FC = () => {
             leftIcon={<Plus size={16} />}
             onClick={() => navigate(ROUTES.WAREHOUSE_RECEIPT_NEW)}
           >
-            Tạo phiếu nhập (W5b)
+            Tạo phiếu nhập
           </Button>
         }
       />
@@ -205,6 +210,21 @@ export const WarehouseReceiptsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {receiptsQuery.data && receiptsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={receiptsQuery.data.page}
+                pageSize={receiptsQuery.data.pageSize}
+                totalItems={receiptsQuery.data.totalItems}
+                totalPages={receiptsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </section>

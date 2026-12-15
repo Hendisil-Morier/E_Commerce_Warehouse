@@ -15,17 +15,20 @@ public class SePayService : ISePayService
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUser _currentUser;
     private readonly SePayOptions _options;
+    private readonly INotificationService? _notificationService;
 
     public SePayService(
         ApplicationDbContext context,
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
-        SePayOptions options)
+        SePayOptions options,
+        INotificationService? notificationService = null)
     {
         _context = context;
         _unitOfWork = unitOfWork;
         _currentUser = currentUser;
         _options = options;
+        _notificationService = notificationService;
     }
 
     public async Task<SePayQrInfoResponseDto> GetOrderQrInfoAsync(
@@ -191,9 +194,32 @@ public class SePayService : ISePayService
                 return;
             }
 
-            var order = await _context.Orders
-                .FromSqlInterpolated($"SELECT * FROM Orders WHERE REPLACE(OrderCode, '-', '') = {normalizedToken} FOR UPDATE")
-                .FirstOrDefaultAsync(ct);
+            Order? order = null;
+            if (normalizedToken.Length == 23 &&
+                normalizedToken.StartsWith("ORD", StringComparison.OrdinalIgnoreCase))
+            {
+                var canonicalOrderCode = $"ORD-{normalizedToken.Substring(3, 14)}-{normalizedToken.Substring(17, 6)}";
+                order = await _context.Orders
+                    .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderCode = {canonicalOrderCode} FOR UPDATE")
+                    .FirstOrDefaultAsync(ct);
+            }
+
+            if (order == null)
+            {
+                // Fallback cho mã đơn tùy biến (không khóa toàn bảng): tra cứu OrderId chỉ đọc trước, rồi mới FOR UPDATE theo khóa chính
+                var matchedOrderId = await _context.Orders
+                    .AsNoTracking()
+                    .Where(o => o.OrderCode.Replace("-", "") == normalizedToken)
+                    .Select(o => (long?)o.OrderId)
+                    .FirstOrDefaultAsync(ct);
+
+                if (matchedOrderId.HasValue)
+                {
+                    order = await _context.Orders
+                        .FromSqlInterpolated($"SELECT * FROM Orders WHERE OrderId = {matchedOrderId.Value} FOR UPDATE")
+                        .FirstOrDefaultAsync(ct);
+                }
+            }
 
             if (order == null)
             {
@@ -294,6 +320,39 @@ public class SePayService : ISePayService
                     ChangedBy = null,
                     CreatedAt = now
                 }, ct);
+
+                if (_notificationService != null)
+                {
+                    await _context.Entry(order)
+                        .Collection(o => o.SellerOrders)
+                        .Query()
+                        .Include(so => so.Seller)
+                        .LoadAsync(ct);
+
+                    await _notificationService.CreateForUserAsync(
+                        order.CustomerId,
+                        NotificationTypes.OrderConfirmed,
+                        $"Thanh toán đơn hàng {order.OrderCode} thành công",
+                        $"Hệ thống đã nhận chuyển khoản VietQR/SePay ({payload.TransferAmount:N0} VND). Đơn hàng đang chờ người bán xác nhận.",
+                        $"/orders/{order.OrderId}",
+                        sendCustomerEmailIfImportant: true,
+                        ct);
+
+                    var sellerUserIds = order.SellerOrders
+                        .Where(so => so.Seller != null)
+                        .Select(so => so.Seller.UserId)
+                        .Distinct();
+                    foreach (var sellerUserId in sellerUserIds)
+                    {
+                        await _notificationService.CreateForUserAsync(
+                            sellerUserId,
+                            NotificationTypes.SellerNewOrder,
+                            $"Đơn hàng mới {order.OrderCode} (đã thanh toán)",
+                            "Khách hàng đã hoàn tất chuyển khoản VietQR/SePay cho đơn hàng mới, vui lòng kiểm tra và xác nhận.",
+                            "/seller/orders",
+                            cancellationToken: ct);
+                    }
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(ct);

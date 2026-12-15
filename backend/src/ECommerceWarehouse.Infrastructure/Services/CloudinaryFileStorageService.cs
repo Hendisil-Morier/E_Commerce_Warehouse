@@ -34,9 +34,22 @@ public class CloudinaryFileStorageService : IFileStorageService
         _logger = logger;
     }
 
-    public async Task<StoredFileResult> SaveProductImageAsync(
+    public Task<StoredFileResult> SaveProductImageAsync(
         Stream content,
         string canonicalExtension,
+        CancellationToken cancellationToken = default)
+        => SaveImageToCategoryAsync(content, canonicalExtension, "products", cancellationToken);
+
+    public Task<StoredFileResult> SaveAvatarImageAsync(
+        Stream content,
+        string canonicalExtension,
+        CancellationToken cancellationToken = default)
+        => SaveImageToCategoryAsync(content, canonicalExtension, "avatars", cancellationToken);
+
+    private async Task<StoredFileResult> SaveImageToCategoryAsync(
+        Stream content,
+        string canonicalExtension,
+        string categoryFolder,
         CancellationToken cancellationToken = default)
     {
         var normalizedExtension = NormalizeExtension(canonicalExtension);
@@ -56,7 +69,7 @@ public class CloudinaryFileStorageService : IFileStorageService
         var baseFolder = string.IsNullOrWhiteSpace(_options.Folder)
             ? "ecommerce-warehouse"
             : _options.Folder.Trim().Trim('/');
-        var folder = $"{baseFolder}/products/{yearSegment}/{monthSegment}";
+        var folder = $"{baseFolder}/{categoryFolder}/{yearSegment}/{monthSegment}";
         var publicId = Guid.NewGuid().ToString("N");
         var randomFileName = $"{publicId}{normalizedExtension}";
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();

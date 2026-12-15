@@ -17,6 +17,7 @@ public class StockCountService : IStockCountService
     private readonly ICurrentUser _currentUser;
     private readonly IValidator<CreateStockCountRequestDto> _createValidator;
     private readonly IValidator<RecordStockCountRequestDto> _recordValidator;
+    private readonly INotificationService? _notificationService;
 
     public StockCountService(
         IStockCountRepository stockCountRepository,
@@ -24,7 +25,8 @@ public class StockCountService : IStockCountService
         IUnitOfWork unitOfWork,
         ICurrentUser currentUser,
         IValidator<CreateStockCountRequestDto> createValidator,
-        IValidator<RecordStockCountRequestDto> recordValidator)
+        IValidator<RecordStockCountRequestDto> recordValidator,
+        INotificationService? notificationService = null)
     {
         _stockCountRepository = stockCountRepository;
         _inventoryLedgerService = inventoryLedgerService;
@@ -32,6 +34,7 @@ public class StockCountService : IStockCountService
         _currentUser = currentUser;
         _createValidator = createValidator;
         _recordValidator = recordValidator;
+        _notificationService = notificationService;
     }
 
     public Task<PagedResult<StockCountListItemDto>> GetStockCountsAsync(
@@ -124,47 +127,70 @@ public class StockCountService : IStockCountService
         await _recordValidator.ValidateAndThrowAsync(request, cancellationToken);
         _ = _currentUser.UserId ?? throw BusinessException.Unauthorized();
 
-        var count = await _stockCountRepository.GetByIdWithDetailsAsync(stockCountId, cancellationToken)
-            ?? throw new NotFoundException("StockCount", stockCountId);
-
-        if (count.Status != StockCountStatuses.Draft && count.Status != StockCountStatuses.Counting)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new BusinessException(
-                ErrorCodes.InvalidStatusTransition,
-                $"Không thể nhập kết quả kiểm kê ở trạng thái '{count.Status}'.",
-                409);
-        }
+            var count = await _stockCountRepository.GetByIdWithDetailsForUpdateAsync(stockCountId, ct)
+                ?? throw new NotFoundException("StockCount", stockCountId);
 
-        var detailMap = count.Details.ToDictionary(d => d.StockCountDetailId);
-        foreach (var item in request.Items)
-        {
-            if (!detailMap.TryGetValue(item.StockCountDetailId, out var detail))
-            {
-                throw new NotFoundException("StockCountDetail", item.StockCountDetailId);
-            }
-
-            detail.CountedQuantity = item.CountedQuantity;
-            detail.Reason = item.Reason?.Trim();
-        }
-
-        if (request.SubmitForApproval)
-        {
-            if (count.Details.Any(d => !d.CountedQuantity.HasValue))
+            if (count.Status != StockCountStatuses.Draft && count.Status != StockCountStatuses.Counting)
             {
                 throw new BusinessException(
-                    ErrorCodes.BusinessRuleViolation,
-                    "Phải nhập số lượng thực tế cho tất cả các dòng trước khi gửi duyệt.",
-                    400);
+                    ErrorCodes.InvalidStatusTransition,
+                    $"Không thể nhập kết quả kiểm kê ở trạng thái '{count.Status}'.",
+                    409);
             }
-            count.Status = StockCountStatuses.PendingApproval;
-        }
-        else
-        {
-            count.Status = StockCountStatuses.Counting;
-        }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return await GetByIdAsync(count.StockCountId, cancellationToken);
+            var pairs = count.Details
+                .Select(d => (d.LocationId, d.VariantId))
+                .Distinct()
+                .ToList();
+            var liveQuantities = await _stockCountRepository.GetSystemQuantitiesAsync(
+                count.WarehouseId, pairs, ct);
+
+            var detailMap = count.Details.ToDictionary(d => d.StockCountDetailId);
+            foreach (var item in request.Items)
+            {
+                if (!detailMap.TryGetValue(item.StockCountDetailId, out var detail))
+                {
+                    throw new NotFoundException("StockCountDetail", item.StockCountDetailId);
+                }
+
+                // Chụp tồn hệ thống tại thời điểm nhân viên kiểm đếm thực tế (BUG-H08 + chống lệch khi duyệt)
+                detail.SystemQuantity = liveQuantities.GetValueOrDefault((detail.LocationId, detail.VariantId), detail.SystemQuantity);
+                detail.CountedQuantity = item.CountedQuantity;
+                detail.Reason = item.Reason?.Trim();
+            }
+
+            if (request.SubmitForApproval)
+            {
+                if (count.Details.Any(d => !d.CountedQuantity.HasValue))
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        "Phải nhập số lượng thực tế cho tất cả các dòng trước khi gửi duyệt.",
+                        400);
+                }
+                count.Status = StockCountStatuses.PendingApproval;
+                if (_notificationService != null)
+                {
+                    await _notificationService.CreateForRolesAsync(
+                        [RoleNames.WarehouseManager],
+                        NotificationTypes.WarehouseStockCountPending,
+                        $"Phiếu kiểm kê {count.CountCode} chờ duyệt điều chỉnh",
+                        $"Kết quả kiểm kê {count.CountCode} đã được ghi nhận và gửi quản lý kho phê duyệt.",
+                        "/warehouse/stock-counts",
+                        ct);
+                }
+            }
+            else
+            {
+                count.Status = StockCountStatuses.Counting;
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        return await GetByIdAsync(stockCountId, cancellationToken);
     }
 
     public async Task<StockCountDetailDto> ApproveAsync(long stockCountId, CancellationToken cancellationToken = default)
@@ -203,7 +229,13 @@ public class StockCountService : IStockCountService
             foreach (var detail in count.Details)
             {
                 var currentOnHand = liveQuantities.GetValueOrDefault((detail.LocationId, detail.VariantId), 0);
-                detail.SystemQuantity = currentOnHand;
+                if (currentOnHand != detail.SystemQuantity)
+                {
+                    throw new BusinessException(
+                        ErrorCodes.BusinessRuleViolation,
+                        $"Tồn kho hệ thống tại vị trí #{detail.LocationId} (biến thể #{detail.VariantId}) đã biến động sau khi ghi nhận kiểm kê (lúc kiểm kê: {detail.SystemQuantity}, hiện tại: {currentOnHand}). Vui lòng kiểm kê lại trước khi duyệt.",
+                        409);
+                }
 
                 var counted = detail.CountedQuantity ?? currentOnHand;
                 var delta = counted - currentOnHand;

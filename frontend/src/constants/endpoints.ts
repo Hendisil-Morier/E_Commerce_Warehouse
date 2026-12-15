@@ -83,6 +83,7 @@ export const API_ENDPOINTS = {
   },
   USER_PROFILE: {
     BASE: "/api/v1/users/me",
+    AVATAR: "/api/v1/users/me/avatar",
     PASSWORD: "/api/v1/users/me/password",
   },
   ORDERS: {

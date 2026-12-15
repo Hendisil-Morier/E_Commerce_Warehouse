@@ -121,6 +121,8 @@ public class InventoryIssueRepository : IInventoryIssueRepository
             await _context.Entry(issue)
                 .Reference(i => i.SellerOrder)
                 .Query()
+                .Include(so => so!.Warehouse)
+                .Include(so => so!.Shipments)
                 .Include(so => so!.Order)
                     .ThenInclude(o => o.SellerOrders)
                 .Include(so => so!.Order)

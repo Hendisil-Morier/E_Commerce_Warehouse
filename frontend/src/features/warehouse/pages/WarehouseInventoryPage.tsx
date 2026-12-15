@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -14,10 +15,12 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { aiService } from "@/services/ai.service";
 import { warehouseService } from "@/services/warehouse.service";
+import { useAuthStore } from "@/stores/authStore";
 import { STORAGE_TYPE_META, type StorageType } from "@/types/operations";
 import type { StockoutRiskLevel } from "@/types/ai";
 import { getErrorMessage } from "@/utils/errorHandler";
 import { formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 const LOW_STOCK_THRESHOLD = 10;
 
@@ -31,6 +34,8 @@ const FORECAST_BADGE: Record<StockoutRiskLevel, { label: string; bg: string; col
 
 export const WarehouseInventoryPage: React.FC = () => {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
 
   const [warehouseFilter, setWarehouseFilter] = useState("ALL");
   const [zoneFilter, setZoneFilter] = useState<"ALL" | StorageType>("ALL");
@@ -45,20 +50,24 @@ export const WarehouseInventoryPage: React.FC = () => {
     queryFn: () => warehouseService.getWarehouses({ page: 1, pageSize: 100 }),
   });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
   const inventoryQuery = useQuery({
-    queryKey: ["warehouse", "inventory", { warehouseId: parsedWhId, search: query.trim() }],
+    queryKey: ["warehouse", "inventory", { warehouseId: parsedWhId, search: query.trim(), page, pageSize }],
     queryFn: () =>
       warehouseService.getInventory({
         warehouseId: parsedWhId,
         search: query.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
   const forecastQuery = useQuery({
     queryKey: ["warehouse", "ai-stockout-forecast", { warehouseId: parsedWhId }],
     queryFn: () => aiService.getWarehouseStockoutForecast({ warehouseId: parsedWhId }),
+    enabled: isWarehouseManager,
   });
 
   const warehouses = warehousesQuery.data?.items ?? [];
@@ -109,14 +118,14 @@ export const WarehouseInventoryPage: React.FC = () => {
     <section>
       <PageHeader
         title="Tồn kho theo vị trí"
-        subtitle="Tra cứu số lượng OnHand, Reserved và Available trực tiếp từ MySQL theo từng cặp (Vị trí kệ × Biến thể) kèm dự báo hết hàng 0-token."
+        subtitle="Tra cứu số lượng tồn thực, đang giữ chỗ và tồn khả dụng theo từng vị trí kệ & biến thể kèm dự báo hết hàng."
         actions={
           <Button
             variant="secondary"
             leftIcon={<History size={16} />}
             onClick={() => navigate(ROUTES.WAREHOUSE_STOCK_MOVEMENTS)}
           >
-            Mở Thẻ kho (W4)
+            Mở Thẻ kho
           </Button>
         }
       />
@@ -149,7 +158,7 @@ export const WarehouseInventoryPage: React.FC = () => {
           <span className="ew-kpi-value ew-kpi-value--primary ks-tabular">
             {forecastQuery.isLoading ? "…" : `${forecastSummary.safeCount} SKU`}
           </span>
-          <span className="ew-kpi-sub">Dự báo 0-token từ MySQL (WMA 7d/30d)</span>
+          <span className="ew-kpi-sub">Dự báo theo tốc độ bán 7 ngày / 30 ngày</span>
         </div>
       </div>
 
@@ -234,7 +243,7 @@ export const WarehouseInventoryPage: React.FC = () => {
           <EmptyState
             icon={<Boxes size={28} />}
             title="Không có bản ghi tồn kho phù hợp"
-            description="Thử chọn kho/phân khu khác hoặc kiểm tra phiếu nhập kho W5."
+            description="Thử chọn kho/phân khu khác hoặc kiểm tra phiếu nhập kho."
           />
         </div>
       ) : (
@@ -359,6 +368,21 @@ export const WarehouseInventoryPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {inventoryQuery.data && inventoryQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={inventoryQuery.data.page}
+                pageSize={inventoryQuery.data.pageSize}
+                totalItems={inventoryQuery.data.totalItems}
+                totalPages={inventoryQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -373,7 +397,7 @@ export const WarehouseInventoryPage: React.FC = () => {
         }
         onClose={() => setSelectedId(null)}
         footer={
-          selected ? (
+          selected && isWarehouseManager ? (
             <Button
               variant="primary"
               fullWidth
@@ -382,7 +406,7 @@ export const WarehouseInventoryPage: React.FC = () => {
                 navigate(`${ROUTES.WAREHOUSE_STOCK_MOVEMENTS}?variantId=${selected.variantId}&sku=${encodeURIComponent(selected.sku)}`)
               }
             >
-              Xem Thẻ kho biến động cho SKU {selected.sku} (W4)
+              Xem Thẻ kho biến động cho SKU {selected.sku}
             </Button>
           ) : undefined
         }

@@ -7,6 +7,7 @@ import { InspectionDrawer } from "@/components/common/InspectionDrawer";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ReasonActionModal } from "@/components/common/ReasonActionModal";
 import { Button } from "@/components/ui/Button";
+import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -33,6 +34,8 @@ export const AdminReturnsPage: React.FC = () => {
 
   const [statusFilter, setStatusFilter] = useState<"ALL" | ReturnStatus>("ALL");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [modalAction, setModalAction] = useState<{
     type: "APPROVE" | "REJECT";
@@ -40,12 +43,13 @@ export const AdminReturnsPage: React.FC = () => {
   } | null>(null);
 
   const returnsQuery = useQuery({
-    queryKey: ["admin", "returns", { search: query.trim() }],
+    queryKey: ["admin", "returns", { statusFilter, search: query.trim(), page, pageSize }],
     queryFn: () =>
       operationsApiService.getReturns({
+        status: statusFilter !== "ALL" ? statusFilter : undefined,
         search: query.trim() || undefined,
-        page: 1,
-        pageSize: 100,
+        page,
+        pageSize,
       }),
   });
 
@@ -94,8 +98,8 @@ export const AdminReturnsPage: React.FC = () => {
   return (
     <section>
       <PageHeader
-        title="Quản lý trả hàng toàn sàn (A5)"
-        subtitle="Giám sát mọi yêu cầu trả hàng trên toàn sàn trực tiếp từ MySQL và can thiệp Duyệt / Từ chối thay Seller khi cần."
+        title="Quản lý trả hàng toàn sàn"
+        subtitle="Giám sát mọi yêu cầu trả hàng trên toàn sàn và can thiệp Duyệt / Từ chối thay Người bán khi cần."
       />
 
       <div className="ew-tabs-bar" role="tablist" aria-label="Lọc trạng thái trả hàng toàn sàn">
@@ -219,6 +223,21 @@ export const AdminReturnsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          {returnsQuery.data && returnsQuery.data.totalItems > 0 && (
+            <div style={{ padding: "12px 16px", borderTop: "1px solid var(--color-border)" }}>
+              <Pagination
+                page={returnsQuery.data.page}
+                pageSize={returnsQuery.data.pageSize}
+                totalItems={returnsQuery.data.totalItems}
+                totalPages={returnsQuery.data.totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -259,7 +278,7 @@ export const AdminReturnsPage: React.FC = () => {
             </div>
 
             <div className="ew-drawer__section">
-              <span className="ew-drawer__section-title">Dòng hàng trả &amp; Kết quả kiểm kho (W9)</span>
+              <span className="ew-drawer__section-title">Dòng hàng trả &amp; Kết quả kiểm kho</span>
               {selected.items.map((it) => (
                 <div key={it.returnItemId} className="ew-line-item">
                   <div>

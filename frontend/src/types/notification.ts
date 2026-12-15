@@ -18,7 +18,7 @@ export interface NotificationPagedResult {
   items: NotificationDto[];
   page: number;
   pageSize: number;
-  totalCount: number;
+  totalItems: number;
   totalPages: number;
 }
 

@@ -4,6 +4,7 @@ import { Bell, CheckCheck, Circle } from "lucide-react";
 import {
   useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
+  useNotificationHubStatus,
   useNotifications,
   useUnreadNotificationCount,
 } from "@/features/notifications/hooks/useNotifications";
@@ -23,6 +24,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const hubStatus = useNotificationHubStatus();
   const { data: unreadData } = useUnreadNotificationCount();
   const { data: listData, isLoading, isError, refetch } = useNotifications(
     { page: 1, pageSize: 10 },
@@ -144,9 +146,36 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
               backgroundColor: "#f8fafc",
             }}
           >
-            <strong style={{ fontSize: "14px", color: "var(--color-dark)" }}>
-              Thông báo {unreadCount > 0 ? `(${unreadCount})` : ""}
-            </strong>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              <strong style={{ fontSize: "14px", color: "var(--color-dark)" }}>
+                Thông báo {unreadCount > 0 ? `(${unreadCount})` : ""}
+              </strong>
+              <span
+                title={
+                  hubStatus === "connected"
+                    ? "Đã kết nối thông báo trực tiếp (Real-time)"
+                    : "Đang đồng bộ định kỳ"
+                }
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  fontSize: "11px",
+                  fontWeight: 600,
+                  color: hubStatus === "connected" ? "#15803d" : "#64748b",
+                }}
+              >
+                <span
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "999px",
+                    backgroundColor: hubStatus === "connected" ? "#22c55e" : "#94a3b8",
+                  }}
+                />
+                {hubStatus === "connected" ? "Trực tiếp" : "Đồng bộ"}
+              </span>
+            </div>
             <button
               type="button"
               disabled={unreadCount === 0 || markAllMutation.isPending}

@@ -19,11 +19,15 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ROUTES } from "@/constants/routes";
 import { warehouseService } from "@/services/warehouse.service";
+import { useAuthStore } from "@/stores/authStore";
 import { ISSUE_TYPE_LABELS } from "@/types/operations";
 import { formatDate } from "@/utils/formatters";
+import { hasRole, ROLES } from "@/utils/roleUtils";
 
 export const WarehouseOverviewPage: React.FC = () => {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const isWarehouseManager = hasRole(currentUser, ROLES.WAREHOUSE_MANAGER);
 
   const dashboardQuery = useQuery({
     queryKey: ["warehouse", "dashboard"],
@@ -73,7 +77,7 @@ export const WarehouseOverviewPage: React.FC = () => {
     <section>
       <PageHeader
         title="Tổng quan vận hành kho (WMS)"
-        subtitle="Theo dõi nhanh phiếu xuất cần duyệt/soạn/xuất, phiếu nhập Draft chờ xác nhận tách quyền, tồn kho thấp và hàng trả chờ kiểm trực tiếp từ MySQL."
+        subtitle="Theo dõi nhanh phiếu xuất cần duyệt/soạn/xuất, phiếu nhập chờ xác nhận, tồn kho thấp và hàng trả chờ kiểm."
         actions={
           <>
             {primaryWarehouse && (
@@ -93,14 +97,14 @@ export const WarehouseOverviewPage: React.FC = () => {
                 leftIcon={<Barcode size={16} />}
                 onClick={() => navigate(`/warehouse/issues/${firstPickingIssue.issueId}/pick`)}
               >
-                Mở trạm soạn hàng (W7)
+                Mở trạm soạn hàng
               </Button>
             )}
           </>
         }
       />
 
-      {/* 5-KPI Strip matching W1 spec */}
+      {/* 5-KPI Strip */}
       <div className="ew-kpi-grid ew-kpi-grid--5">
         <button
           type="button"
@@ -174,7 +178,7 @@ export const WarehouseOverviewPage: React.FC = () => {
             <Warehouse size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Kho &amp; Vị trí (W2)</div>
+            <div className="ew-quick-card__title">Kho &amp; Vị trí</div>
             <div className="ew-quick-card__sub">
               {dashboard?.totalWarehouses ?? warehouses.length} kho sàn · {dashboard?.totalLocations ?? 0} vị trí kệ 7 phân khu
             </div>
@@ -190,26 +194,28 @@ export const WarehouseOverviewPage: React.FC = () => {
             <Boxes size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Tồn kho theo kệ (W3)</div>
+            <div className="ew-quick-card__title">Tồn kho theo kệ</div>
             <div className="ew-quick-card__sub">
               OnHand · Reserved · Available · {lowStockCount} SKU sắp hết
             </div>
           </div>
         </button>
 
-        <button
-          type="button"
-          className="ew-quick-card"
-          onClick={() => navigate(ROUTES.WAREHOUSE_STOCK_MOVEMENTS)}
-        >
-          <span className="ew-quick-card__icon ew-quick-card__icon--info">
-            <FileText size={18} aria-hidden="true" />
-          </span>
-          <div>
-            <div className="ew-quick-card__title">Thẻ kho sổ cái (W4)</div>
-            <div className="ew-quick-card__sub">Nhật ký bất biến OnHand / Reserved</div>
-          </div>
-        </button>
+        {isWarehouseManager && (
+          <button
+            type="button"
+            className="ew-quick-card"
+            onClick={() => navigate(ROUTES.WAREHOUSE_STOCK_MOVEMENTS)}
+          >
+            <span className="ew-quick-card__icon ew-quick-card__icon--info">
+              <FileText size={18} aria-hidden="true" />
+            </span>
+            <div>
+              <div className="ew-quick-card__title">Thẻ kho sổ cái</div>
+              <div className="ew-quick-card__sub">Nhật ký bất biến OnHand / Reserved</div>
+            </div>
+          </button>
+        )}
 
         <button
           type="button"
@@ -220,7 +226,7 @@ export const WarehouseOverviewPage: React.FC = () => {
             <Truck size={18} aria-hidden="true" />
           </span>
           <div>
-            <div className="ew-quick-card__title">Quản lý Vận đơn (W8)</div>
+            <div className="ew-quick-card__title">Quản lý Vận đơn</div>
             <div className="ew-quick-card__sub">GHN, GHTK, VTP, J&amp;T, SPX Express</div>
           </div>
         </button>
@@ -232,7 +238,7 @@ export const WarehouseOverviewPage: React.FC = () => {
           <div className="ew-card-head">
             <h2 className="ew-card-title">
               <ArrowUpFromLine size={17} color="var(--color-primary)" aria-hidden="true" />
-              <span>Hàng đợi Phiếu xuất kho (W6)</span>
+              <span>Hàng đợi Phiếu xuất kho</span>
             </h2>
             <Link to={ROUTES.WAREHOUSE_ISSUES} className="ew-back-link" style={{ marginBottom: 0 }}>
               <span>Xem tất cả</span>
@@ -296,7 +302,7 @@ export const WarehouseOverviewPage: React.FC = () => {
           <div className="ew-card-head">
             <h2 className="ew-card-title">
               <ArrowDownToLine size={17} color="var(--color-primary)" aria-hidden="true" />
-              <span>Phiếu nhập kho gần nhất (W5)</span>
+              <span>Phiếu nhập kho gần nhất</span>
             </h2>
             <Link to={ROUTES.WAREHOUSE_RECEIPTS} className="ew-back-link" style={{ marginBottom: 0 }}>
               <span>Xem tất cả</span>

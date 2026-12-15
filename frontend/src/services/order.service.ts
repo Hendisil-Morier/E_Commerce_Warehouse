@@ -149,28 +149,52 @@ export const orderService = {
     return response.data;
   },
 
-  async createVnPayUrl(orderId: number): Promise<{
-    orderId: number;
-    orderCode: string;
-    amount: number;
-    paymentUrl: string;
-  }> {
-    const response = await axiosClient.post<{
-      orderId: number;
-      orderCode: string;
-      amount: number;
-      paymentUrl: string;
-    }>(`/api/v1/payments/vnpay/create-url/${orderId}`);
-    return response.data;
-  },
-
   async getSePayQr(orderId: number): Promise<SePayQrInfoDto> {
     const response = await axiosClient.get<SePayQrInfoDto>(
       `/api/v1/payments/sepay/qr/${orderId}`
     );
     return response.data;
   },
+
+  async createReturnRequest(
+    sellerOrderId: number,
+    payload: {
+      reason: string;
+      items: Array<{ orderItemId: number; quantity: number }>;
+      imageUrls?: string[];
+    }
+  ): Promise<CustomerReturnRequestDto> {
+    const response = await axiosClient.post<CustomerReturnRequestDto>(
+      `/api/v1/seller-orders/${sellerOrderId}/returns`,
+      payload
+    );
+    return response.data;
+  },
+
+  async getMyReturns(params?: {
+    page?: number;
+    pageSize?: number;
+  }): Promise<OrderPagedResult<CustomerReturnRequestDto>> {
+    const response = await axiosClient.get<OrderPagedResult<CustomerReturnRequestDto>>(
+      "/api/v1/returns",
+      { params: { scope: "customer", page: 1, pageSize: 50, ...params } }
+    );
+    return response.data;
+  },
 };
+
+export interface CustomerReturnRequestDto {
+  returnRequestId: number;
+  requestCode: string;
+  sellerOrderId: number;
+  orderId: number;
+  orderCode: string;
+  reason: string;
+  status: string;
+  rejectReason?: string | null;
+  createdAt: string;
+  imageUrls?: string[];
+}
 
 export interface SePayQrInfoDto {
   orderId: number;

@@ -257,12 +257,12 @@ public sealed partial class SellerProductAiService : ISellerProductAiService
         var sb = new StringBuilder();
         sb.AppendLine("Hãy tạo bản nháp mô tả sản phẩm và gợi ý biến thể từ dữ liệu sau:");
         sb.AppendLine("<seller_input>");
-        sb.AppendLine($"- Gian hàng: {shopName}");
-        sb.AppendLine($"- Danh mục: {categoryPath}");
-        sb.AppendLine($"- Tên sản phẩm: {productName}");
+        sb.AppendLine($"- Gian hàng: {SanitizePromptField(shopName)}");
+        sb.AppendLine($"- Danh mục: {SanitizePromptField(categoryPath)}");
+        sb.AppendLine($"- Tên sản phẩm: {SanitizePromptField(productName)}");
         if (!string.IsNullOrWhiteSpace(keywords))
         {
-            sb.AppendLine($"- Đặc điểm / từ khóa nổi bật: {keywords}");
+            sb.AppendLine($"- Đặc điểm / từ khóa nổi bật: {SanitizePromptField(keywords)}");
         }
         if (referencePrice.HasValue)
         {
@@ -270,11 +270,17 @@ public sealed partial class SellerProductAiService : ISellerProductAiService
         }
         if (existingVariants.Count > 0)
         {
-            sb.AppendLine($"- Biến thể đã tồn tại (không gợi ý trùng): {string.Join(", ", existingVariants)}");
+            sb.AppendLine($"- Biến thể đã tồn tại (không gợi ý trùng): {string.Join(", ", existingVariants.Select(SanitizePromptField))}");
         }
         sb.AppendLine("</seller_input>");
         return sb.ToString();
     }
+
+    private static string SanitizePromptField(string? value)
+        => string.IsNullOrEmpty(value)
+            ? string.Empty
+            : value.Replace("<", "&lt;", StringComparison.Ordinal)
+                   .Replace(">", "&gt;", StringComparison.Ordinal);
 
     private static string SanitizeDescription(string? description)
     {

@@ -47,7 +47,7 @@ export interface ModerationFindingDto {
 export interface ProductModerationAiResult {
   productId: number;
   evaluatedUpdatedAt: string;
-  source: "RuleOnly" | "HybridRuleAndAi";
+  source: "RuleOnly" | "HybridRuleAndAi" | "RuleFallback";
   riskLevel: ModerationRiskLevel;
   riskScore: number;
   recommendedAction: ModerationRecommendedAction;

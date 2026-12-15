@@ -27,6 +27,20 @@ export function useCreateAddress() {
   });
 }
 
+export function useUpdateAddress() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (vars: { addressId: number; payload: CreateAddressRequest }) =>
+      addressService.updateAddress(vars.addressId, vars.payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ADDRESS_QUERY_KEYS.myAddresses,
+      });
+    },
+  });
+}
+
 export function useDeleteAddress() {
   const queryClient = useQueryClient();
 

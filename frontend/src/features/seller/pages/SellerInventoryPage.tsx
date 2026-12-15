@@ -112,7 +112,7 @@ export const SellerInventoryPage: React.FC = () => {
     <section>
       <PageHeader
         title="Tồn kho của tôi"
-        subtitle="Theo dõi số lượng tồn thực tế, đang giữ chỗ và tồn khả dụng của từng biến thể trực tiếp từ MySQL kèm dự báo hết hàng 0-token."
+        subtitle="Theo dõi số lượng tồn thực tế, đang giữ chỗ và tồn khả dụng của từng biến thể kèm dự báo hết hàng."
       />
 
       <div className="ew-kpi-grid">

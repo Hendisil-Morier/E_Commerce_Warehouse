@@ -38,10 +38,10 @@ public class PaymentsController : ControllerBase
     }
 
     /// <summary>
-    /// Callback thanh toán trực tuyến sandbox idempotent (chốt Paid & xác nhận đơn hàng, yêu cầu Customer chủ đơn hoặc Admin)
+    /// Callback xác nhận thanh toán trực tuyến idempotent (chỉ dành cho Admin đối soát thủ công; VietQR SePay sử dụng webhook riêng có xác thực Apikey)
     /// </summary>
     [HttpPost("/api/v1/payments/callback/{provider}")]
-    [Authorize(Roles = $"{RoleNames.Customer},{RoleNames.Admin}")]
+    [Authorize(Policy = RoleNames.Admin)]
     [ProducesResponseType(typeof(PaymentDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

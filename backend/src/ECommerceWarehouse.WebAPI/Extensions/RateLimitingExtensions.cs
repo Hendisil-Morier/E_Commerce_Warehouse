@@ -22,6 +22,10 @@ public static class RateLimitingExtensions
     public const string AuthLoginPolicy = "auth-login";
     public const string AuthRegisterPolicy = "auth-register";
     public const string AuthRefreshPolicy = "auth-refresh";
+    public const string ForgotPasswordPolicy = "ForgotPasswordPolicy";
+    public const string FileUploadPolicy = "file-upload";
+    public const string AuthSensitivePolicy = "auth-sensitive";
+    public const string PaymentWebhookPolicy = "payment-webhook";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -130,6 +134,53 @@ public static class RateLimitingExtensions
                         QueueLimit = 0
                     }));
 
+            options.AddPolicy(ForgotPasswordPolicy, context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetIpPartitionKey(context, "forgot-password"),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(FileUploadPolicy, context =>
+                RateLimitPartition.GetSlidingWindowLimiter(
+                    partitionKey: GetPartitionKey(context, "upload"),
+                    factory: _ => new SlidingWindowRateLimiterOptions
+                    {
+                        PermitLimit = 15,
+                        Window = TimeSpan.FromMinutes(1),
+                        SegmentsPerWindow = 4,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(AuthSensitivePolicy, context =>
+                RateLimitPartition.GetSlidingWindowLimiter(
+                    partitionKey: GetPartitionKey(context, "auth-sensitive"),
+                    factory: _ => new SlidingWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
+                        Window = TimeSpan.FromMinutes(1),
+                        SegmentsPerWindow = 4,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(PaymentWebhookPolicy, context =>
+                RateLimitPartition.GetSlidingWindowLimiter(
+                    partitionKey: GetIpPartitionKey(context, "payment-webhook"),
+                    factory: _ => new SlidingWindowRateLimiterOptions
+                    {
+                        PermitLimit = 60,
+                        Window = TimeSpan.FromMinutes(1),
+                        SegmentsPerWindow = 4,
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0
+                    }));
+
             options.OnRejected = async (context, cancellationToken) =>
             {
                 var httpContext = context.HttpContext;
@@ -146,17 +197,26 @@ public static class RateLimitingExtensions
                 httpContext.Response.ContentType = "application/problem+json; charset=utf-8";
                 httpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString();
 
+                var isOtpPath =
+                    httpContext.Request.Path.StartsWithSegments("/api/v1/auth/forgot-password", StringComparison.OrdinalIgnoreCase) ||
+                    httpContext.Request.Path.StartsWithSegments("/api/v1/auth/register/send-otp", StringComparison.OrdinalIgnoreCase);
                 var isAuthPath = httpContext.Request.Path.StartsWithSegments("/api/v1/auth", StringComparison.OrdinalIgnoreCase);
                 var problem = new ProblemDetails
                 {
                     Type = "https://httpstatuses.com/429",
                     Title = "Quá nhiều yêu cầu",
                     Status = StatusCodes.Status429TooManyRequests,
-                    Detail = isAuthPath
-                        ? $"Bạn đang gửi quá nhiều yêu cầu xác thực, vui lòng thử lại sau {retryAfterSeconds} giây."
-                        : $"Bạn đang thao tác AI quá nhanh, vui lòng thử lại sau {retryAfterSeconds} giây."
+                    Detail = isOtpPath
+                        ? $"Bạn đã gửi quá nhiều yêu cầu mã OTP. Vui lòng thử lại sau {retryAfterSeconds} giây."
+                        : isAuthPath
+                            ? $"Bạn đang gửi quá nhiều yêu cầu xác thực, vui lòng thử lại sau {retryAfterSeconds} giây."
+                            : $"Bạn đang thao tác AI quá nhanh, vui lòng thử lại sau {retryAfterSeconds} giây."
                 };
-                problem.Extensions["code"] = isAuthPath ? "RATE_LIMIT_EXCEEDED" : ErrorCodes.AiRateLimited;
+                problem.Extensions["code"] = isOtpPath
+                    ? ErrorCodes.OtpResendTooSoon
+                    : isAuthPath
+                        ? "RATE_LIMIT_EXCEEDED"
+                        : ErrorCodes.AiRateLimited;
                 problem.Extensions["traceId"] = Activity.Current?.Id ?? httpContext.TraceIdentifier;
                 problem.Extensions["retryAfterSeconds"] = retryAfterSeconds;
 

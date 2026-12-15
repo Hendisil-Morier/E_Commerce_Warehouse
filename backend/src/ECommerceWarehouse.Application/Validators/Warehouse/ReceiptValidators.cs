@@ -41,12 +41,34 @@ public class CreateReceiptRequestValidator : AbstractValidator<CreateReceiptRequ
             .When(x => x.ReceiptType != ReceiptTypes.SellerInbound)
             .WithMessage("Chỉ phiếu SellerInbound mới được gán SenderSellerId.");
 
+        RuleFor(x => x.TransferId)
+            .NotNull()
+            .When(x => x.ReceiptType == ReceiptTypes.TransferInbound)
+            .WithMessage("Phiếu nhập điều chuyển (TransferInbound) bắt buộc phải có TransferId.");
+
+        RuleFor(x => x.TransferId)
+            .Null()
+            .When(x => x.ReceiptType != ReceiptTypes.TransferInbound)
+            .WithMessage("Chỉ phiếu TransferInbound mới được gán TransferId.");
+
+        RuleFor(x => x.ReturnRequestId)
+            .NotNull()
+            .When(x => x.ReceiptType == ReceiptTypes.CustomerReturn)
+            .WithMessage("Phiếu nhập hàng trả (CustomerReturn) bắt buộc phải có ReturnRequestId.");
+
+        RuleFor(x => x.ReturnRequestId)
+            .Null()
+            .When(x => x.ReceiptType != ReceiptTypes.CustomerReturn)
+            .WithMessage("Chỉ phiếu CustomerReturn mới được gán ReturnRequestId.");
+
         RuleFor(x => x.Note).MaximumLength(500);
 
         RuleFor(x => x.Details)
             .NotNull()
             .Must(d => d != null && d.Count > 0)
-            .WithMessage("Phiếu nhập phải có ít nhất 1 dòng chi tiết hàng hóa.");
+            .WithMessage("Phiếu nhập phải có ít nhất 1 dòng chi tiết hàng hóa.")
+            .Must(d => d == null || d.Select(x => (x.LocationId, x.VariantId)).Distinct().Count() == d.Count)
+            .WithMessage("Phiếu nhập không được chứa các dòng trùng lặp cùng Vị trí kệ và Biến thể.");
 
         RuleForEach(x => x.Details).ChildRules(item =>
         {

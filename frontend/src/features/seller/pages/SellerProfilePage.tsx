@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Building2, Percent, ShieldCheck, Store, User } from "lucide-react";
+import { AvatarUploader } from "@/components/common/AvatarUploader";
 import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +12,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Textarea } from "@/components/ui/Textarea";
 import { ROUTES } from "@/constants/routes";
+import { useMyProfile } from "@/features/customer/hooks/useUserProfile";
 import { useSellerShopsQuery } from "@/features/seller/hooks/useSellerCatalog";
 import { useMySeller } from "@/features/seller/hooks/useSellerRegistration";
 import { useToast } from "@/hooks/useToast";
@@ -22,6 +24,7 @@ import { formatDate } from "@/utils/formatters";
 export const SellerProfilePage: React.FC = () => {
   const toast = useToast();
   const authUser = useAuthStore((s) => s.user);
+  const { data: userProfile } = useMyProfile();
   const sellerQuery = useMySeller();
   const shopsQuery = useSellerShopsQuery();
 
@@ -106,7 +109,7 @@ export const SellerProfilePage: React.FC = () => {
     <section>
       <PageHeader
         title="Hồ sơ người bán"
-        subtitle={`Mã hồ sơ #${profile.sellerId} · MST: ${profile.taxCode || "Chưa cập nhật"} · Dữ liệu trực tiếp từ GET /api/v1/sellers/me`}
+        subtitle={`Mã hồ sơ #${profile.sellerId} · MST: ${profile.taxCode || "Chưa cập nhật"}`}
         badge={<StatusBadge status={profile.status} domain="seller" size="md" />}
       />
 
@@ -229,24 +232,40 @@ export const SellerProfilePage: React.FC = () => {
                 <span>Tài khoản chủ sở hữu (Users)</span>
               </h2>
             </div>
-            <div className="ew-card-body">
+            <div className="ew-card-body" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--color-border)",
+                  backgroundColor: "#f8fafc",
+                }}
+              >
+                <AvatarUploader
+                  avatarUrl={userProfile ? userProfile.avatarUrl : authUser?.avatarUrl}
+                  fullName={userProfile?.fullName ?? profile.user?.fullName ?? authUser?.fullName}
+                  size={64}
+                  compact
+                />
+              </div>
+
               <div className="ew-info-list">
                 <div className="ew-info-row">
                   <span className="ew-info-key">Họ và tên</span>
                   <span className="ew-info-val">
-                    {profile.user?.fullName ?? authUser?.fullName ?? "—"}
+                    {userProfile?.fullName ?? profile.user?.fullName ?? authUser?.fullName ?? "—"}
                   </span>
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Email đăng nhập</span>
                   <span className="ew-info-val">
-                    {profile.user?.email ?? authUser?.email ?? "—"}
+                    {userProfile?.email ?? profile.user?.email ?? authUser?.email ?? "—"}
                   </span>
                 </div>
                 <div className="ew-info-row">
                   <span className="ew-info-key">Số điện thoại</span>
                   <span className="ew-info-val ks-tabular">
-                    {profile.user?.phoneNumber ?? authUser?.phoneNumber ?? "—"}
+                    {userProfile?.phoneNumber ?? profile.user?.phoneNumber ?? authUser?.phoneNumber ?? "—"}
                   </span>
                 </div>
               </div>

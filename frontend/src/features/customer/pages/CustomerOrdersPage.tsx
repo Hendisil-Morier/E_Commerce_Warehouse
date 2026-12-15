@@ -240,7 +240,7 @@ export const CustomerOrdersPage: React.FC = () => {
             <Pagination
               page={data.page}
               pageSize={data.pageSize}
-              totalItems={data.totalCount}
+              totalItems={data.totalItems}
               totalPages={data.totalPages}
               onPageChange={(nextPage) => updateParams({ page: nextPage })}
             />
