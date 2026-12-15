@@ -61,16 +61,17 @@ public static class DependencyInjection
                 ? "KHO SÀN+"
                 : emailSection[nameof(EmailSettings.FromName)]!.Trim(),
             FromAddress = emailSection[nameof(EmailSettings.FromAddress)]?.Trim() ?? string.Empty,
+            BrevoApiKey = emailSection[nameof(EmailSettings.BrevoApiKey)]?.Trim() ?? string.Empty,
+            ResendApiKey = emailSection[nameof(EmailSettings.ResendApiKey)]?.Trim() ?? string.Empty,
+            TimeoutSeconds = int.TryParse(emailSection[nameof(EmailSettings.TimeoutSeconds)], out var emailTimeout) && emailTimeout > 0
+                ? emailTimeout
+                : 15,
             IsDevelopment = isDevelopment
         };
-        if (!isDevelopment &&
-            (string.IsNullOrWhiteSpace(emailSettings.Host) ||
-             string.IsNullOrWhiteSpace(emailSettings.User) ||
-             string.IsNullOrWhiteSpace(emailSettings.Password) ||
-             string.IsNullOrWhiteSpace(emailSettings.FromAddress)))
+        if (!isDevelopment && !emailSettings.IsConfigured)
         {
             throw new InvalidOperationException(
-                "EmailSettings SMTP chưa được cấu hình đầy đủ (Host, User, Password, FromAddress) cho môi trường hiện tại.");
+                "EmailSettings chưa được cấu hình đầy đủ cho môi trường Production (cần BrevoApiKey/ResendApiKey + FromAddress qua HTTPS, hoặc Host/User/Password/FromAddress qua SMTP).");
         }
         services.AddSingleton(emailSettings);
         services.AddSingleton<IEmailSender, MailKitEmailSender>();

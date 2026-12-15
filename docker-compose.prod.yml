@@ -42,6 +42,8 @@ services:
       JwtSettings__AccessTokenExpirationMinutes: ${JwtSettings__AccessTokenExpirationMinutes:-60}
       Auth__OtpSecret: ${Auth__OtpSecret:?Auth__OtpSecret is required}
       GoogleAuth__ClientId: ${GoogleAuth__ClientId:-}
+      EmailSettings__BrevoApiKey: ${EmailSettings__BrevoApiKey:-}
+      EmailSettings__ResendApiKey: ${EmailSettings__ResendApiKey:-}
       EmailSettings__Host: ${EmailSettings__Host:-smtp.gmail.com}
       EmailSettings__Port: ${EmailSettings__Port:-587}
       EmailSettings__User: ${EmailSettings__User:-}
